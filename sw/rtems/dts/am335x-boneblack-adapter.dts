@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * BeagleBone Black on the rev D GPMC adapter (docs/12 §5, docs/17 §4.7). Same as am335x-boneblack-lc.dts,
+ * plus two pins libbsd must leave alone once it runs next to the adapter:
+ * - eMMC (mmc2): gpmc_ad0..7 are its data lines and gpmc_csn1 its clock. sdhci_ti would mux them to MMC.
+ * - The pin-mux hog: am335x-bone-common.dtsi drives clkout2 on xdma_event_intr1 (P9_41), where the adapter
+ *   drives SDRA. adapter_init() makes it an input, but libbsd's ti_pinmux would set the hog at boot.
+ * Build with sw/rtems/mk-dtb.sh <out.dtb> sw/rtems/dts/am335x-boneblack-adapter.dts
+ */
+#include "am335x-boneblack-lc.dts"
+
+&mmc2 {
+	status = "disabled";
+};
+
+&am33xx_pinmux {
+	/delete-property/ pinctrl-names;
+	/delete-property/ pinctrl-0;
+};

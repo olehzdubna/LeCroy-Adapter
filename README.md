@@ -1,0 +1,94 @@
+# LeCroy-Adapter
+
+A replacement CPU for old LeCroy digital oscilloscopes: the LC584 and the 93xx family (9304, 9314, 9374). A
+BeagleBone Black sits on an adapter board in the CPU slot and runs the instrument's acquisition hardware over the
+original backplane.
+
+This repository contains:
+- **the adapter board**, in two revisions;
+- **the firmware**, on RTEMS 7, plus host tools;
+- **the reverse-engineering notes** behind both.
+
+The adapter board connects the BBB's GPMC bus to the scope's 68k-style backplane with 74-series logic and no
+CPLD or FPGA. It has a PAGE/CTRL/STATUS register set, Intel→Motorola strobe logic, DSACK→WAIT and a bus time-out.
+
+## Status (2026-11-27)
+
+| | |
+|---|---|
+| **Rev C board** | Built (ordered 2026-10-25). Runs in a 9304 and a 9374: identification, front end, calibration, trigger, time base and acquisition are being brought up (`docs/16`, `docs/18`, `docs/19`). |
+| **Rev D board** | Designed, not built yet. Turns the rev C bodges into parts and moves the BBB and J1 for the LC584's shield. Schematic, logic simulation, routed PCB and fab files are done (`docs/12`). |
+| **Firmware** | RTEMS 7 on the BBB. A bring-up shell, telnet and a script port over the network, in-place updates, the front-panel link and HDMI output (`sw/README.md`, `docs/17`). |
+| **Screen / UI** | Portable C, running today in a Qt6 desktop mock-up of the 93xx front panel (`docs/20`). |
+
+## Layout
+
+| Path | What |
+|---|---|
+| `hw/lc584gpmc_revC/` | Rev C adapter as built: KiCad 10 project, generator scripts, BOMs, the fab files as ordered |
+| `hw/lc584gpmc_revD/` | Rev D adapter: the same flow, routed, with fab files in `fab/` |
+| `hw/front_panel_9374/` | 9374 front frame that takes an iPad 2 9.7" LCD in place of the CRT: FreeCAD script, STEP, STL print parts (`docs/21`) |
+| `sw/` | Adapter firmware (RTEMS 7, BBB), host tests, Qt6 panel mock-up; see `sw/README.md` |
+| `tools/` | Network client for the adapter, front-panel capture decoder, the LC584 floppy-boot test rig (`lc584_test/`), Ghidra scripts, font generator |
+| `docs/` | Reverse-engineering notes and design documents; the index is `docs/README.md` |
+
+## Building
+
+**Firmware.**
+- Needs an RTEMS 7 `arm-rtems7` toolchain with the BeagleBone BSP and rtems-libbsd (`docs/17`).
+- Set `RTEMS_PREFIX` to the toolchain prefix. The `/work/RTEMS/...` defaults in `sw/Makefile` are the author's.
+
+```
+make -C sw                 # build/adaptertest.exe, build/hdmitest.exe
+make -C sw images          # bootable µSD images
+make -C sw/host            # host tests (gcc, ASan + UBSan), no hardware needed
+cmake -S sw/scopepanel -B sw/scopepanel/build && cmake --build sw/scopepanel/build   # Qt6 mock-up
+```
+
+**Hardware.** The KiCad files are generated: `circuit.py` is the source of truth for the netlist. The flow, run
+inside a board directory, is:
+
+```
+python3 circuit.py                  # netlist + checks
+python3 gen_sch.py                  # schematic sheets and project symbol library
+python3 check_kicad.py              # ERC, KiCad netlist == circuit.py
+python3 sim.py                      # logic simulation at 0.3x / 1x / 1.75x delays
+python3 bom.py; python3 bom_lcsc.py # Digi-Key and LCSC BOMs
+$KPY gen_pcb.py                     # placed board (KiCad python)
+./route.sh                          # Freerouting 2.4.1 passes + grid finisher + pours + DRC -> lc584gpmc.kicad_pcb
+```
+
+`gen_pcb.py` picks gate and channel swaps for the layout and writes them to `swaps.json`, which `circuit.py`
+reads. After a placement change, run the schematic steps again.
+
+The flow needs:
+- KiCad 10's `kicad-cli`, and a Python that can `import pcbnew` (set `KPY`, `KICAD_CLI`);
+- the KiCad libraries (`KICAD10_SYMBOL_DIR`, `KICAD10_FOOTPRINT_DIR`);
+- Java with Freerouting 2.4.1 (`FREEROUTING="java -jar /path/freerouting-2.4.1.jar"`).
+
+`docs/12` §9 describes the flow.
+
+**Front frame.** Run `freecadcmd hw/front_panel_9374/front_panel.py`. It rebuilds the STEP, the STL print parts,
+the fit report and the previews from the parameter table `P`. Every value in `P` carries its source tag (`docs/21`
+§6). The knob meshes come from a local archive that isn't published. Without it, the knobs are cylinders, which
+is all the STEP holds anyway.
+
+## What is not here
+
+- **LeCroy material:** firmware images, service manuals, schematics, and the Ghidra databases built from the
+  firmware. The docs refer to these by name (for example `extracted/...`, `manuals/...`) because they were
+  written against them.
+- **Earlier designs:** the rev A/B boards (CPLD/FPGA based, `docs/07`, `docs/10`, `docs/11`), whose KiCad files
+  stayed in the working repository.
+
+## Safety
+
+The adapter plugs into a live instrument's backplane and power supplies. Check the rev C/rev D differences
+(`docs/12`) and the model notes (`docs/14`) before fitting a board to a particular scope. You use this at your
+own risk.
+
+## Licence
+
+MIT, see `LICENSE`. Some third-party files keep their own licences; see `THIRD_PARTY.md`.
+
+LeCroy is a trademark of Teledyne LeCroy. This project is not affiliated with or endorsed by Teledyne LeCroy.

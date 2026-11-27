@@ -1,0 +1,90 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * BeagleBone Black as the LeCroy GPMC adapter host (docs/12, docs/17).
+ * Base: FreeBSD stable/14 sys/contrib/device-tree (Linux 5.19), which matches the TI clock drivers
+ * in rtems-libbsd 7-freebsd-14. Build with sw/rtems/mk-dtb.sh <out.dtb> sw/rtems/dts/am335x-boneblack-lc.dts
+ */
+#include "am335x-boneblack.dts"
+
+/*
+ * libbsd (like FreeBSD 14) attaches simplebus only to "simple-bus" nodes with "ranges". Linux 5.19 marks
+ * the L3 interconnect, the L4 WKUP/PER/FAST interconnects and their segments "simple-pm-bus" only
+ * (a simple-bus with runtime PM in Linux), so nothing below them would probe: no prcm clocks, cpsw,
+ * sdhci or usb. Add "simple-bus" to each of the 12 nodes.
+ */
+&ocp {
+	compatible = "simple-pm-bus", "simple-bus";
+};
+
+&l4_wkup {
+	compatible = "ti,am33xx-l4-wkup", "simple-pm-bus", "simple-bus";
+};
+&{/ocp/interconnect@44c00000/segment@0} {
+	compatible = "simple-pm-bus", "simple-bus";
+};
+&{/ocp/interconnect@44c00000/segment@100000} {
+	compatible = "simple-pm-bus", "simple-bus";
+};
+&{/ocp/interconnect@44c00000/segment@200000} {
+	compatible = "simple-pm-bus", "simple-bus";
+};
+
+&l4_per {
+	compatible = "ti,am33xx-l4-per", "simple-pm-bus", "simple-bus";
+};
+&{/ocp/interconnect@48000000/segment@0} {
+	compatible = "simple-pm-bus", "simple-bus";
+};
+&{/ocp/interconnect@48000000/segment@100000} {
+	compatible = "simple-pm-bus", "simple-bus";
+};
+&{/ocp/interconnect@48000000/segment@200000} {
+	compatible = "simple-pm-bus", "simple-bus";
+};
+&{/ocp/interconnect@48000000/segment@300000} {
+	compatible = "simple-pm-bus", "simple-bus";
+};
+
+&l4_fast {
+	compatible = "ti,am33xx-l4-fast", "simple-pm-bus", "simple-bus";
+};
+&{/ocp/interconnect@4a000000/segment@0} {
+	compatible = "simple-pm-bus", "simple-bus";
+};
+
+/*
+ * Ethernet: Linux 5.19 enables the new switch binding (mac_sw, "ti,cpsw-switch") and disables the
+ * legacy one. FreeBSD 14's cpsw driver only knows the legacy "ti,cpsw" node, which takes its PHY address
+ * from the phy-handle in slave@200. Enable the legacy MAC + MDIO with the BBB pins, disable the switch.
+ */
+&mac_sw {
+	status = "disabled";
+};
+
+&davinci_mdio_sw {
+	status = "disabled";
+};
+
+&mac {
+	pinctrl-names = "default", "sleep";
+	pinctrl-0 = <&cpsw_default>;
+	pinctrl-1 = <&cpsw_sleep>;
+	active_slave = <0>;
+	status = "okay";
+};
+
+&davinci_mdio {
+	pinctrl-names = "default", "sleep";
+	pinctrl-0 = <&davinci_mdio_default>;
+	pinctrl-1 = <&davinci_mdio_sleep>;
+	status = "okay";
+
+	ethphy_mii: ethernet-phy@0 {
+		reg = <0>;
+	};
+};
+
+&cpsw_emac0 {
+	phy-handle = <&ethphy_mii>;
+	phy-mode = "mii";
+};

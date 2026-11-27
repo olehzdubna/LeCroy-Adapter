@@ -1,0 +1,2503 @@
+/*
+ * adaptertest: bring-up shell for the rev C/D GPMC adapter (docs/16 §4, docs/17 phase 3-4).
+ * Numbers are hex, as in the LC584 serial monitor. Type "help adapter" for the commands.
+ *
+ *   ad init            pin-mux, GPMC CS0/CS5, CTRL safe, PAGE 0, BUSEN = 1 (acq board still in reset)
+ *   ad reset 0|1       acquisition board _RESET
+ *   ad ctrl [mask val] show / change CTRL bits
+ *   ad status          STATUS bits
+ *   ad gpmcto on|off   GPMC time-out backstop, only with the U12 Q6 bodge (docs/12 §3.1)
+ *   ad rdfix ns|off    diagnostic: reads without WAIT, sampled ns (decimal, 160..600) into the cycle
+ *   rb|rh addr [n]     read n bytes (8-bit port) / halfwords
+ *   wb|wh addr val     write
+ *   probe addr [1|2]   answered or BERR
+ *   ser dev nbits [data] [flags]   bit-serial frame (flags: 1 strobe before, 2 after, 4 LSB first, 8 end)
+ *   id                 model detection with every probe printed (docs/16 §3.1)
+ *   mem ch             93xx buffer-memory sizing of channel ch (1..4, docs/16 §3.2; 937x: docs/19 §2.5)
+ *   init9304           6.7.0 power-on init of a 9304/9310/9314 main board (docs/18)
+ *   init9374           9350/9370/9380 setup for an acquisition, inputs 1 Mohm DC /100 (docs/19 §2.10)
+ *   iic init | rd bus dev off n   main-board PCD8584 I2C (93xx; bus 6 = calibration EEPROM)
+ *   wdadc              main-board ADC0858: probe sense, CALMON, board temperature (NTC on IN7)
+ *   vcal9374 [ch|all] [V/div|all]   937x vertical calibration at 1 Mohm DC (docs/19 §2.15), after init9374
+ *   vert <ch|all> <V/div> [dc|ac] [off div]   calibrated range at 1 Mohm (9304 and 937x); cal save keeps it
+ *   t16                docs/16 §4 steps 2-3 with expected answers
+ *   bench addr [n] [r|w|b]   n back-to-back 16-bit reads (default) or writes, or 8-bit reads: ns per access
+ *   fp init|poll|watch [s]|reset|raw b..   front panel (docs/16 §4 step 4)
+ *   trace on|off|dump [n]
+ *   i2c scan [bus] | rd bus addr reg [n] | wr bus addr b..   (bus 0 = BBB, 2 = adapter; default 2)
+ *   rtc [set yymmddhhmmss]   DS3231 on the adapter (I2C2 0x68)
+ *   ee [off] [n]       24LC256 cape EEPROM on the adapter (I2C2 0x54), read only
+ *   pmic               TPS65217: which input powers the BBB, so whether the adapter +5 V can be up
+ *   beep [ms|on|off]   93xx buzzer, ms in decimal, default 100 (the power-on beep; errors use 400)
+ *   trig [ch pos|neg level [cpl]]  9304 edge trigger on a channel, level = threshold DAC code (hex)
+ *   trig9374 [ch pos|neg level [cpl]]  937x edge trigger on a channel, level = DAC code (hex) or counts (12c)
+ *   tcal9374 [ch|all] [V/div] [settle]  937x trigger threshold calibration (input cut off), cal save keeps it
+ *   tb9374 [period]    937x sample period (4n .. seconds): _TRIB with DISFD, or the MTB411 fine divider
+ *   acqt [post] [ms] [dump]        acquisition on that trigger, post blocks after it, trigger position
+ *                      (937x: from the TDC, RT / DRT / IT, with the level crossing as a check)
+ *   bwl9374 <ch> <full|200m|25m>   937x bandwidth limit of a channel's front end
+ *   rec [points]       record length, a multiple of 16 (9304 up to 4096, 937x up to 1,048,544); init sets 128
+ *   recdump <ch> [first] [count]   samples of the last acqt record, 16 per line
+ *   tb [fd]            sample period (fd + 1) x FD clock (9304 10 ns, init9374 40 ns), fd decimal; init9304 sets 19
+ *   mtb [off [n]]      9304 MTB411 registers, read sampled M93_MTB_READ_NS into the cycle (docs/16 §3.3a)
+ *   sd mount|umount    µSD FAT at /sd plus FTP server, on demand (sys/update.h)
+ *   update | reboot    install /sd/rtems.new uploaded by FTP (make deploy), restart
+ *
+ * The same commands, plus the libbsd network ones (ifconfig, ping, netstat...), are on telnet port 23 and on
+ * the script port 5000 (sw/net/net.h, tools/bbbcmd.py). Display frames go out on port 5001 (sw/ui/wave_proto.h,
+ * docs/20). The adapter commands and the frames take one lock, so the console, the telnet sessions, the scripts and
+ * the frames never interleave bus accesses; a long one (fp watch) holds the others.
+ */
+#include <errno.h>
+#include <math.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <rtems.h>
+#include <rtems/shell.h>
+#include <rtems/thread.h>
+
+#include "adapter.h"
+#include "bus.h"
+#include "display.h"
+#include "fp.h"
+#include "fp_board.h"
+#include "fp_map.h"
+#include "i2c.h"
+#include "leds.h"
+#include "model.h"
+#include "net.h"
+#include "ui.h"
+#include "update.h"
+
+static struct bus bus;
+static bool bus_ready;
+static struct fp fp;
+static bool fp_ready;
+static struct model_info mi;
+
+/* the identified main board is a 9350/9370/9380 (id, init9374) */
+static bool is937x(void)
+{
+	return mi.family == FAMILY_93XX && mi.cls >= 8 && mi.cls <= 10;
+}
+
+/* the identified main board is a 9304 / 9314 (class 0; id, init9304) */
+static bool is9304(void)
+{
+	return mi.family == FAMILY_93XX && mi.cls == 0;
+}
+static rtems_recursive_mutex cmd_lock = RTEMS_RECURSIVE_MUTEX_INITIALIZER("adapter");
+static struct m93xx_overload ovl;
+static volatile bool ovl_on;
+/* shadows of the write-only main-board registers; A439 (_SWREG) starts at the 6.7.0 normal value */
+static struct m93xx_regs regs = { .swreg = SWREG_NORMAL, .fd = MTB_FD_IDLE, .rec = M93_REC_POINTS };
+
+static void delay_ms(void *arg, unsigned ms)
+{
+	(void)arg;
+	rtems_task_wake_after(RTEMS_MILLISECONDS_TO_TICKS(ms));
+}
+
+static void log_printf(void *arg, const char *fmt, ...)
+{
+	va_list ap;
+
+	(void)arg;
+	va_start(ap, fmt);
+	vprintf(fmt, ap);
+	va_end(ap);
+}
+
+static uint32_t hex(const char *s)
+{
+	return (uint32_t)strtoul(s, NULL, 16);
+}
+
+static bool need_bus(void)
+{
+	if (!bus_ready)
+		printf("run 'ad init' first\n");
+	return bus_ready;
+}
+
+static void print_status(uint8_t st)
+{
+	printf("STATUS %02x:%s%s%s%s%s%s%s%s\n", st,
+	    st & STATUS_SDRA ? " SDRA" : "", st & STATUS_ITMB ? " _ITMB=1" : " _ITMB=0",
+	    st & STATUS_INT4 ? " _INT4=1" : " _INT4=0", st & STATUS_FAST ? " _FAST=1" : " _FAST=0",
+	    st & STATUS_LINE ? " LINE" : "", st & STATUS_FIN ? " _FIN=1" : " _FIN=0",
+	    st & STATUS_BERR ? " BERR" : "", st & STATUS_FPBOOT_N ? " BOOT_N=1" : " BOOT_N=0");
+}
+
+static int cmd_ad(int argc, char **argv)
+{
+	int rv;
+
+	if (argc >= 2 && strcmp(argv[1], "init") == 0) {
+		rv = adapter_init();
+		if (rv != 0) {
+			printf("adapter_init: %d\n", rv);
+			return 1;
+		}
+		ovl_on = false;			/* the board may not be a 93xx */
+		regs.allow_50ohm = false;
+		m93xx_fe_reset(&regs);		/* the acq board is held in reset */
+		bus_init(&bus, adapter_bus_port(), 0);
+		bus_ready = true;
+		led_set(LED_ADAPTER, true);
+		printf("adapter ready, BUSEN = 1, acq board in reset (ad reset 0 to release)\n");
+		print_status(bus_status(&bus));
+	} else if (!need_bus()) {
+		return 1;
+	} else if (argc >= 3 && strcmp(argv[1], "reset") == 0) {
+		bus_acq_reset(&bus, hex(argv[2]) != 0);
+		if (hex(argv[2]) != 0)
+			m93xx_fe_reset(&regs);	/* _RESET clears the 74HC594s */
+	} else if (argc >= 2 && strcmp(argv[1], "ctrl") == 0) {
+		if (argc >= 4)
+			bus_ctrl(&bus, (uint16_t)hex(argv[2]), (uint16_t)hex(argv[3]));
+		printf("CTRL %04x (PP1 %d, _RESET %d, BA0F %d, SER_N %d, FPRT_N %d)\n", bus.ctrl,
+		    !!(bus.ctrl & CTRL_PP1), !!(bus.ctrl & CTRL_RESET_N), !!(bus.ctrl & CTRL_BA0F),
+		    !!(bus.ctrl & CTRL_SER_N), !!(bus.ctrl & CTRL_FPRT_N));
+	} else if (argc >= 3 && strcmp(argv[1], "gpmcto") == 0) {
+		/* only with the U12 Q6 bodge (4 us adapter timeout), see docs/12 §3.1 */
+		adapter_gpmc_timeout(strcmp(argv[2], "on") == 0);
+		printf("GPMC time-out %s\n", strcmp(argv[2], "on") == 0 ? "on (5.11 us)" : "off");
+	} else if (argc >= 3 && strcmp(argv[1], "rdfix") == 0) {
+		rv = adapter_read_fixed(strcmp(argv[2], "off") == 0 ? 0 : (unsigned)strtoul(argv[2], NULL, 10));
+		if (rv < 0) {
+			printf("rdfix: 160..600 ns or off\n");
+			return 1;
+		}
+		if (rv == 0)
+			printf("reads: WAIT (normal)\n");
+		else
+			printf("reads: no WAIT, sampled at %d ns\n", rv);
+	} else if (argc >= 2 && strcmp(argv[1], "status") == 0) {
+		print_status(bus_status(&bus));
+	} else {
+		printf("usage: ad init | reset 0|1 | ctrl [mask val] | status | gpmcto on|off | rdfix ns|off\n");
+		return 1;
+	}
+	return 0;
+}
+
+static int cmd_read(int argc, char **argv)
+{
+	bool half = argv[0][1] == 'h';
+	uint32_t addr, n, i;
+	uint16_t w;
+	uint8_t b;
+	int rv;
+
+	if (argc < 2 || !need_bus())
+		return 1;
+	addr = hex(argv[1]);
+	n = argc > 2 ? hex(argv[2]) : 1;
+	if (half && argc > 3 && strcmp(argv[3], "b") == 0) {
+		/* one block read, no BERR check between words (the 9374 buffer reads differ, docs/19) */
+		static uint16_t blk[256];
+
+		if (n > 256)
+			n = 256;
+		rv = bus_read16_block(&bus, addr, blk, n);
+		for (i = 0; i < n; i++)
+			printf("%s%s%04x", i % 8 == 0 ? (i ? "\n" : "") : "",
+			    i % 8 == 0 ? "" : " ", blk[i]);
+		printf("%s\n", rv != 0 ? "  (BERR)" : "");
+		return 0;
+	}
+	for (i = 0; i < n; i++) {
+		if (i % (half ? 8 : 16) == 0)
+			printf("%s%08x:", i ? "\n" : "", (unsigned)addr);
+		if (half) {
+			rv = bus_read16(&bus, addr, &w);
+			rv == 0 ? printf(" %04x", w) : printf(" ----");
+			addr += 2;
+		} else {
+			rv = bus_read8(&bus, addr, &b);
+			rv == 0 ? printf(" %02x", b) : printf(" --");
+			addr += 1;
+		}
+	}
+	printf("\n");
+	return 0;
+}
+
+static int cmd_write(int argc, char **argv)
+{
+	int rv;
+
+	if (argc < 3 || !need_bus())
+		return 1;
+	rv = argv[0][1] == 'h' ? bus_write16(&bus, hex(argv[1]), (uint16_t)hex(argv[2])) :
+	    bus_write8(&bus, hex(argv[1]), (uint8_t)hex(argv[2]));
+	if (rv != 0)
+		printf("%s\n", rv == -EIO ? "BERR (no _DSACK)" : "error");
+	return rv != 0;
+}
+
+static int cmd_probe(int argc, char **argv)
+{
+	int width;
+
+	if (argc < 2 || !need_bus())
+		return 1;
+	width = argc > 2 ? (int)hex(argv[2]) : 2;
+	printf("%08x: %s\n", (unsigned)hex(argv[1]),
+	    bus_probe(&bus, hex(argv[1]), width) ? "answers" : "silent (BERR)");
+	return 0;
+}
+
+/* bit dev [n]: read a 1-bit serial device (93xx 12 overload, 13 `_MSTAT`, 19 EOC) n times, count the ones */
+static int cmd_bit(int argc, char **argv)
+{
+	unsigned i, n, ones = 0;
+
+	if (argc < 2 || !need_bus())
+		return 1;
+	n = argc > 2 ? strtoul(argv[2], NULL, 0) : 1;
+	for (i = 0; i < n; i++)
+		ones += bus_serial_bit(&bus, hex(argv[1]));
+	printf("%u/%u\n", ones, n);
+	return 0;
+}
+
+static int cmd_ser(int argc, char **argv)
+{
+	uint8_t tx[16] = { 0 }, rx[16];
+	unsigned nbits, i, flags;
+	const char *s;
+
+	if (argc < 3 || !need_bus())
+		return 1;
+	nbits = hex(argv[2]);
+	if (nbits > 128)
+		return 1;
+	if (argc > 3) {
+		s = argv[3];
+		for (i = 0; s[0] && s[1] && i < sizeof(tx); i++, s += 2) {
+			char byte[3] = { s[0], s[1], 0 };
+
+			tx[i] = (uint8_t)strtoul(byte, NULL, 16);
+		}
+	}
+	flags = argc > 4 ? hex(argv[4]) : SER_STROBE_BEFORE | SER_END;
+	bus_serial(&bus, hex(argv[1]), tx, rx, nbits, flags);
+	printf("rx:");
+	for (i = 0; i < (nbits + 7) / 8; i++)
+		printf(" %02x", rx[i]);
+	printf("\n");
+	return 0;
+}
+
+static int cmd_id(int argc, char **argv)
+{
+	int rv;
+
+	(void)argc;
+	(void)argv;
+	if (!need_bus())
+		return 1;
+	rv = model_detect(&bus, &mi, log_printf, NULL);
+	if (rv != 0) {
+		printf("no instrument identified (%d): acq board out of reset? (ad reset 0)\n", rv);
+		return 1;
+	}
+	printf("=> %s, class %d, _CCPU on PP1 = %d\n", mi.name, mi.cls, mi.ccpu_pp1);
+	return 0;
+}
+
+static int cmd_mem(int argc, char **argv)
+{
+	uint32_t pts;
+	int ch;
+
+	if (argc < 2 || !need_bus())
+		return 1;
+	ch = (int)hex(argv[1]) - 1;
+	if (ch < 0 || ch > 3)
+		return 1;
+	if ((mi.cls >= 8 && mi.cls <= 10 ? m93xx_mem_size_9370 : m93xx_mem_size)(&bus, ch, 0x200000, &pts,
+	    log_printf, NULL) != 0)
+		printf("ch%d: buffer not answering\n", ch + 1);
+	mi.mem_points[ch] = pts;
+	return 0;
+}
+
+/*
+ * Bus throughput with no printing in the loop: the best of 5 runs of an n-word block transfer, timed with the
+ * uptime clock. "w" writes the data just read back to the same addresses, so the memory keeps its contents.
+ */
+static int cmd_bench(int argc, char **argv)
+{
+	static uint16_t buf[0x10000];
+	uint64_t t0, dt, best = UINT64_MAX;
+	uint32_t addr, n, i;
+	char mode;
+	uint8_t b;
+	int run, rv = 0;
+
+	if (argc < 2 || !need_bus())
+		return 1;
+	addr = hex(argv[1]) & ~1u;
+	n = argc > 2 ? hex(argv[2]) : 0x1000;
+	mode = argc > 3 ? argv[3][0] : 'r';
+	if (n == 0 || n > sizeof(buf) / sizeof(buf[0]) || (mode != 'r' && mode != 'w' && mode != 'b')) {
+		printf("usage: bench addr [n <= 10000] [r|w|b]\n");
+		return 1;
+	}
+	if (mode == 'w' && bus_read16_block(&bus, addr, buf, n) != 0) {
+		printf("read before write: BERR\n");
+		return 1;
+	}
+	for (run = 0; run < 5; run++) {
+		t0 = rtems_clock_get_uptime_nanoseconds();
+		if (mode == 'r')
+			rv = bus_read16_block(&bus, addr, buf, n);
+		else if (mode == 'w')
+			rv = bus_write16_block(&bus, addr, buf, n);
+		else
+			for (i = 0; i < n && rv == 0; i++)
+				rv = bus_read8(&bus, addr + 2 * i, &b);
+		dt = rtems_clock_get_uptime_nanoseconds() - t0;
+		if (rv != 0) {
+			printf("BERR during the run\n");
+			return 1;
+		}
+		if (dt < best)
+			best = dt;
+	}
+	printf("%s %u x %s at %08x: %llu ns, %llu ns per access, %llu kB/s\n",
+	    mode == 'w' ? "write" : "read", (unsigned)n, mode == 'b' ? "8-bit" : "16-bit", (unsigned)addr,
+	    (unsigned long long)best, (unsigned long long)(best / n),
+	    (unsigned long long)((uint64_t)n * (mode == 'b' ? 1 : 2) * 1000000u / (best ? best : 1)));
+	return 0;
+}
+
+static int cmd_t16(int argc, char **argv)
+{
+	uint32_t pts;
+	uint8_t st;
+
+	(void)argc;
+	(void)argv;
+	if (!need_bus())
+		return 1;
+	printf("docs/16 §4 step 1: BCK must run (scope probe); releasing _RESET\n");
+	bus_acq_reset(&bus, false);
+	rtems_task_wake_after(RTEMS_MILLISECONDS_TO_TICKS(50));
+	st = bus_status(&bus);
+	print_status(st);
+
+	printf("step 2: probe sequence (expect 02c00000 + 03100000 answer, 03700000 silent, "
+	    "02d00000 low byte 0, status & f0 = c0)\n");
+	if (model_detect(&bus, &mi, log_printf, NULL) != 0) {
+		printf("  FAILED: no 93xx main board answers at either _CCPU level\n");
+		return 1;
+	}
+	printf("  => %s (class %d)%s\n", mi.name, mi.cls,
+	    strcmp(mi.name, "9304") == 0 ? "  OK" : "  (expected 9304)");
+
+	printf("step 3: buffer memory ch1, pattern in D15..8, wrap = memory option\n");
+	m93xx_mem_size(&bus, 0, 0x200000, &pts, log_printf, NULL);
+	return 0;
+}
+
+static void print_event(const struct fp_event *ev)
+{
+	char name[5];
+
+	if (ev->type != FP_EV_NONE)
+		printf("[%02x%s", ev->raw[0], ev->len > 1 ? "" : "]   ");
+	if (ev->type != FP_EV_NONE && ev->len > 1)
+		printf(" %02x] ", ev->raw[1]);
+	switch (ev->type) {
+	case FP_EV_HEARTBEAT:
+		printf("heartbeat, version %02x%s\n", ev->code, ev->code == FP_VERSION ? "" : " (want 0c)");
+		break;
+	case FP_EV_ALIVE:
+		printf("alive %02x\n", ev->code);
+		break;
+	case FP_EV_KNOB:
+		printf("knob %2u (%s) %+d  %s\n", ev->code, fp_knob_name(ev->code, name), ev->delta,
+		    fp_map_knob(&fp_map_9304, ev->code) ?: "");
+		break;
+	case FP_EV_BUTTON:
+		printf("button %02x (%s) %s  %s\n", ev->code, fp_button_name(ev->code, name),
+		    ev->pressed ? "pressed" : "released", fp_map_button(&fp_map_9304, ev->code) ?: "");
+		break;
+	case FP_EV_UNKNOWN:
+		printf("unknown %02x %02x\n", ev->raw[0], ev->len > 1 ? ev->raw[1] : 0);
+		break;
+	default:
+		break;
+	}
+}
+
+/* The panel link up (once), the panel reset, then 81 5A 0D: the panel's version, or -errno. Needs the bus. */
+static int fp_start(void)
+{
+	int rv;
+
+	if (!fp_ready) {
+		rv = fp_board_init(&bus);	/* CK4M, McSPI0, panel reset */
+		if (rv != 0)
+			return rv;
+		fp_open(&fp, fp_board_link());
+		fp_ready = true;
+	} else {
+		/* init only after a reset: a running panel may have messages queued */
+		fp_board_reset(&bus, true);
+		rtems_task_wake_after(RTEMS_MILLISECONDS_TO_TICKS(20));
+		fp_board_reset(&bus, false);
+		rtems_task_wake_after(RTEMS_MILLISECONDS_TO_TICKS(100));
+	}
+	return fp_init(&fp, 1000);
+}
+
+static int cmd_fp(int argc, char **argv)
+{
+	const struct fp_board_stats *s;
+	struct fp_event ev;
+	uint8_t rx;
+	int rv, i;
+	uint64_t end;
+
+	if (argc < 2 || !need_bus())
+		return 1;
+	if (strcmp(argv[1], "init") == 0) {
+		rv = fp_start();
+		if (!fp_ready) {
+			printf("fp_board_init: %d\n", rv);
+			return 1;
+		}
+		printf("-FPCP = %d (0 = panel ready)\n", fp_board_fpcp());
+		printf("81 5A 0D -> %s", rv >= 0 ? "" : "error ");
+		rv >= 0 ? printf("version %02x%s\n", rv, rv == FP_VERSION ? " OK" : " (want 0c)") :
+		    printf("%d\n", rv);
+	} else if (!fp_ready) {
+		printf("run 'fp init' first\n");
+		return 1;
+	} else if (strcmp(argv[1], "poll") == 0) {
+		rv = fp_poll(&fp, &ev);
+		if (rv != 0)
+			printf("poll: %d\n", rv);
+		else if (ev.type == FP_EV_NONE)
+			printf("idle\n");
+		else
+			print_event(&ev);
+	} else if (strcmp(argv[1], "watch") == 0) {
+		end = rtems_clock_get_uptime_nanoseconds() +
+		    (argc > 2 ? hex(argv[2]) : 0x10) * 1000000000ull;
+		printf("polling every 40 ms; press keys, turn knobs\n");
+		while (rtems_clock_get_uptime_nanoseconds() < end) {
+			if (fp_poll(&fp, &ev) == 0 && ev.type != FP_EV_NONE) {
+				print_event(&ev);
+				fflush(stdout);
+				if (ferror(stdout))
+					break;		/* the client went away */
+			}
+			if (fp_watchdog_expired(&fp)) {
+				printf("watchdog: no 5F/5E, restart -> %d\n", fp_restart(&fp, 1000));
+			}
+			rtems_task_wake_after(RTEMS_MILLISECONDS_TO_TICKS(40));
+		}
+	} else if (strcmp(argv[1], "reset") == 0) {
+		fp_board_reset(&bus, true);
+		rtems_task_wake_after(RTEMS_MILLISECONDS_TO_TICKS(20));
+		fp_board_reset(&bus, false);
+	} else if (strcmp(argv[1], "raw") == 0) {
+		fp.link.begin(fp.link.ctx);
+		for (i = 2; i < argc; i++) {
+			rv = fp.link.xchg(fp.link.ctx, (uint8_t)hex(argv[i]), &rx);
+			rv == 0 ? printf(" %02x", rx) : printf(" (%d)", rv);
+		}
+		fp.link.end(fp.link.ctx);
+		printf("\n");
+	}
+	s = fp_board_stats();
+	printf("[errors %u, ready timeouts %u, ack timeouts %u]\n", fp.errors, s->timeouts_ready,
+	    s->timeouts_ack);
+	return 0;
+}
+
+static int cmd_trace(int argc, char **argv)
+{
+	static const char *const ops[] = { "rb", "rh", "wb", "wh", "ser" };
+	struct bus_trace_entry e;
+	size_t i, n, first;
+
+	if (argc < 2 || !need_bus())
+		return 1;
+	if (strcmp(argv[1], "on") == 0 || strcmp(argv[1], "off") == 0) {
+		bus_trace_enable(&bus, argv[1][1] == 'n');
+		return 0;
+	}
+	n = bus_trace_count(&bus);
+	first = argc > 2 && hex(argv[2]) < n ? n - hex(argv[2]) : 0;
+	for (i = first; i < n; i++) {
+		bus_trace_get(&bus, i, &e);
+		printf("%10llu %-3s %08x %08x%s", (unsigned long long)(e.t_ns / 1000), ops[e.op],
+		    (unsigned)e.addr, (unsigned)e.data, e.berr ? " BERR" : "");
+		e.op == BUS_SER ? printf(" (%u bits, flags %x)\n", e.nbits, e.flags) : printf("\n");
+	}
+	return 0;
+}
+
+#define I2C_ADAPTER	2
+#define RTC_ADDR	0x68
+#define EE_ADDR		0x54
+#define PMIC_ADDR	0x24
+
+static bool i2c_ready[I2C_NBUS];
+
+static int need_i2c(int bus)
+{
+	int rv;
+
+	if (bus < 0 || bus >= I2C_NBUS) {
+		printf("bus 0..%d\n", I2C_NBUS - 1);
+		return -1;
+	}
+	if (!i2c_ready[bus]) {
+		rv = i2c_init(bus);
+		if (rv != 0) {
+			printf("i2c%d init: %d\n", bus, rv);
+			return rv;
+		}
+		i2c_ready[bus] = true;
+	}
+	return 0;
+}
+
+static void hexdump(uint32_t off, const uint8_t *p, size_t n)
+{
+	size_t i;
+
+	for (i = 0; i < n; i++) {
+		if (i % 16 == 0)
+			printf("%s%04x:", i ? "\n" : "", (unsigned)(off + i));
+		printf(" %02x", p[i]);
+	}
+	printf("\n");
+}
+
+static int cmd_i2c(int argc, char **argv)
+{
+	uint8_t buf[64], b;
+	int bus, addr, rv, i, n;
+
+	if (argc >= 2 && strcmp(argv[1], "scan") == 0) {
+		bus = argc > 2 ? (int)hex(argv[2]) : I2C_ADAPTER;
+		if (need_i2c(bus) != 0)
+			return 1;
+		printf("i2c%d  0  1  2  3  4  5  6  7  8  9  a  b  c  d  e  f", bus);
+		for (addr = 0; addr < 0x78; addr++) {
+			if (addr % 16 == 0)
+				printf("\n%02x:  ", addr);
+			if (addr < 0x08) {
+				printf("   ");
+				continue;
+			}
+			/* 1-byte read: harmless for EEPROMs and RTCs, unlike a write */
+			rv = i2c_xfer(bus, (uint8_t)addr, NULL, 0, &b, 1);
+			rv == 0 ? printf("%02x ", addr) : rv == -EIO ? printf("-- ") : printf("?? ");
+		}
+		printf("\n");
+	} else if (argc >= 5 && strcmp(argv[1], "rd") == 0) {
+		bus = (int)hex(argv[2]);
+		n = argc > 5 ? (int)hex(argv[5]) : 1;
+		if (need_i2c(bus) != 0 || n < 1 || n > (int)sizeof(buf))
+			return 1;
+		b = (uint8_t)hex(argv[4]);
+		rv = i2c_xfer(bus, (uint8_t)hex(argv[3]), &b, 1, buf, (size_t)n);
+		if (rv != 0) {
+			printf("%s\n", rv == -EIO ? "NACK" : "error");
+			return 1;
+		}
+		hexdump(b, buf, (size_t)n);
+	} else if (argc >= 5 && strcmp(argv[1], "wr") == 0) {
+		bus = (int)hex(argv[2]);
+		if (need_i2c(bus) != 0 || argc - 4 > (int)sizeof(buf))
+			return 1;
+		for (i = 4; i < argc; i++)
+			buf[i - 4] = (uint8_t)hex(argv[i]);
+		rv = i2c_xfer(bus, (uint8_t)hex(argv[3]), buf, (size_t)(argc - 4), NULL, 0);
+		if (rv != 0) {
+			printf("%s\n", rv == -EIO ? "NACK" : "error");
+			return 1;
+		}
+	} else {
+		printf("usage: i2c scan [bus] | rd bus addr reg [n] | wr bus addr b..\n");
+		return 1;
+	}
+	return 0;
+}
+
+static unsigned bcd(uint8_t v)
+{
+	return (v >> 4) * 10u + (v & 0x0f);
+}
+
+static uint8_t to_bcd(unsigned v)
+{
+	return (uint8_t)(((v / 10) << 4) | (v % 10));
+}
+
+static int cmd_rtc(int argc, char **argv)
+{
+	static const char *const wd[] = { "?", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun" };
+	uint8_t r[0x13], w[8], reg = 0;
+	const char *s;
+	unsigned v[6], hr;
+	int i;
+
+	if (need_i2c(I2C_ADAPTER) != 0)
+		return 1;
+	if (argc >= 3 && strcmp(argv[1], "set") == 0) {
+		s = argv[2];
+		if (strlen(s) != 12) {
+			printf("rtc set yymmddhhmmss\n");
+			return 1;
+		}
+		for (i = 0; i < 6; i++)
+			v[i] = (unsigned)(s[2 * i] - '0') * 10u + (unsigned)(s[2 * i + 1] - '0');
+		w[0] = 0;
+		w[1] = to_bcd(v[5]);
+		w[2] = to_bcd(v[4]);
+		w[3] = to_bcd(v[3]);		/* 24 h */
+		w[4] = 1;			/* weekday not kept */
+		w[5] = to_bcd(v[2]);
+		w[6] = to_bcd(v[1]) | 0x80;	/* century bit: 20xx */
+		w[7] = to_bcd(v[0]);
+		if (i2c_xfer(I2C_ADAPTER, RTC_ADDR, w, 8, NULL, 0) != 0)
+			goto nack;
+		/* clear OSF (status bit 7): the time is valid from now */
+		if (i2c_xfer(I2C_ADAPTER, RTC_ADDR, (uint8_t[]){ 0x0f }, 1, r, 1) != 0)
+			goto nack;
+		w[0] = 0x0f;
+		w[1] = r[0] & 0x7f;
+		if (i2c_xfer(I2C_ADAPTER, RTC_ADDR, w, 2, NULL, 0) != 0)
+			goto nack;
+	}
+	if (i2c_xfer(I2C_ADAPTER, RTC_ADDR, &reg, 1, r, sizeof(r)) != 0)
+		goto nack;
+	hr = r[2] & 0x40 ? bcd(r[2] & 0x1f) % 12 + (r[2] & 0x20 ? 12 : 0) : bcd(r[2] & 0x3f);
+	printf("DS3231 %s %u%02u-%02u-%02u %02u:%02u:%02u", wd[r[3] & 7], r[5] & 0x80 ? 20 : 19, bcd(r[6]),
+	    bcd(r[5] & 0x1f), bcd(r[4]), hr, bcd(r[1]), bcd(r[0] & 0x7f));
+	printf("  %d.%02u C\n", (int8_t)r[0x11], (r[0x12] >> 6) * 25u);
+	printf("control %02x  status %02x%s%s%s\n", r[0x0e], r[0x0f],
+	    r[0x0f] & 0x80 ? "  OSF: oscillator stopped since last set (no battery?), time invalid" : "",
+	    r[0x0f] & 0x08 ? "  EN32kHz (CK32K on)" : "", r[0x0e] & 0x80 ? "  EOSC_N: osc. off on battery" : "");
+	return 0;
+nack:
+	printf("DS3231 at i2c2 0x68: no answer\n");
+	return 1;
+}
+
+/*
+ * wdadc: the main-board ADC0858 inputs, and the board temperature from the NTC on IN7, assuming a ratiometric
+ * reading (VREF about VCCADC), 47 k at 25 C with a nominal B = 4000 K and 22 k to ground: a rough figure.
+ */
+static int cmd_wdadc(int argc, char **argv)
+{
+	static const char *const name[8] = { "PRG_A", "PRG_B", "PRG_C", "PRG_D", "PRG_T", "PRG_P", "CALMON", "NTC" };
+	uint8_t v[8];
+	double r, t;
+	int i, rv;
+
+	(void)argc;
+	(void)argv;
+	if (!need_bus())
+		return 1;
+	rv = m93xx_wdadc_scan(&bus, v);
+	if (rv != 0) {
+		printf("wdadc: %d (EOC never came)\n", rv);
+		return 1;
+	}
+	for (i = 0; i < 8; i++)
+		printf("IN%d %-6s %3u\n", i, name[i], v[i]);
+	if (v[7] > 0 && v[7] < 255) {
+		r = 22e3 * (256.0 / v[7] - 1.0);
+		t = 1.0 / (1.0 / 298.15 + log(r / 47e3) / 4000.0) - 273.15;
+		printf("NTC %.1f kohm: about %.0f C (nominal NTC, B 4000)\n", r / 1e3, t);
+	}
+	return 0;
+}
+
+/* main-board PCD8584 (docs/chips/93xx/pcd8584.md): iic init | iic rd bus dev off n (hex) */
+static int cmd_iic(int argc, char **argv)
+{
+	uint8_t buf[256];
+	unsigned n, i;
+	int rv;
+
+	if (!need_bus())
+		return 1;
+	if (argc >= 2 && strcmp(argv[1], "init") == 0) {
+		rv = m93xx_iic_init(&bus);
+		printf("PCD8584 %s\n", rv == 0 ? "ready" : "not answering");
+		return rv != 0;
+	}
+	if (argc < 6 || strcmp(argv[1], "rd") != 0) {
+		printf("usage: iic init | iic rd bus dev off n (hex, n <= 100)\n");
+		return 1;
+	}
+	n = hex(argv[5]);
+	if (n == 0 || n > sizeof(buf))
+		return 1;
+	rv = m93xx_iic_read(&bus, (int)hex(argv[2]), (uint8_t)hex(argv[3]), (uint8_t)hex(argv[4]), buf, n);
+	if (rv != 0) {
+		printf("iic: %d\n", rv);
+		return 1;
+	}
+	for (i = 0; i < n; i++)
+		printf("%s%02x", i % 16 == 0 ? (i ? "\n" : "") : " ", buf[i]);
+	printf("\n");
+	return 0;
+}
+
+static int cmd_ee(int argc, char **argv)
+{
+	uint8_t a[2], buf[256];
+	uint32_t off;
+	size_t n, i, chunk;
+
+	if (need_i2c(I2C_ADAPTER) != 0)
+		return 1;
+	off = argc > 1 ? hex(argv[1]) : 0;
+	n = argc > 2 ? hex(argv[2]) : 0x40;
+	if (n > sizeof(buf) || off + n > 0x8000) {
+		printf("24LC256: 32 KB, up to 100 bytes per command\n");
+		return 1;
+	}
+	for (i = 0; i < n; i += chunk) {
+		chunk = n - i > 64 ? 64 : n - i;
+		a[0] = (uint8_t)((off + i) >> 8);
+		a[1] = (uint8_t)(off + i);
+		if (i2c_xfer(I2C_ADAPTER, EE_ADDR, a, 2, buf + i, chunk) != 0) {
+			printf("24LC256 at i2c2 0x54: no answer\n");
+			return 1;
+		}
+	}
+	hexdump(off, buf, n);
+	for (i = 0; i < n && buf[i] == 0xff; i++)
+		;
+	if (i == n)
+		printf("(all ff: blank)\n");
+	return 0;
+}
+
+static int cmd_pmic(int argc, char **argv)
+{
+	uint8_t reg, id, st;
+
+	(void)argc;
+	(void)argv;
+	if (need_i2c(0) != 0)
+		return 1;
+	reg = 0x00;
+	if (i2c_xfer(0, PMIC_ADDR, &reg, 1, &id, 1) != 0)
+		goto nack;
+	reg = 0x0a;
+	if (i2c_xfer(0, PMIC_ADDR, &reg, 1, &st, 1) != 0)
+		goto nack;
+	printf("TPS65217 chip %02x, status %02x: AC (VDD_5V, P9_5/6) %s, USB %s\n", id, st,
+	    st & 0x08 ? "present" : "absent", st & 0x04 ? "present" : "absent");
+	printf(st & 0x08 ? "VDD_5V is up, so the adapter +5 V net is too (fed through F1): 5 V logic and panel powered\n" :
+	    "no VDD_5V: the adapter +5 V side (5 V logic, BCK, front panel) is unpowered; do not use CS0\n");
+	return 0;
+nack:
+	printf("TPS65217 at i2c0 0x24: no answer\n");
+	return 1;
+}
+
+
+static int buzzer(bool on)
+{
+	regs.swreg = on ? (regs.swreg | SWREG_BUZZER) : (regs.swreg & ~SWREG_BUZZER);
+	return bus_write8(&bus, M93_SWREG, regs.swreg);
+}
+
+static int cmd_beep(int argc, char **argv)
+{
+	long ms = 100;
+
+	if (!need_bus())
+		return 1;
+	if (argc > 1 && (strcmp(argv[1], "on") == 0 || strcmp(argv[1], "off") == 0))
+		return buzzer(argv[1][1] == 'n') != 0;
+	if (argc > 1)
+		ms = strtol(argv[1], NULL, 10);
+	if (ms <= 0 || ms > 5000) {
+		printf("usage: beep [ms 1..5000, decimal] | on | off\n");
+		return 1;
+	}
+	if (buzzer(true) != 0) {
+		printf("BERR: no main board answering at %08x\n", (unsigned)M93_SWREG);
+		return 1;
+	}
+	rtems_task_wake_after(RTEMS_MILLISECONDS_TO_TICKS((uint32_t)ms));
+	return buzzer(false) != 0;
+}
+
+/*
+ * docs/18 part 6: the 6.7.0 overload watch (LAB_3d53a), every 30 ms while on. An overloaded channel goes to DC
+ * 1 Mohm and the external trigger loses 50 ohm, as in 3d3a8. init9304 turns it on, as 6.7.0 starts it in init
+ * step 18; 50 ohm is allowed only while it runs.
+ */
+static rtems_task ovl_task(rtems_task_argument arg)
+{
+	static const char *const name[5] = { "ch1", "ch2", "ch3", "ch4", "the external trigger" };
+	unsigned fresh, done, i;
+
+	(void)arg;
+	for (;;) {
+		rtems_task_wake_after(RTEMS_MILLISECONDS_TO_TICKS(30));
+		if (!ovl_on)
+			continue;
+		rtems_recursive_mutex_lock(&cmd_lock);
+		fresh = bus_ready ? m93xx_overload_poll(&bus, &ovl) : 0;
+		done = fresh != 0 ? m93xx_overload_action(&bus, &regs, fresh, delay_ms, NULL) : 0;
+		rtems_recursive_mutex_unlock(&cmd_lock);
+		for (i = 0; i < 5; i++)
+			if (fresh & (1u << i))
+				printf("OVERLOAD on %s (status %02x)%s\n", name[i], ovl.status,
+				    (done & (1u << i)) ? (i < 4 ? ": switched to DC 1 Mohm" : ": 50 ohm off") : "");
+	}
+}
+
+static int cmd_ovl(int argc, char **argv)
+{
+	if (argc > 1 && strcmp(argv[1], "on") == 0) {
+		if (!need_bus())
+			return 1;
+		ovl_on = true;
+	} else if (argc > 1 && strcmp(argv[1], "off") == 0) {
+		unsigned mask = 0;
+		int ch;
+
+		for (ch = 0; ch < 4; ch++)
+			if (regs.fe[ch] & FE_50OHM)
+				mask |= 1u << ch;
+		if (regs.trig & TRIG_EXT50)
+			mask |= 1u << M93_OVL_EXT;
+		if (mask != 0 && bus_ready)
+			printf("50 ohm off on %02x before stopping the watch\n",
+			    m93xx_overload_action(&bus, &regs, mask, delay_ms, NULL));
+		regs.allow_50ohm = false;
+		ovl_on = false;
+	} else if (argc > 1 && strcmp(argv[1], "clear") == 0) {
+		memset(&ovl, 0, sizeof(ovl));
+	} else if (argc > 1) {
+		printf("usage: ovl [on|off|clear]\n");
+		return 1;
+	}
+	printf("overload watch %s: %u polls; latched %02x; overloaded polls ch1..4 %u %u %u %u, ext %u; "
+	    "last status %02x\n", ovl_on ? "on" : "off", (unsigned)ovl.polls, ovl.latched,
+	    (unsigned)ovl.hits[0], (unsigned)ovl.hits[1], (unsigned)ovl.hits[2], (unsigned)ovl.hits[3],
+	    (unsigned)ovl.hits[M93_OVL_EXT], ovl.status);
+	return 0;
+}
+
+static void fe_show(void)
+{
+	static const char *const vdiv[] = { "2m", "5m", "10m", "20m", "50m", "100m" };
+	uint16_t w;
+	int ch, g;
+
+	for (ch = 0; ch < 4; ch++) {
+		w = regs.fe[ch];
+		for (g = 0; g < 6 && (w & (0x2000u >> g)) == 0; g++)
+			;
+		printf("ch%d %04x: %s, %s%s, attenuator %s, gain cell %s%s%s%s\n", ch + 1, w,
+		    (w & FE_INPUT) ? "input" : "ground", (w & FE_DC) ? "DC" : "AC",
+		    (w & FE_50OHM) ? " 50 ohm" : " 1 Mohm", (w & FE_ATT_OUT) ? "out" : "in",
+		    g < 6 ? vdiv[g] : "none", (w & FE_BWL) ? ", BWL" : "", (w & FE_TRIG2) ? ", -> trig A" : "",
+		    (w & FE_TRIG1) ? ", -> trig B" : "");
+	}
+	printf("trigger %04x, TV/EXT %04x, 50 ohm %s\n", regs.trig, regs.tvext,
+	    regs.allow_50ohm ? "allowed" : "refused");
+}
+
+static const char *const range_names[] = { "2m", "5m", "10m", "20m", "50m", "100m", "200m", "500m", "1", "2", "5" };
+
+static int fe_range(const char *s)
+{
+	unsigned i;
+
+	for (i = 0; i < sizeof(range_names) / sizeof(range_names[0]); i++)
+		if (strcmp(s, range_names[i]) == 0)
+			return M93_RANGE_MIN + (int)i;
+	return -1;
+}
+
+static const char *range_name(int range)
+{
+	return range >= M93_RANGE_MIN && range <= M93_RANGE_MAX ? range_names[range - M93_RANGE_MIN] : "?";
+}
+
+static int fe_coupling(const char *s)
+{
+	if (strcmp(s, "gnd") == 0)
+		return CPL_GND;
+	if (strcmp(s, "dc") == 0)
+		return CPL_DC1M;
+	if (strcmp(s, "ac") == 0)
+		return CPL_AC1M;
+	if (strcmp(s, "dc50") == 0)
+		return CPL_DC50;
+	return -1;
+}
+
+/* docs/18 part 5: front ends, trigger and TV/EXT words, with 6.7.0's relay sequencing */
+static int cmd_fe(int argc, char **argv)
+{
+	int ch, ch0, ch1, w, rv = 0;
+
+	if (argc == 1) {
+		fe_show();
+		return 0;
+	}
+	if (!need_bus())
+		return 1;
+	if (argc == 3 && strcmp(argv[1], "50") == 0) {
+		if (strcmp(argv[2], "on") == 0 && !ovl_on) {
+			printf("50 ohm needs the overload watch (ovl on, or init9304)\n");
+			return 1;
+		}
+		regs.allow_50ohm = strcmp(argv[2], "on") == 0;
+	} else if (argc == 4 && strcmp(argv[1], "raw") == 0) {
+		ch = (int)hex(argv[2]) - 1;
+		rv = m93xx_fe_write(&bus, &regs, ch, (uint16_t)hex(argv[3]), delay_ms, NULL);
+	} else if (argc == 3 && strcmp(argv[1], "trig") == 0) {
+		rv = m93xx_trig_write(&bus, &regs, (uint16_t)hex(argv[2]));
+	} else if (argc == 3 && strcmp(argv[1], "tvext") == 0) {
+		rv = m93xx_tvext_write(&bus, &regs, (uint16_t)hex(argv[2]), delay_ms, NULL);
+	} else if (argc == 4 || argc == 5) {
+		if (strcmp(argv[1], "all") == 0) {
+			ch0 = 0;
+			ch1 = 3;
+		} else {
+			ch0 = ch1 = (int)hex(argv[1]) - 1;
+		}
+		w = m93xx_fe_word(fe_range(argv[2]), fe_coupling(argv[3]));
+		if (ch0 < 0 || ch1 > 3 || w < 0) {
+			printf("usage: fe <1..4|all> <2m 5m 10m 20m 50m 100m 200m 500m 1 2 5> <gnd|dc|ac|dc50> "
+			    "[offset div]\n");
+			return 1;
+		}
+		for (ch = ch0; ch <= ch1 && rv >= 0; ch++) {
+			/* calibrated gain and zero (vcal); re-arm the overload latch for 50 ohm */
+			rv = m93xx_vert_set(&bus, &regs, ch, fe_range(argv[2]), fe_coupling(argv[3]),
+			    argc == 5 ? strtod(argv[4], NULL) : 0, delay_ms, NULL);
+			if (rv >= 0 && (w & FE_50OHM))
+				ovl.latched &= (uint8_t)~(1u << ch);
+		}
+	} else {
+		printf("usage: fe | fe <1..4|all> <V/div> <gnd|dc|ac|dc50> [offset div] | fe raw <ch> <hex> | fe trig <hex> |\n"
+		    "       fe tvext <hex> | fe 50 on|off\n");
+		return 1;
+	}
+	if (rv == -EPERM)
+		printf("refused: 50 ohm not allowed (fe 50 on, with the overload watch running)\n");
+	else if (rv < 0)
+		printf("error %d\n", rv);
+	fe_show();
+	return rv < 0;
+}
+
+/* wait ns, sleeping whole milliseconds and spinning the rest */
+static void wait_ns(uint64_t ns)
+{
+	uint64_t t0 = rtems_clock_get_uptime_nanoseconds();
+
+	if (ns >= 2000000u)
+		rtems_task_wake_after(RTEMS_MILLISECONDS_TO_TICKS((uint32_t)(ns / 1000000u) - 1));
+	while (rtems_clock_get_uptime_nanoseconds() - t0 < ns)
+		;
+}
+
+/*
+ * Acquisitions and records. acq_gen counts the acquisitions started and the record / time-base changes, so a wait
+ * notices another client's acquisition or a new geometry, and the last acqt record (recdump) stays valid only while
+ * acq_gen is unchanged. recbuf holds one record of one channel.
+ */
+static unsigned acq_gen;
+static int last_ea = -1;
+static unsigned last_gen;
+static uint16_t recbuf[M937_REC_MAX];
+
+/*
+ * Poll every millisecond until ok() or the timeout. The adapter lock is let go between polls, so the other shell
+ * clients, the wave port and the overload watch run meanwhile. 1 when ok, 0 on the timeout, -EINTR when acq_gen
+ * moved (or the bus went away).
+ */
+static int wait_for(bool (*ok)(struct bus *), uint64_t timeout_ns)
+{
+	uint64_t t0 = rtems_clock_get_uptime_nanoseconds();
+	unsigned gen = acq_gen;
+
+	while (!ok(&bus)) {
+		if (rtems_clock_get_uptime_nanoseconds() - t0 > timeout_ns)
+			return 0;
+		rtems_recursive_mutex_unlock(&cmd_lock);
+		rtems_task_wake_after(RTEMS_MILLISECONDS_TO_TICKS(1));
+		rtems_recursive_mutex_lock(&cmd_lock);
+		if (gen != acq_gen || !bus_ready)
+			return -EINTR;
+	}
+	return 1;
+}
+
+/* n samples per channel in time order as signed counts (D15..8); all of them with dump */
+static void acq_print(unsigned ea, uint32_t n, bool dump)
+{
+	int ch, mn, mx, v;
+	int64_t sum;
+	uint32_t i;
+	uint64_t t0, dt;
+
+	for (ch = 0; ch < 4; ch++) {
+		t0 = rtems_clock_get_uptime_nanoseconds();
+		if (m93xx_acq_read(&bus, &regs, ch, ea, recbuf, n) != 0) {
+			printf("ch%d: BERR\n", ch + 1);
+			continue;
+		}
+		dt = rtems_clock_get_uptime_nanoseconds() - t0;
+		if (n > 4096)
+			printf("ch%d: read %lu points in %.1f ms (%.2f MB/s)\n", ch + 1, (unsigned long)n, (double)dt * 1e-6,
+			    2.0 * n / ((double)dt * 1e-3));
+		sum = 0;
+		mn = 127;
+		mx = -128;
+		for (i = 0; i < n; i++) {
+			v = (int8_t)(recbuf[i] >> 8);
+			sum += v;
+			mn = v < mn ? v : mn;
+			mx = v > mx ? v : mx;
+		}
+		printf("ch%d: mean %7.2f  min %4d  max %4d  |", ch + 1, (double)sum / (double)n, mn, mx);
+		for (i = 0; i < n && (dump || i < 16); i++)
+			printf("%s %4d", dump && i % 16 == 0 ? "\n " : "", (int8_t)(recbuf[i] >> 8));
+		printf("\n");
+	}
+}
+
+/*
+ * 937x: the level crossing on the source channel within m937x_trig_window() of the TDC position pos (docs/19
+ * §2.26). Only the record's tail from just before the window is read.
+ */
+static bool trig_crossing(unsigned ea, double pos, double *x)
+{
+	double level, w = m937x_trig_window(&regs), from = floor(pos - w) - 1;
+	uint32_t first = from > 0 ? (uint32_t)from : 0;
+	bool falling;
+
+	if (!is937x() || first >= regs.rec || m937x_trig_level(&regs, &level, &falling) != 0 ||
+	    m93xx_acq_read(&bus, &regs, regs.tsrc937 - 1, ea, recbuf, regs.rec - first) != 0 ||
+	    m937x_trig_refine(recbuf, regs.rec - first, pos - first, level, falling, w, x) != 0)
+		return false;
+	*x += first;
+	return true;
+}
+
+/*
+ * Arm and wait until the pre-trigger part is full (PE = the whole ring). 0, -EFBIG (ring fill over 10 s), -EIO,
+ * -ETIMEDOUT or -EINTR (wait_for); the acquisition is stopped on an error, which say prints.
+ */
+static int acq_start(uint32_t post, bool say)
+{
+	int rv;
+
+	acq_gen++;
+	if (m93xx_acq_fill_ns(&regs) > 10000000000ull) {
+		if (say)
+			printf("ring fill %.1f s: too slow (tb)\n", (double)m93xx_acq_fill_ns(&regs) * 1e-9);
+		return -EFBIG;
+	}
+	if (m93xx_acq_arm(&bus, &regs, post) != 0) {
+		rv = -EIO;
+		if (say)
+			printf("arm: BERR\n");
+	} else if ((rv = wait_for(m93xx_acq_ready, 2 * m93xx_acq_fill_ns(&regs) + 100000000u)) > 0) {
+		return 0;
+	} else {
+		rv = rv == 0 ? -ETIMEDOUT : rv;
+		if (say)
+			printf(rv == -EINTR ? "interrupted: another acquisition, or rec / tb changed\n" :
+			    "not ready (MTB ST bit 4) after twice the ring fill\n");
+	}
+	m93xx_acq_stop(&bus, &regs);
+	return rv;
+}
+
+/* after a trigger: the MTB411's EA / RT / IT (937x: and DRT), then stop and settle. 0 or -EIO */
+static int acq_finish(struct m93xx_acq_info *ai)
+{
+	int rv = (is937x() ? m937x_acq_info(&bus, ai) : m93xx_acq_info(&bus, ai)) != 0 ||
+	    ai->ea * 16 >= m93xx_ring_words(&regs) ? -EIO : 0;
+
+	m93xx_acq_stop(&bus, &regs);
+	if (rv == 0)
+		wait_ns(m93xx_acq_settle_ns(&regs));
+	return rv;
+}
+
+/* without a trigger: force, stop, settle, and the end block. 0 or -EIO */
+static int acq_force_end(unsigned *ea)
+{
+	m93xx_acq_force(&bus);
+	m93xx_acq_stop(&bus, &regs);
+	wait_ns(m93xx_acq_settle_ns(&regs));
+	return m93xx_acq_end_block(&bus, &regs, ea) != 0 ? -EIO : 0;
+}
+
+/*
+ * docs/18 part 7: one acquisition with a forced trigger. The record is read in time order from the MTB411's EA
+ * (to 16 words: a forced trigger has no finer position).
+ */
+static int cmd_acq(int argc, char **argv)
+{
+	uint32_t n = argc > 1 ? hex(argv[1]) : regs.rec;
+	bool dump = argc > 2 && strcmp(argv[2], "dump") == 0;
+	unsigned ea;
+
+	if (!need_bus())
+		return 1;
+	if (n == 0 || n > regs.rec) {
+		printf("usage: acq [n <= %lx (rec), hex] [dump]\n", (unsigned long)regs.rec);
+		return 1;
+	}
+	if (acq_start(0, true) != 0)
+		return 1;
+	if (acq_force_end(&ea) != 0) {
+		printf("EA unreadable or outside the ring\n");
+		return 1;
+	}
+	printf("%.3f us/sample, EA %u: the newest %u words end at word %u, oldest first\n",
+	    (double)m93xx_sample_ns(&regs) * 1e-3, ea, (unsigned)n, ea * 16);
+	acq_print(ea, n, dump);
+	return 0;
+}
+
+/*
+ * One acquisition on the trigger set with trig (normal mode: no trigger within the timeout, no record). post blocks
+ * of 16 samples are recorded after the trigger; the trigger's place in the record comes from RT.
+ */
+static int cmd_acqt(int argc, char **argv)
+{
+	uint32_t post = argc > 1 ? (uint32_t)strtoul(argv[1], NULL, 10) : 3;
+	unsigned ms = argc > 2 ? (unsigned)strtoul(argv[2], NULL, 10) : 1000;
+	bool dump = argc > 3 && strcmp(argv[3], "dump") == 0;
+	struct m93xx_acq_info ai;
+	double pos, x;
+	int rv;
+
+	if (!need_bus())
+		return 1;
+	if (post > regs.rec / 16) {
+		printf("usage: acqt [post blocks <= %lu] [timeout ms] [dump]\n", (unsigned long)regs.rec / 16);
+		return 1;
+	}
+	if (acq_start(post, true) != 0)
+		return 1;
+	if ((rv = wait_for(m93xx_acq_done, (uint64_t)ms * 1000000u)) <= 0) {
+		m93xx_acq_stop(&bus, &regs);
+		if (rv < 0)
+			printf("interrupted: another acquisition, or rec / tb changed\n");
+		else if (is937x() && regs.tsrc937 != 0)
+			printf("no trigger within %u ms (ch%d, threshold %04x)\n", ms, regs.tsrc937, regs.thr937[regs.tsrc937 - 1]);
+		else
+			printf("no trigger within %u ms (trigger %04x, threshold A %04x)\n", ms, regs.trig, regs.thr[0]);
+		return 1;
+	}
+	if (acq_finish(&ai) != 0) {
+		printf("MTB411 status unreadable\n");
+		return 1;
+	}
+	pos = is937x() ? m937x_acq_trig_pos(&regs, &ai, regs.rec, post) : m93xx_acq_trig_pos(&regs, &ai, regs.rec, post);
+	printf("%.3f us/sample, ST %02x EA %u IT %04x RT %lu: trigger at sample %.2f of %u", (double)m93xx_sample_ns(&regs) *
+	    1e-3, ai.st, ai.ea, ai.it, (unsigned long)ai.rt, pos, (unsigned)regs.rec);
+	if (is937x()) {
+		printf(" (DRT %u", ai.drt);
+		if (trig_crossing(ai.ea, pos, &x))
+			printf(", level crossing %.2f)\n", x);
+		else
+			printf(", no level crossing within %.1f)\n", m937x_trig_window(&regs));
+	} else {
+		printf("\n");
+	}
+	last_ea = (int)ai.ea;
+	last_gen = acq_gen;
+	acq_print(ai.ea, regs.rec, dump);
+	return 0;
+}
+
+/*
+ * recdump <ch> [first] [count] [time]: samples of the last acqt record (ADC counts, 16 per line) from the buffer, or
+ * with "time" the time to read the whole record.
+ */
+static int cmd_recdump(int argc, char **argv)
+{
+	int ch = argc > 1 ? (int)strtol(argv[1], NULL, 10) - 1 : -1;
+	uint32_t first = argc > 2 ? (uint32_t)strtoul(argv[2], NULL, 10) : 0;
+	uint32_t count = argc > 3 ? (uint32_t)strtoul(argv[3], NULL, 10) : regs.rec, i;
+	bool timed = argc > 4 && strcmp(argv[4], "time") == 0;
+	uint64_t t0;
+
+	if (!need_bus())
+		return 1;
+	if (ch < 0 || ch > 3 || last_ea < 0 || last_gen != acq_gen || first >= regs.rec) {
+		printf("usage: recdump <1..4> [first] [count] [time] (after acqt; record %lu points)\n",
+		    (unsigned long)regs.rec);
+		return 1;
+	}
+	if (count > regs.rec - first)
+		count = regs.rec - first;
+	if (timed)
+		first = 0;
+	/* the newest rec - first words: the record from sample first on */
+	t0 = rtems_clock_get_uptime_nanoseconds();
+	if (m93xx_acq_read(&bus, &regs, ch, (unsigned)last_ea, recbuf, regs.rec - first) != 0) {
+		printf("BERR\n");
+		return 1;
+	}
+	t0 = rtems_clock_get_uptime_nanoseconds() - t0;
+	if (timed) {
+		printf("read %lu points in %.2f ms (%.0f ns each)\n", (unsigned long)regs.rec, (double)t0 * 1e-6,
+		    (double)t0 / (double)regs.rec);
+		return 0;
+	}
+	for (i = 0; i < count; i++)
+		printf("%d%c", (int8_t)(recbuf[i] >> 8), i % 16 == 15 || i + 1 == count ? '\n' : ' ');
+	return 0;
+}
+
+/* edge trigger on a channel through path A (6.7.0 3c7c4), level as threshold DAC code */
+static int cmd_trig(int argc, char **argv)
+{
+	static const char *const cpl[] = { "dc", "ac", "lfrej", "hfrej", "hf" };
+	int ch, c = TCPL_DC, rv;
+	bool falling;
+	uint16_t level;
+	size_t len;
+
+	if (!need_bus())
+		return 1;
+	if (argc >= 4) {
+		ch = (int)hex(argv[1]) - 1;
+		if (argc > 4)
+			for (c = 0; c <= TCPL_HF && strcmp(argv[4], cpl[c]) != 0; c++)
+				;
+		if ((strcmp(argv[2], "pos") != 0 && strcmp(argv[2], "neg") != 0) || c > TCPL_HF) {
+			ch = -1;
+		}
+		falling = strcmp(argv[2], "neg") == 0;
+		len = strlen(argv[3]);
+		level = len > 1 && argv[3][len - 1] == 'c' ?
+		    m93xx_tcal_code(&regs, ch, falling, strtod(argv[3], NULL)) : (uint16_t)hex(argv[3]);
+		rv = ch < 0 ? -EINVAL : m93xx_trig_edge(&bus, &regs, ch, falling, c, level, delay_ms, NULL);
+		if (rv != 0) {
+			printf("usage: trig <1..4> <pos|neg> <level: DAC hex, or ADC counts as 12c / -3.5c> "
+			    "[dc|ac|lfrej|hfrej|hf] (error %d)\n", rv);
+			return 1;
+		}
+	}
+	for (ch = 0; ch < 4 && !(regs.fe[ch] & FE_TRIG2); ch++)
+		;
+	printf("trigger %04x, TV/EXT %04x, threshold A %04x", regs.trig, regs.tvext, regs.thr[0]);
+	if (ch < 4)
+		printf(" = %+.1f counts on ch%d%s", m93xx_tcal_counts(&regs, ch), ch + 1,
+		    regs.tcal[ch][(regs.fe[ch] & FE_INVERT) != 0].valid ? "" : " (nominal line, no tcal)");
+	printf("\n");
+	return 0;
+}
+
+/*
+ * 937x edge trigger (docs/19 §2.22): trig9374 <1..4> <pos|neg> <level> [cpl]. The level is a threshold DAC code
+ * (hex; a higher code is a lower level) or ADC counts with a 'c' (12c, -3.5c) through the tcal9374 line.
+ */
+static int cmd_trig9374(int argc, char **argv)
+{
+	static const char *const cpl[] = { "dc", "ac", "lfrej", "hfrej", "hf" };
+	const struct m93xx_tcal *tc;
+	int src, c = TCPL_DC, rv;
+	uint16_t level;
+	size_t len;
+
+	if (!need_bus())
+		return 1;
+	if (!is937x()) {
+		printf("trig9374: no 937x main board identified (init9374)\n");
+		return 1;
+	}
+	if (argc >= 4) {
+		src = (int)strtol(argv[1], NULL, 10) - 1;
+		if (argc > 4)
+			for (c = 0; c <= TCPL_HF && strcmp(argv[4], cpl[c]) != 0; c++)
+				;
+		if (strcmp(argv[2], "pos") != 0 && strcmp(argv[2], "neg") != 0)
+			src = -1;
+		len = strlen(argv[3]);
+		level = (uint16_t)hex(argv[3]);
+		rv = src < 0 || src > 3 ? -EINVAL : 0;
+		if (rv == 0 && len > 1 && argv[3][len - 1] == 'c' &&
+		    (rv = m937x_tcal_code(&regs, src, strcmp(argv[2], "neg") == 0, strtod(argv[3], NULL), &level)) == -ENODATA) {
+			printf("trig9374: ch%d has no threshold calibration (tcal9374)\n", src + 1);
+			return 1;
+		}
+		if (rv == 0)
+			rv = m937x_trig_edge(&bus, &regs, src, strcmp(argv[2], "neg") == 0, c, level);
+		if (rv != 0) {
+			printf("usage: trig9374 <1..4> <pos|neg> <level: DAC hex (higher = lower level), or counts as 12c> "
+			    "[dc|ac|lfrej|hfrej|hf] (error %d)\n", rv);
+			return 1;
+		}
+	}
+	if (regs.tsrc937 == 0) {
+		printf("no trigger source set\n");
+		return 0;
+	}
+	src = regs.tsrc937 - 1;
+	printf("ch%d, coupling byte %02x (%s), _TRIB_T %08lx, threshold %04x, front end %06lx\n", src + 1,
+	    regs.tcpl937[src], (regs.tcpl937[src] & 3) == 3 ? "both slopes" : (regs.tcpl937[src] & TRIG937_FALL) ?
+	    "falling" : "rising", (unsigned long)regs.tribt937, regs.thr937[src], (unsigned long)regs.fe24[src]);
+	tc = regs.range[src] >= M93_RANGE_MIN && regs.range[src] <= M93_RANGE_MAX &&
+	    regs.vcal_g937[src][regs.range[src] - M93_RANGE_MIN] <= 2 ?
+	    &regs.tcal937[src][regs.vcal_g937[src][regs.range[src] - M93_RANGE_MIN]] : NULL;
+	if (tc != NULL && tc->valid)
+		printf("  = %+.1f counts (tcal9374 line)\n", ((double)regs.thr937[src] -
+		    ((regs.tcpl937[src] & 3) == TRIG937_FALL ? tc->fall : tc->rise)) / tc->slope);
+	return 0;
+}
+
+/* one threshold line: the points and the fit, or the error */
+static int tcal9374_one(int ch, int range, unsigned settle)
+{
+	struct m93xx_tcal_point pts[M93_TCAL_POINTS];
+	const struct m93xx_tcal *t;
+	int rv, i, g = regs.vcal_g937[ch][range - M93_RANGE_MIN];
+
+	memset(pts, 0, sizeof(pts));
+	rv = m937x_tcal_run(&bus, &regs, ch, range, settle, delay_ms, NULL, pts);
+	printf("ch%d G%d (%s/div):", ch + 1, g, range_name(range));
+	for (i = 0; i < M93_TCAL_POINTS && pts[i].rise != 0; i++)
+		printf(" [%04x %+.1f: %04x %04x]", pts[i].offset, (double)pts[i].mean, pts[i].rise, pts[i].fall);
+	if (rv == 0) {
+		t = &regs.tcal937[ch][g];
+		printf("\n  rise %.0f fall %.0f slope %.2f codes/count, hysteresis %.1f counts\n", (double)t->rise,
+		    (double)t->fall, (double)t->slope, (double)((t->fall - t->rise) / t->slope));
+	} else {
+		printf("\n  failed (%d)%s\n", rv, rv == -ENODATA ? ": range not calibrated (vcal9374)" : "");
+	}
+	return rv;
+}
+
+/*
+ * tcal9374 [ch|all] [V/div] [settle ms, 20]: 937x threshold calibration (m937x_tcal_run), one line per G1G0 code;
+ * without a range, at 200 mV/div and the first calibrated range of each other G code. cal save keeps them.
+ */
+static int cmd_tcal9374(int argc, char **argv)
+{
+	static const char *const pref[] = { "200m", "2m", "5m", "10m", "20m", "50m", "100m", "500m", "1", "2", "5" };
+	int ch, first = 0, last = 3, range = argc > 2 ? fe_range(argv[2]) : 0, fails = 0, g, k, r;
+	unsigned settle = argc > 3 ? (unsigned)strtoul(argv[3], NULL, 10) : 20, done;
+
+	if (!need_bus())
+		return 1;
+	if (!is937x()) {
+		printf("tcal9374: no 937x main board identified (init9374)\n");
+		return 1;
+	}
+	if (argc > 1 && strcmp(argv[1], "all") != 0)
+		first = last = (int)strtol(argv[1], NULL, 10) - 1;
+	if (first < 0 || last > 3 || (argc > 2 && range < M93_RANGE_MIN)) {
+		printf("usage: tcal9374 [1..4|all] [V/div: one G code; default all three] [settle ms, 20]\n");
+		return 1;
+	}
+	for (ch = first; ch <= last; ch++) {
+		if (argc > 2) {
+			fails += tcal9374_one(ch, range, settle) != 0;
+			continue;
+		}
+		for (done = 0, k = 0; k < (int)(sizeof(pref) / sizeof(pref[0])); k++) {
+			r = fe_range(pref[k]);
+			g = regs.vcal_g937[ch][r - M93_RANGE_MIN];
+			if (!regs.vcal[ch][r - M93_RANGE_MIN].valid || g > 2 || (done & 1u << g))
+				continue;
+			done |= 1u << g;
+			fails += tcal9374_one(ch, r, settle) != 0;
+		}
+		if (done == 0) {
+			printf("ch%d: no calibrated range (vcal9374)\n", ch + 1);
+			fails++;
+		}
+	}
+	return fails != 0;
+}
+
+/* tcal [ch|all] [settle ms]: path A threshold calibration, normal and inverting ranges (m93xx_tcal_run) */
+static int cmd_tcal(int argc, char **argv)
+{
+	static const char *const name[2] = { "1 V/div", "200 mV/div, inverting" };
+	struct m93xx_tcal_point pts[M93_TCAL_POINTS];
+	unsigned settle = argc > 2 ? (unsigned)strtoul(argv[2], NULL, 10) : 20;
+	int ch, first = 0, last = 3, inv, rv, i, fails = 0;
+	const struct m93xx_tcal *t;
+
+	if (!need_bus())
+		return 1;
+	if (argc > 1 && strcmp(argv[1], "all") != 0) {
+		first = last = (int)strtol(argv[1], NULL, 10) - 1;
+		if (first < 0 || first > 3) {
+			printf("usage: tcal [1..4|all] [settle ms, 20]\n");
+			return 1;
+		}
+	}
+	for (ch = first; ch <= last; ch++) {
+		for (inv = 0; inv < 2; inv++) {
+			memset(pts, 0, sizeof(pts));
+			rv = m93xx_tcal_run(&bus, &regs, ch, inv, settle, delay_ms, NULL, pts);
+			printf("ch%d, %s:", ch + 1, name[inv]);
+			for (i = 0; i < M93_TCAL_POINTS && pts[i].rise != 0; i++)
+				printf(" [%04x %+.1f: %04x %04x]", pts[i].offset, (double)pts[i].mean, pts[i].rise,
+				    pts[i].fall);
+			t = &regs.tcal[ch][inv];
+			if (rv == 0)
+				printf("\n  rise %.0f fall %.0f slope %.2f codes/count, hysteresis %.1f counts\n",
+				    (double)t->rise, (double)t->fall, (double)t->slope,
+				    (double)((t->fall - t->rise) / t->slope));
+			else
+				printf("\n  failed (%d)%s\n", rv, rv == -EBUSY ? ": an input is at 50 ohm" : "");
+			fails += rv != 0;
+			if (rv == -EBUSY)
+				return 1;
+		}
+	}
+	return fails != 0;
+}
+
+/* vcal [ch|all] [range|all] [settle ms]: vertical calibration (m93xx_vcal_run), then the channel's range again */
+/* vert <1..4|all> <V/div> [dc|ac] [offset div]: a calibrated range at 1 Mohm (9304: fe; 937x: m937x_vert_set) */
+static int cmd_vert(int argc, char **argv)
+{
+	int ch, c0, c1, range, rv = 0;
+	bool dc = argc < 4 || strcmp(argv[3], "ac") != 0;
+	double off = argc > 4 ? strtod(argv[4], NULL) : 0;
+
+	if (!need_bus())
+		return 1;
+	range = argc > 2 ? fe_range(argv[2]) : -1;
+	if (argc < 3 || range < M93_RANGE_MIN || (argc > 3 && strcmp(argv[3], "dc") != 0 && strcmp(argv[3], "ac") != 0)) {
+		printf("usage: vert <1..4|all> <2m 5m 10m 20m 50m 100m 200m 500m 1 2 5> [dc|ac] [offset div]\n");
+		return 1;
+	}
+	if (mi.family != FAMILY_93XX || (mi.cls != 0 && !is937x())) {
+		printf("vert: no main board identified (init9304 or init9374)\n");
+		return 1;
+	}
+	c0 = c1 = (int)strtol(argv[1], NULL, 10) - 1;
+	if (strcmp(argv[1], "all") == 0) {
+		c0 = 0;
+		c1 = 3;
+	}
+	if (c0 < 0 || c1 > 3)
+		return 1;
+	for (ch = c0; ch <= c1 && rv >= 0; ch++) {
+		rv = is937x() ? m937x_vert_set(&bus, &regs, ch, range, dc, off, delay_ms, NULL) :
+		    m93xx_vert_set(&bus, &regs, ch, range, dc ? CPL_DC1M : CPL_AC1M, off, delay_ms, NULL);
+		if (rv == -ENODATA)
+			printf("ch%d: range not calibrated (vcal9374, or cal load)\n", ch + 1);
+		else if (rv < 0)
+			printf("ch%d: error %d\n", ch + 1, rv);
+		else
+			printf("ch%d: %s/div %s, offset %+.2f div: gain %04x offset %04x\n", ch + 1, argv[2],
+			    dc ? "DC" : "AC", off, regs.gain[ch], regs.offset[ch]);
+	}
+	return rv < 0;
+}
+
+/* bwl9374 <1..4> <full|200m|25m>: the HFE419 bandwidth limit (BWL1BWL0) of the channel's present front-end word, and
+ * on the trigger source the trigger coupling's limit (m937x_bwl_set) */
+static int cmd_bwl9374(int argc, char **argv)
+{
+	static const char *const names[] = { "full", "200m", "25m" };
+	static const uint32_t bits[] = { 0, FE937_BWL200, FE937_BWL25 };
+	int ch = argc > 1 ? (int)strtol(argv[1], NULL, 10) - 1 : -1;
+	unsigned i;
+
+	if (!need_bus())
+		return 1;
+	for (i = 0; argc > 2 && i < 3 && strcmp(argv[2], names[i]) != 0; i++)
+		;
+	if (!is937x() || ch < 0 || ch > 3 || argc < 3 || i == 3) {
+		printf("usage: bwl9374 <1..4> <full|200m|25m> (after init9374)\n");
+		return 1;
+	}
+	if (m937x_bwl_set(&bus, &regs, ch, bits[i]) != 0) {
+		printf("BERR\n");
+		return 1;
+	}
+	printf("ch%d: front end %06lx", ch + 1, (unsigned long)regs.fe24[ch]);
+	if (regs.tsrc937 == ch + 1)
+		printf(", trigger coupling byte %02x", regs.tcpl937[ch]);
+	printf("\n");
+	return 0;
+}
+
+/* docs/19 §2.15: 937x vertical calibration at 1 Mohm DC; needs init9374 (EEPROM tables) */
+static int cmd_vcal9374(int argc, char **argv)
+{
+	static const char *const name[] = { "2m", "5m", "10m", "20m", "50m", "100m", "200m", "500m", "1", "2", "5" };
+	int ch, c0 = 0, c1 = 3, r0 = M93_RANGE_MIN, r1 = M93_RANGE_MAX, range, rv, fails = 0;
+	const struct m93xx_vcal *v;
+
+	if (!need_bus())
+		return 1;
+	if (argc > 1 && strcmp(argv[1], "all") != 0)
+		c0 = c1 = (int)strtol(argv[1], NULL, 10) - 1;
+	if (argc > 2 && strcmp(argv[2], "all") != 0)
+		r0 = r1 = fe_range(argv[2]);
+	if (c0 < 0 || c1 > 3 || r0 < M93_RANGE_MIN) {
+		printf("usage: vcal9374 [1..4|all] [V/div|all]   (after init9374)\n");
+		return 1;
+	}
+	for (ch = c0; ch <= c1; ch++) {
+		for (range = r0; range <= r1; range++) {
+			rv = m937x_vcal_run(&bus, &regs, ch, range, delay_ms, NULL, log_printf, NULL);
+			v = &regs.vcal[ch][range - M93_RANGE_MIN];
+			if (rv == 0)
+				printf("ch%d %-4s: G %d gain %04x zero %04x %8.1f codes/div\n", ch + 1,
+				    name[range - M93_RANGE_MIN], regs.vcal_g937[ch][range - M93_RANGE_MIN], v->gain,
+				    v->zero, (double)v->per_div);
+			else
+				printf("ch%d %-4s: failed (%d)\n", ch + 1, name[range - M93_RANGE_MIN], rv);
+			fails += rv != 0;
+		}
+	}
+	return fails != 0;
+}
+
+static int cmd_vcal(int argc, char **argv)
+{
+	static const char *const name[] = { "2m", "5m", "10m", "20m", "50m", "100m", "200m", "500m", "1", "2", "5" };
+	struct m93xx_vcal_report rep;
+	unsigned settle = argc > 3 ? (unsigned)strtoul(argv[3], NULL, 10) : 20;
+	int ch, c0 = 0, c1 = 3, r0 = M93_RANGE_MIN, r1 = M93_RANGE_MAX, range, rv, fails = 0;
+	const struct m93xx_vcal *v;
+
+	if (!need_bus())
+		return 1;
+	if (argc > 1 && strcmp(argv[1], "all") != 0)
+		c0 = c1 = (int)strtol(argv[1], NULL, 10) - 1;
+	if (argc > 2 && strcmp(argv[2], "all") != 0)
+		r0 = r1 = fe_range(argv[2]);
+	if (c0 < 0 || c1 > 3 || r0 < M93_RANGE_MIN) {
+		printf("usage: vcal [1..4|all] [V/div|all] [settle ms, 20]\n");
+		return 1;
+	}
+	printf("ch range   cpd@mid  gain  cpd    zero@mid  zero  codes/div  steps\n");
+	for (ch = c0; ch <= c1; ch++) {
+		for (range = r0; range <= r1; range++) {
+			memset(&rep, 0, sizeof(rep));
+			rv = m93xx_vcal_run(&bus, &regs, ch, range, settle, delay_ms, NULL, &rep);
+			v = &regs.vcal[ch][range - M93_RANGE_MIN];
+			printf("%d  %-5s  %6.2f  ", ch + 1, name[range - M93_RANGE_MIN], (double)rep.cpd_mid);
+			if (rv == 0)
+				printf("%04x  %6.2f  %+6.2f  %04x  %8.1f  %u\n", v->gain, (double)rep.cpd, (double)rep.zero_mid,
+				    v->zero, (double)v->per_div, rep.steps);
+			else
+				printf("failed (%d)%s: cpd %.2f, zero@mid %+.2f, zero %+.2f, %u steps\n", rv,
+				    rv == -EBUSY ? ", an input is at 50 ohm" : "", (double)rep.cpd, (double)rep.zero_mid,
+				    (double)rep.zero, rep.steps);
+			fails += rv != 0;
+			if (rv == -EBUSY)
+				return 1;
+		}
+		if (regs.range[ch] != 0)	/* the channel's own range, now calibrated */
+			m93xx_vert_set(&bus, &regs, ch, regs.range[ch], regs.cpl[ch], 0, delay_ms, NULL);
+	}
+	return fails != 0;
+}
+
+#define CAL_FILE	SD_MOUNT "/cal93.bin"
+#define CAL_FILE_937	SD_MOUNT "/cal9374.bin"	/* 9350/9370/9380: m937x_cal_pack() */
+
+
+/* the calibrations (tcal, vcal) to or from the µSD card */
+static int cal_file(bool save, bool quiet)
+{
+	static uint8_t img[M93_CAL_IMAGE_MAX];
+	const char *name = is937x() ? CAL_FILE_937 : CAL_FILE;
+	FILE *f;
+	int n, rv;
+
+	if (sd_mount() != 0)
+		return -1;
+	if (save) {
+		n = is937x() ? m937x_cal_pack(&regs, img, sizeof(img)) : m93xx_cal_pack(&regs, img, sizeof(img));
+		f = fopen(name, "wb");
+		rv = n > 0 && f != NULL && fwrite(img, 1, (size_t)n, f) == (size_t)n ? 0 : -1;
+		if (f != NULL && fclose(f) != 0)
+			rv = -1;
+		if (rv == 0 && sd_flush() != 0)
+			rv = -1;
+		printf("calibration %s %s (%d bytes)\n", rv == 0 ? "saved to" : "NOT saved to", name, n);
+		return rv;
+	}
+	f = fopen(name, "rb");
+	if (f == NULL) {
+		if (!quiet)
+			printf("%s: %s\n", name, strerror(errno));
+		return -1;
+	}
+	n = (int)fread(img, 1, sizeof(img), f);
+	fclose(f);
+	rv = is937x() ? m937x_cal_unpack(&regs, img, n > 0 ? (unsigned)n : 0) :
+	    m93xx_cal_unpack(&regs, img, n > 0 ? (unsigned)n : 0);
+	printf("calibration %s %s\n", rv == 0 ? "loaded from" : "NOT loaded (wrong or damaged file):", name);
+	return rv;
+}
+
+static void cal_show(void)
+{
+	static const char *const name[] = { "2m", "5m", "10m", "20m", "50m", "100m", "200m", "500m", "1", "2", "5" };
+	const struct m93xx_vcal *v;
+	const struct m93xx_tcal *t;
+	int ch, i, inv;
+
+	for (ch = 0; ch < 4; ch++) {
+		printf("ch%d vcal:", ch + 1);
+		for (i = 0; i <= M93_RANGE_MAX - M93_RANGE_MIN; i++) {
+			v = &regs.vcal[ch][i];
+			if (v->valid && is937x())
+				printf(" %s G%d %04x/%04x", name[i], regs.vcal_g937[ch][i], v->gain, v->zero);
+			else if (v->valid)
+				printf(" %s %04x/%04x", name[i], v->gain, v->zero);
+			else
+				printf(" %s -", name[i]);
+		}
+		if (is937x()) {
+			printf("\n");
+			continue;
+		}
+		printf("\n    tcal:");
+		for (inv = 0; inv < 2; inv++) {
+			t = &regs.tcal[ch][inv];
+			if (t->valid)
+				printf(" %s rise %.0f fall %.0f slope %.2f;", inv ? "inverting" : "normal", (double)t->rise,
+				    (double)t->fall, (double)t->slope);
+			else
+				printf(" %s -;", inv ? "inverting" : "normal");
+		}
+		printf("\n");
+	}
+}
+
+/* cal [show|save|load] */
+static int cmd_cal(int argc, char **argv)
+{
+	if (argc == 1 || strcmp(argv[1], "show") == 0) {
+		cal_show();
+		return 0;
+	}
+	if (strcmp(argv[1], "save") == 0)
+		return cal_file(true, false) != 0;
+	if (strcmp(argv[1], "load") == 0)
+		return cal_file(false, false) != 0;
+	printf("usage: cal [show|save|load] (%s, init9304 / %s, init9374 load them)\n", CAL_FILE, CAL_FILE_937);
+	return 1;
+}
+
+static struct display disp;
+
+/* disp [<mode>|edid|status|pattern]: the BBB HDMI output (TDA19988), e.g. to an RTD2556 eDP board */
+static int cmd_disp(int argc, char **argv)
+{
+	uint32_t st;
+	size_t i;
+	int rv;
+
+	if (argc == 1) {
+		printf("display %s", disp.mode != NULL ? disp.mode->name : "off");
+		if (disp.mode != NULL)
+			printf(", pixel clock %lu kHz, TDA19988 %04x", (unsigned long)disp.pclk_khz, disp.tda_version);
+		printf("\nmodes:");
+		for (i = 0; i < display_mode_count; i++)
+			printf(" %s", display_modes[i].name);
+		printf("\n");
+		return 0;
+	}
+	if (strcmp(argv[1], "edid") == 0) {
+		display_print_edid();
+		return 0;
+	}
+	if (strcmp(argv[1], "status") == 0) {
+		if (disp.mode == NULL) {	/* the LCDC registers abort with its clock off */
+			printf("display off\n");
+			return 0;
+		}
+		st = display_lcdc_status();
+		printf("LCDC IRQSTATUS_RAW %03lx:%s%s%s%s\n", (unsigned long)st,
+		    st & (1u << 0) ? " frame-done" : "", st & (1u << 2) ? " SYNC-LOST" : "",
+		    st & (1u << 5) ? " FIFO-UNDERFLOW" : "", st & (3u << 8) ? " eof" : "");
+		return 0;
+	}
+	if (strcmp(argv[1], "rotate") == 0) {
+		if (argc == 3 && (strcmp(argv[2], "0") == 0 || strcmp(argv[2], "180") == 0))
+			disp.rot180 = argv[2][0] == '1';
+		else if (argc != 2) {
+			printf("usage: disp rotate [0|180]\n");
+			return 1;
+		}
+		printf("rotation %d\n", disp.rot180 ? 180 : 0);
+		if (argc == 3 && disp.mode != NULL)
+			display_test_pattern(&disp);
+		return 0;
+	}
+	if (strcmp(argv[1], "pattern") == 0) {
+		if (disp.mode == NULL) {
+			printf("display off: disp <mode> first\n");
+			return 1;
+		}
+		display_test_pattern(&disp);
+		return 0;
+	}
+	for (i = 0; i < display_mode_count && strncmp(argv[1], display_modes[i].name, strlen(argv[1])) != 0; i++)
+		;
+	if (i == display_mode_count) {
+		printf("usage: disp [<mode, e.g. 1024x768>|edid|status|pattern|rotate [0|180]]\n");
+		return 1;
+	}
+	rv = display_init(&disp, &display_modes[i]);
+	if (rv != 0) {
+		printf("display %s: failed (%d)\n", display_modes[i].name, rv);
+		return 1;
+	}
+	display_test_pattern(&disp);
+	printf("display %s: pixel clock %lu kHz (want %lu), TDA19988 %04x\n", disp.mode->name,
+	    (unsigned long)disp.pclk_khz, (unsigned long)disp.mode->pclk_khz, disp.tda_version);
+	return 0;
+}
+
+/* 6.7.0 power-on init up to the front ends (docs/18 parts 1-4), then the power-on beep (c0478, 100 ms) */
+static int cmd_init9304(int argc, char **argv)
+{
+	int rv;
+
+	(void)argc;
+	(void)argv;
+	if (!need_bus())
+		return 1;
+	/* a known state: _RESET clears the front-end, trigger and TV/EXT registers (inputs disconnected) */
+	bus_acq_reset(&bus, true);
+	rtems_task_wake_after(RTEMS_MILLISECONDS_TO_TICKS(10));
+	bus_acq_reset(&bus, false);
+	rtems_task_wake_after(RTEMS_MILLISECONDS_TO_TICKS(50));
+	regs.allow_50ohm = false;
+	rv = m93xx_init(&bus, &mi, &regs, log_printf, NULL);
+	if (rv == -EIO || rv == 0) {
+		memset(&ovl, 0, sizeof(ovl));
+		ovl_on = true;
+		printf("overload watch on (ovl)\n");
+		buzzer(true);
+		rtems_task_wake_after(RTEMS_MILLISECONDS_TO_TICKS(100));
+		buzzer(false);
+	}
+	printf("init9304: %s\n", rv == 0 ? "done" : rv == -EIO ? "done, with failed steps" : "no 9304 main board");
+	if (rv == 0 || rv == -EIO)
+		cal_file(false, true);		/* the saved calibrations, if any (cal save) */
+	return rv != 0;
+}
+
+/* docs/19: 9350/9370/9380 setup for an acquisition (m937x_init) */
+static int cmd_init9374(int argc, char **argv)
+{
+	int rv;
+
+	(void)argc;
+	(void)argv;
+	if (!need_bus())
+		return 1;
+	bus_acq_reset(&bus, true);
+	rtems_task_wake_after(RTEMS_MILLISECONDS_TO_TICKS(10));
+	bus_acq_reset(&bus, false);
+	rtems_task_wake_after(RTEMS_MILLISECONDS_TO_TICKS(50));
+	regs.allow_50ohm = false;
+	rv = m937x_init(&bus, &mi, &regs, delay_ms, NULL, log_printf, NULL);
+	printf("init9374: %s\n", rv == 0 ? "done" : rv == -EIO ? "done, with failed steps" : "no 937x main board");
+	if (rv == 0 || rv == -EIO)
+		cal_file(false, true);		/* the saved calibration, if any (vcal9374, cal save) */
+	return rv != 0 && rv != -EIO;
+}
+
+/* record length */
+static int cmd_rec(int argc, char **argv)
+{
+	if (!need_bus())
+		return 1;
+	if (argc > 1)
+		acq_gen++;	/* a new geometry: running waits and the last record are void */
+	if (argc > 1 && m93xx_record(&bus, &regs, (uint32_t)strtoul(argv[1], NULL, 10)) != 0) {
+		printf("usage: rec [points: 16..%u, a multiple of 16, decimal]\n", (unsigned)M93X_REC_MAX(&regs));
+		return 1;
+	}
+	printf("record %lu points, ring %lu words (MTB +0x04 = %lu)\n", (unsigned long)regs.rec,
+	    (unsigned long)m93xx_ring_words(&regs), (unsigned long)regs.rec / 16 + 1);
+	return 0;
+}
+
+/* MTB411 sample period */
+static int cmd_tb(int argc, char **argv)
+{
+	if (!need_bus())
+		return 1;
+	if (argc > 1)
+		acq_gen++;
+	if (argc > 1 && m93xx_timebase(&bus, &regs, (uint32_t)strtoul(argv[1], NULL, 10)) != 0) {
+		printf("BERR\n");
+		return 1;
+	}
+	printf("FD %lu: %.3f us/sample, ring of %u samples = %.3f ms\n", (unsigned long)regs.fd,
+	    (double)m93xx_sample_ns(&regs) * 1e-3, (unsigned)m93xx_ring_words(&regs), (double)m93xx_acq_fill_ns(&regs) * 1e-6);
+	return 0;
+}
+
+/* tb9374 [period: 4n, 250n, 3u, 1m]: 937x sample period through _TRIB and the MTB411 FD (m937x_timebase) */
+static int cmd_tb9374(int argc, char **argv)
+{
+	double v;
+	char *end;
+	int rv;
+
+	if (!need_bus())
+		return 1;
+	if (!is937x()) {
+		printf("tb9374: no 937x main board identified (init9374)\n");
+		return 1;
+	}
+	if (argc > 1) {
+		acq_gen++;
+		v = strtod(argv[1], &end);
+		v *= *end == 'n' ? 1 : *end == 'u' ? 1e3 : *end == 'm' ? 1e6 : *end == 's' ? 1e9 : 0;
+		rv = v >= 1 && v < 4e9 ? m937x_timebase(&bus, &regs, (uint32_t)lround(v), delay_ms, NULL) : -EINVAL;
+		if (rv != 0) {
+			printf("usage: tb9374 <sample period: 4n 5n 10n 20n 25n 40n 50n 100n .. 3u 1m> (error %d: %s)\n", rv,
+			    rv == -EINVAL ? "no _TRIB/FD setting gives it" : "bus");
+			return 1;
+		}
+	}
+	printf("_TRIB %04x%s, FD %lu: %.3f ns/sample, ring of %u samples = %.3f ms\n", regs.trib,
+	    (regs.trib & TRIB_DISFD) ? " (DISFD)" : "", (unsigned long)regs.fd, (double)m93xx_sample_ns(&regs),
+	    (unsigned)m93xx_ring_words(&regs), (double)m93xx_acq_fill_ns(&regs) * 1e-6);
+	return 0;
+}
+
+/* MTB411 registers with the fixed-time read (normal reads give ff on the 9304, docs/16 §3.3a) */
+static int cmd_mtb(int argc, char **argv)
+{
+	uint8_t buf[MTB_LEN];
+	unsigned off, n, i;
+
+	if (!need_bus())
+		return 1;
+	off = argc > 1 ? hex(argv[1]) : 0;
+	n = argc > 2 ? hex(argv[2]) : MTB_LEN - off;
+	if (off >= MTB_LEN || m93xx_mtb_read(&bus, off, buf, n) != 0) {
+		printf("usage: mtb [off [n]], off + n <= %x\n", MTB_LEN);
+		return 1;
+	}
+	for (i = 0; i < n; i++) {
+		if (i % 16 == 0)
+			printf("%s%08x:", i ? "\n" : "", (unsigned)(M93_MTB + off + i));
+		printf(" %02x", buf[i]);
+	}
+	printf("\n");
+	return 0;
+}
+
+static int cmd_sd(int argc, char **argv)
+{
+	if (argc >= 2 && strcmp(argv[1], "mount") == 0)
+		return sd_mount() != 0;
+	if (argc >= 2 && strcmp(argv[1], "umount") == 0)
+		return sd_unmount() != 0;
+	printf("usage: sd mount|umount (now %s)\n", sd_is_mounted() ? "mounted at " SD_MOUNT : "not mounted");
+	return 1;
+}
+
+static int cmd_update(int argc, char **argv)
+{
+	(void)argc;
+	(void)argv;
+	return update_install() != 0;
+}
+
+static int cmd_reboot(int argc, char **argv)
+{
+	(void)argc;
+	(void)argv;
+	printf("rebooting in 0.5 s\n");
+	update_reboot(500);
+	return 0;
+}
+
+/* docs/20 §2: the channel part of a wave frame header from the shadows */
+static void wave_ch_info(struct wave_ch *c, int ch)
+{
+	int range = regs.range[ch];
+	const struct m93xx_vcal *v;
+	uint32_t bwl = regs.fe24[ch] & (FE937_BWL25 | FE937_BWL200);
+
+	c->counts_per_div = (float)M93_COUNTS_PER_DIV;
+	c->coupling = regs.cpl[ch] == CPL_AC1M ? WAVE_CPL_AC1M : regs.cpl[ch] == CPL_GND ? WAVE_CPL_GND :
+	    regs.cpl[ch] == CPL_DC50 ? WAVE_CPL_DC50 : WAVE_CPL_DC1M;
+	c->bwl = bwl & FE937_BWL25 ? WAVE_BWL_25M : bwl ? WAVE_BWL_200M : WAVE_BWL_FULL;
+	if (range < M93_RANGE_MIN || range > M93_RANGE_MAX)
+		return;
+	v = &regs.vcal[ch][range - M93_RANGE_MIN];
+	c->volts_per_div = (float)m93xx_range_vdiv(range);
+	c->offset_div = v->valid && v->per_div != 0 ? ((float)regs.offset[ch] - (float)v->zero) / v->per_div : 0.0f;
+	c->range = (uint8_t)range;
+	c->flags = WAVE_CH_SET;
+}
+
+/*
+ * docs/20 §2: one display frame for the wave port and the scope screen (937x, 9304). Arms with the trigger at trig_pct of the record, waits for it
+ * (wait_for lets the lock go, so shell commands still run), then reads every decim-th sample of the channels asked
+ * for.
+ */
+static size_t wave_frame(const struct wave_req *req, uint32_t seq, uint8_t *out, size_t max)
+{
+	struct wave_hdr *h = (struct wave_hdr *)out;
+	int8_t *data = (int8_t *)(out + sizeof(*h));
+	unsigned points = req->points != 0 ? req->points : WAVE_POINTS_DEFAULT;
+	unsigned pct = req->trig_pct != 0 ? req->trig_pct : 50, ch, k = 0, decim, ea;
+	bool force = req->flags & WAVE_REQ_FORCE, falling;
+	struct m93xx_acq_info ai;
+	uint32_t post;
+	double level;
+	int rv = -EINVAL;
+
+	wave_hdr_init(h, seq, points);
+	h->trig_level_div = NAN;
+	rtems_recursive_mutex_lock(&cmd_lock);
+	if (!bus_ready || !(is937x() || is9304()) || points < 16 || points > WAVE_POINTS_MAX || points > regs.rec ||
+	    pct > 100 ||
+	    sizeof(*h) + 4u * points > max)
+		goto fail;
+	decim = regs.rec / points;
+	post = (uint32_t)((uint64_t)regs.rec * (100 - pct) / 100 / 16);
+	h->decim = decim;
+	h->rec_points = regs.rec;
+	h->sample_ns = (double)m93xx_sample_ns(&regs);
+	for (ch = 0; ch < 4; ch++)
+		wave_ch_info(&h->ch[ch], (int)ch);
+	if (is937x() && regs.tsrc937 >= 1 && regs.tsrc937 <= 4) {
+		h->trig_src = regs.tsrc937;
+		h->trig_slope = (regs.tcpl937[regs.tsrc937 - 1] & 3) == TRIG937_FALL;
+		if (m937x_trig_level(&regs, &level, &falling) == 0)
+			h->trig_level_div = (float)(level / M93_COUNTS_PER_DIV);
+	}
+	for (ch = 0; is9304() && ch < 4; ch++) {
+		if (regs.fe[ch] & FE_TRIG2) {	/* the path A source (cmd_trig) */
+			h->trig_src = (uint8_t)(ch + 1);
+			h->trig_level_div = (float)(m93xx_tcal_counts(&regs, (int)ch) / M93_COUNTS_PER_DIV);
+			break;
+		}
+	}
+	if ((rv = acq_start(force ? 0 : post, false)) != 0)
+		goto fail;
+	rv = force ? 0 : wait_for(m93xx_acq_done, (uint64_t)(req->timeout_ms != 0 ? req->timeout_ms : 1) * 1000000u);
+	if (rv < 0)
+		goto fail;
+	if (rv == 1) {
+		if ((rv = acq_finish(&ai)) != 0)
+			goto fail;
+		ea = ai.ea;
+		h->status = WAVE_ST_TRIGGERED;
+		h->trig_pos = (float)(((is937x() ? m937x_acq_trig_pos(&regs, &ai, regs.rec, post) :
+		    m93xx_acq_trig_pos(&regs, &ai, regs.rec, post)) - (double)(regs.rec - points * decim)) / decim);
+	} else if (req->flags & (WAVE_REQ_AUTO | WAVE_REQ_FORCE)) {
+		if ((rv = acq_force_end(&ea)) != 0)
+			goto fail;
+		h->status = WAVE_ST_AUTO;
+	} else {
+		m93xx_acq_stop(&bus, &regs);
+		h->status = WAVE_ST_TIMEOUT;
+		goto out;
+	}
+	for (ch = 0; ch < 4; ch++) {
+		if (!(req->ch_mask & (1u << ch)))
+			continue;
+		if ((rv = m93xx_acq_read_decim(&bus, &regs, (int)ch, ea, data + k * points, points, decim)) != 0)
+			goto fail;
+		h->ch_mask |= (uint8_t)(1u << ch);
+		k++;
+	}
+	goto out;
+fail:
+	if (bus_ready)
+		m93xx_acq_stop(&bus, &regs);
+	h->status = rv == -EINTR ? WAVE_ST_RETRY : WAVE_ST_ERROR;
+	h->ch_mask = 0;
+	k = 0;
+out:
+	h->time_us = rtems_clock_get_uptime_nanoseconds() / 1000u;
+	rtems_recursive_mutex_unlock(&cmd_lock);
+	return sizeof(*h) + (size_t)k * points;
+}
+
+/*
+ * The scope screen (docs/20 §5 item 1): the ui core on the HDMI output, driven by the front panel. Two tasks:
+ *   - acquisition: the next request from the ui, wave_frame() (it lets cmd_lock go while it waits), the frame
+ *     back to the ui;
+ *   - screen: every SCOPE_TICK_MS the queued panel messages as ui keys and knobs (which set the hardware through
+ *     the ui_host calls below), then a render into the back buffer and display_present() (turned if rot180).
+ * The ui state is under scope.lock, taken for short times only; the hardware under cmd_lock, so shell commands
+ * still run beside it. The lock order is scope.lock, then cmd_lock.
+ */
+#define SCOPE_TICK_MS	40
+#define SCOPE_MODE	"1024x768"
+/* the MENU 1..7 keys beside the screen, in its pixels: the 9314 in the printed frame, from a photo (2026-11-25) */
+#define SCOPE_MENU_Y0		163.0f
+#define SCOPE_MENU_PITCH	71.5f
+
+static struct {
+	struct ui u;
+	rtems_mutex lock;
+	uint16_t *back;
+	volatile bool run;
+	volatile int tasks;
+	uint32_t seq, frames, fps_frames;
+	uint64_t fps_t0;
+	unsigned render_us, present_us;
+} scope = { .lock = RTEMS_MUTEX_INITIALIZER("scope") };
+static uint8_t scope_buf[sizeof(struct wave_hdr) + 4 * WAVE_POINTS_MAX];
+
+static void scope_vert(void *ctx, int ch, const struct ui_channel *c)
+{
+	int range = M93_RANGE_MIN + c->range, rv;
+	bool dc = c->coupling != WAVE_CPL_AC1M;
+
+	rtems_recursive_mutex_lock(&cmd_lock);
+	if (is937x()) {
+		rv = m937x_vert_set(&bus, &regs, ch, range, dc, c->offset_div, delay_ms, NULL);
+		if (rv >= 0 && m937x_bwl_set(&bus, &regs, ch, c->bwl == WAVE_BWL_25M ? FE937_BWL25 :
+		    c->bwl == WAVE_BWL_200M ? FE937_BWL200 : 0) != 0)
+			rv = -EIO;
+	} else {
+		rv = m93xx_vert_set(&bus, &regs, ch, range, dc ? CPL_DC1M : CPL_AC1M, c->offset_div, delay_ms, NULL);
+	}
+	rtems_recursive_mutex_unlock(&cmd_lock);
+	if (rv == -ENODATA)
+		ui_notice(ctx, "CH%d %sV/div: not calibrated (vcal)", ch + 1, ui_range_names[c->range]);
+	else if (rv < 0)
+		ui_notice(ctx, "CH%d: error %d", ch + 1, rv);
+}
+
+static void scope_timebase(void *ctx, double sample_ns, uint32_t rec)
+{
+	int rv;
+
+	rtems_recursive_mutex_lock(&cmd_lock);
+	acq_gen++;
+	if (is937x())
+		rv = m937x_timebase(&bus, &regs, (uint32_t)lround(sample_ns), delay_ms, NULL);
+	else	/* 10 ns x (FD + 1) */
+		rv = m93xx_timebase(&bus, &regs, sample_ns <= 10 ? 0 : (uint32_t)lround(sample_ns / 10) - 1);
+	if (rv == 0)
+		rv = m93xx_record(&bus, &regs, rec);
+	rtems_recursive_mutex_unlock(&cmd_lock);
+	if (rv != 0)
+		ui_notice(ctx, "time base %.0f ns, %lu points: error %d", sample_ns, (unsigned long)rec, rv);
+}
+
+static void scope_trigger(void *ctx, int src, int slope, int cpl, float level_div)
+{
+	double counts = level_div * M93_COUNTS_PER_DIV;
+	uint16_t code;
+	int rv;
+
+	rtems_recursive_mutex_lock(&cmd_lock);
+	if (is937x()) {
+		rv = m937x_tcal_code(&regs, src, slope != 0, counts, &code);
+		if (rv == 0)
+			rv = m937x_trig_edge(&bus, &regs, src, slope != 0, cpl, code);
+	} else {
+		rv = m93xx_trig_edge(&bus, &regs, src, slope != 0, cpl, m93xx_tcal_code(&regs, src, slope != 0, counts),
+		    delay_ms, NULL);
+	}
+	rtems_recursive_mutex_unlock(&cmd_lock);
+	if (rv == -ENODATA)
+		ui_notice(ctx, "CH%d: no threshold calibration (tcal)", src + 1);
+	else if (rv != 0)
+		ui_notice(ctx, "trigger: error %d", rv);
+}
+
+static rtems_task scope_acq_task(rtems_task_argument arg)
+{
+	const struct wave_hdr *h = (const struct wave_hdr *)scope_buf;
+	struct wave_req req;
+	bool want;
+
+	(void)arg;
+	while (scope.run) {
+		rtems_mutex_lock(&scope.lock);
+		want = ui_next_request(&scope.u, &req);
+		rtems_mutex_unlock(&scope.lock);
+		if (!want) {
+			rtems_task_wake_after(RTEMS_MILLISECONDS_TO_TICKS(SCOPE_TICK_MS));
+			continue;
+		}
+		wave_frame(&req, scope.seq++, scope_buf, sizeof(scope_buf));
+		rtems_mutex_lock(&scope.lock);
+		ui_frame(&scope.u, h, (const int8_t *)(scope_buf + sizeof(*h)));
+		if (h->status & (WAVE_ST_TRIGGERED | WAVE_ST_AUTO))
+			scope.frames++;
+		rtems_mutex_unlock(&scope.lock);
+		/* let the screen task in; after an error, do not spin on it */
+		rtems_task_wake_after(h->status & WAVE_ST_ERROR ? RTEMS_MILLISECONDS_TO_TICKS(200) : 1);
+	}
+	scope.tasks--;
+	rtems_task_exit();
+}
+
+static rtems_task scope_screen_task(rtems_task_argument arg)
+{
+	struct ui_canvas c;
+	struct fp_event ev;
+	const char *name;
+	uint64_t t0, t1, t2;
+	int i, rv;
+
+	(void)arg;
+	ui_canvas_init(&c, scope.back, disp.mode->hdisplay, disp.mode->vdisplay, disp.mode->hdisplay);
+	while (scope.run) {
+		t0 = rtems_clock_get_uptime_nanoseconds();
+		rtems_mutex_lock(&scope.lock);
+		for (i = 0; fp_ready && i < 16; i++) {	/* the queued panel messages */
+			rtems_recursive_mutex_lock(&cmd_lock);
+			rv = fp_poll(&fp, &ev);
+			if (fp_watchdog_expired(&fp))
+				fp_restart(&fp, 1000);
+			rtems_recursive_mutex_unlock(&cmd_lock);
+			if (rv != 0 || ev.type == FP_EV_NONE)
+				break;
+			if (ev.type == FP_EV_BUTTON && ev.pressed && (name = fp_map_button(&fp_map_9304, ev.code)) != NULL)
+				ui_key(&scope.u, name);
+			else if (ev.type == FP_EV_KNOB && ev.delta != 0 && (name = fp_map_knob(&fp_map_9304, ev.code)) != NULL)
+				ui_knob(&scope.u, name, ev.delta);
+		}
+		if (t0 - scope.fps_t0 >= 1000000000u) {
+			scope.u.fps = (float)((double)(scope.frames - scope.fps_frames) * 1e9 / (double)(t0 - scope.fps_t0));
+			scope.fps_frames = scope.frames;
+			scope.fps_t0 = t0;
+		}
+		t1 = rtems_clock_get_uptime_nanoseconds();
+		ui_render(&scope.u, &c);
+		rtems_mutex_unlock(&scope.lock);
+		t2 = rtems_clock_get_uptime_nanoseconds();
+		display_present(&disp, scope.back);
+		scope.render_us = (unsigned)((t2 - t1) / 1000u);
+		scope.present_us = (unsigned)((rtems_clock_get_uptime_nanoseconds() - t2) / 1000u);
+		t1 = (rtems_clock_get_uptime_nanoseconds() - t0) / 1000000u;
+		rtems_task_wake_after(RTEMS_MILLISECONDS_TO_TICKS(t1 < SCOPE_TICK_MS ? SCOPE_TICK_MS - t1 : 1));
+	}
+	scope.tasks--;
+	rtems_task_exit();
+}
+
+static int scope_start(void)
+{
+	static const struct ui_host host = {
+		.ctx = &scope.u, .vert = scope_vert, .timebase = scope_timebase, .trigger = scope_trigger,
+	};
+	rtems_id id;
+	size_t i;
+	int rv;
+
+	if (!need_bus())
+		return 1;
+	if (!is937x() && !is9304()) {
+		printf("scope: no main board identified (init9304 or init9374)\n");
+		return 1;
+	}
+	rtems_recursive_mutex_lock(&cmd_lock);
+	for (i = 0; disp.mode == NULL && i < display_mode_count; i++)
+		if (strncmp(display_modes[i].name, SCOPE_MODE, strlen(SCOPE_MODE)) == 0 &&
+		    (rv = display_init(&disp, &display_modes[i])) != 0)
+			printf("scope: display %s: error %d\n", display_modes[i].name, rv);
+	rv = fp_start();
+	rtems_recursive_mutex_unlock(&cmd_lock);
+	if (disp.mode == NULL)
+		return 1;
+	if (rv < 0)
+		printf("scope: front panel: error %d, running without it\n", rv);
+	free(scope.back);
+	scope.back = malloc((size_t)disp.mode->hdisplay * disp.mode->vdisplay * 2);
+	if (scope.back == NULL)
+		return 1;
+	ui_init(&scope.u, &host);
+	scope.u.sample_min_ns = is937x() ? 4.0 : 10.0;
+	scope.u.menu_y0 = SCOPE_MENU_Y0;
+	scope.u.menu_pitch = SCOPE_MENU_PITCH;
+	ui_apply_all(&scope.u);
+	scope.run = true;
+	scope.fps_t0 = rtems_clock_get_uptime_nanoseconds();
+	scope.frames = scope.fps_frames = 0;
+	for (i = 0; i < 2; i++) {
+		if (rtems_task_create(rtems_build_name('S', 'C', 'P', i == 0 ? 'A' : 'S'), 120, 32 * 1024,
+		    RTEMS_DEFAULT_MODES, RTEMS_FLOATING_POINT, &id) != RTEMS_SUCCESSFUL)
+			break;
+		scope.tasks++;
+		rtems_task_start(id, i == 0 ? scope_acq_task : scope_screen_task, 0);
+	}
+	printf("scope: running on %s%s, panel %s\n", disp.mode->name, disp.rot180 ? " turned 180" : "",
+	    rv >= 0 ? "on" : "off");
+	return scope.tasks == 2 ? 0 : 1;
+}
+
+/* scope [start|stop|status]: the scope screen on the HDMI output with the front panel. Not under cmd_lock: stop
+ * waits for the tasks, which take it. */
+static int cmd_scope(int argc, char **argv)
+{
+	int i;
+
+	if (argc > 1 && strcmp(argv[1], "start") == 0) {
+		if (scope.run) {
+			printf("scope: running\n");
+			return 0;
+		}
+		return scope_start();
+	}
+	if (argc > 1 && strcmp(argv[1], "stop") == 0) {
+		scope.run = false;
+		for (i = 0; i < 300 && scope.tasks > 0; i++)
+			rtems_task_wake_after(RTEMS_MILLISECONDS_TO_TICKS(10));
+		printf("scope: %s\n", scope.tasks == 0 ? "stopped" : "tasks still running");
+		return scope.tasks != 0;
+	}
+	if (argc == 4 && strcmp(argv[1], "menu") == 0) {	/* fine-tune the boxes against the MENU keys */
+		rtems_mutex_lock(&scope.lock);
+		scope.u.menu_y0 = strtof(argv[2], NULL);
+		scope.u.menu_pitch = strtof(argv[3], NULL);
+		rtems_mutex_unlock(&scope.lock);
+	} else if (argc > 1 && strcmp(argv[1], "status") != 0) {
+		printf("usage: scope [start|stop|status|menu <key 1 y> <pitch>]\n");
+		return 1;
+	}
+	printf("scope: %s, %lu frames, %.1f frames/s, render %u us, present %u us, menu keys at %.1f + %.1f px\n",
+	    scope.run ? "running" : "stopped", (unsigned long)scope.frames, (double)scope.u.fps, scope.render_us,
+	    scope.present_us, (double)scope.u.menu_y0, (double)scope.u.menu_pitch);
+	return 0;
+}
+
+/* one adapter command at a time, whichever shell it comes from */
+#define LOCKED(fn)							\
+	static int fn##_locked(int argc, char **argv)			\
+	{								\
+		int rv;							\
+									\
+		rtems_recursive_mutex_lock(&cmd_lock);			\
+		rv = fn(argc, argv);					\
+		rtems_recursive_mutex_unlock(&cmd_lock);		\
+		return rv;						\
+	}
+LOCKED(cmd_ad)
+LOCKED(cmd_read)
+LOCKED(cmd_write)
+LOCKED(cmd_probe)
+LOCKED(cmd_ser)
+LOCKED(cmd_bit)
+LOCKED(cmd_id)
+LOCKED(cmd_mem)
+LOCKED(cmd_iic)
+LOCKED(cmd_wdadc)
+LOCKED(cmd_init9374)
+LOCKED(cmd_vcal9374)
+LOCKED(cmd_vert)
+LOCKED(cmd_bwl9374)
+LOCKED(cmd_t16)
+LOCKED(cmd_bench)
+LOCKED(cmd_fp)
+LOCKED(cmd_trace)
+LOCKED(cmd_i2c)
+LOCKED(cmd_rtc)
+LOCKED(cmd_ee)
+LOCKED(cmd_pmic)
+LOCKED(cmd_beep)
+LOCKED(cmd_init9304)
+LOCKED(cmd_mtb)
+LOCKED(cmd_tb)
+LOCKED(cmd_rec)
+LOCKED(cmd_ovl)
+LOCKED(cmd_fe)
+LOCKED(cmd_acq)
+LOCKED(cmd_acqt)
+LOCKED(cmd_recdump)
+LOCKED(cmd_trig)
+LOCKED(cmd_trig9374)
+LOCKED(cmd_tcal9374)
+LOCKED(cmd_tb9374)
+LOCKED(cmd_tcal)
+LOCKED(cmd_vcal)
+LOCKED(cmd_cal)
+LOCKED(cmd_disp)
+LOCKED(cmd_sd)
+LOCKED(cmd_update)
+LOCKED(cmd_reboot)
+
+static void net_bound(void)
+{
+	led_set(LED_NET, true);
+}
+
+static rtems_task Init(rtems_task_argument arg)
+{
+	(void)arg;
+	leds_init();			/* first: from here on the LEDs show how far the boot got */
+	printf("\nadaptertest: rev C/D GPMC adapter bring-up (docs/16 §4). 'help adapter' lists commands.\n"
+	    "Start with: ad init, ad reset 0, t16, fp init, fp watch\n");
+	rtems_shell_add_cmd("ad", "adapter", "ad init|reset 0|1|ctrl [mask val]|status|gpmcto on|off|rdfix ns|off",
+	    cmd_ad_locked);
+	rtems_shell_add_cmd("rb", "adapter", "rb addr [n]: read 8-bit port", cmd_read_locked);
+	rtems_shell_add_cmd("rh", "adapter", "rh addr [n] [b]: read halfwords (b: one block read)", cmd_read_locked);
+	rtems_shell_add_cmd("wb", "adapter", "wb addr val", cmd_write_locked);
+	rtems_shell_add_cmd("wh", "adapter", "wh addr val", cmd_write_locked);
+	rtems_shell_add_cmd("probe", "adapter", "probe addr [1|2]", cmd_probe_locked);
+	rtems_shell_add_cmd("ser", "adapter", "ser dev nbits [hexdata] [flags 1|2|4|8]", cmd_ser_locked);
+	rtems_shell_add_cmd("bit", "adapter", "bit dev [n]: read a 1-bit serial device n times", cmd_bit_locked);
+	rtems_shell_add_cmd("id", "adapter", "id: model detection", cmd_id_locked);
+	rtems_shell_add_cmd("mem", "adapter", "mem ch: 93xx buffer sizing", cmd_mem_locked);
+	rtems_shell_add_cmd("t16", "adapter", "t16: docs/16 section 4 steps 1-3", cmd_t16_locked);
+	rtems_shell_add_cmd("bench", "adapter", "bench addr [n] [r|w|b]: bus throughput", cmd_bench_locked);
+	rtems_shell_add_cmd("fp", "adapter", "fp init|poll|watch [s]|reset|raw b..", cmd_fp_locked);
+	rtems_shell_add_cmd("trace", "adapter", "trace on|off|dump [n]", cmd_trace_locked);
+	rtems_shell_add_cmd("i2c", "adapter", "i2c scan [bus] | rd bus addr reg [n] | wr bus addr b..", cmd_i2c_locked);
+	rtems_shell_add_cmd("rtc", "adapter", "rtc [set yymmddhhmmss]: DS3231", cmd_rtc_locked);
+	rtems_shell_add_cmd("init9374", "adapter", "init9374: 9350/9370/9380 setup, inputs 1 Mohm DC /100 (docs/19)", cmd_init9374_locked);
+	rtems_shell_add_cmd("vert", "adapter", "vert <1..4|all> <V/div> [dc|ac] [offset div]: calibrated range, 1 Mohm", cmd_vert_locked);
+	rtems_shell_add_cmd("bwl9374", "adapter", "bwl9374 <1..4> <full|200m|25m>: 937x bandwidth limit", cmd_bwl9374_locked);
+	rtems_shell_add_cmd("vcal9374", "adapter", "vcal9374 [1..4|all] [V/div|all]: 937x vertical calibration (docs/19)", cmd_vcal9374_locked);
+	rtems_shell_add_cmd("wdadc", "adapter", "wdadc: main-board ADC0858 inputs and the board temperature (NTC)", cmd_wdadc_locked);
+	rtems_shell_add_cmd("iic", "adapter", "iic init | iic rd bus dev off n: main-board PCD8584", cmd_iic_locked);
+	rtems_shell_add_cmd("ee", "adapter", "ee [off] [n]: 24LC256 cape EEPROM, read", cmd_ee_locked);
+	rtems_shell_add_cmd("beep", "adapter", "beep [ms|on|off]: 93xx buzzer (0x03200006 bit 2)", cmd_beep_locked);
+	rtems_shell_add_cmd("init9304", "adapter", "init9304: 6.7.0 power-on init, no relays, no arming (docs/18)",
+	    cmd_init9304_locked);
+	rtems_shell_add_cmd("rec", "adapter", "rec [points]: 9304 record length, a multiple of 16 (docs/18 part 7)",
+	    cmd_rec_locked);
+	rtems_shell_add_cmd("tb", "adapter", "tb [fd]: 9304 sample period 10 ns x (fd + 1), fd decimal (docs/18 part 7)",
+	    cmd_tb_locked);
+	rtems_shell_add_cmd("mtb", "adapter", "mtb [off [n]]: 9304 MTB411 registers, fixed-time read (docs/16 3.3a)",
+	    cmd_mtb_locked);
+	rtems_shell_add_cmd("ovl", "adapter", "ovl [on|off|clear]: 93xx 50 ohm overload watch, 30 ms (docs/18 part 6)",
+	    cmd_ovl_locked);
+	rtems_shell_add_cmd("fe", "adapter", "fe [<ch|all> <V/div> <gnd|dc|ac|dc50> | raw|trig|tvext|50 ...]: "
+	    "9304 front ends (docs/18 part 5)", cmd_fe_locked);
+	rtems_shell_add_cmd("acq", "adapter", "acq [n] [dump]: 9304 acquisition, forced trigger; n samples per channel (docs/18 "
+	    "part 7)", cmd_acq_locked);
+	rtems_shell_add_cmd("recdump", "adapter", "recdump <ch> [first] [count]: samples of the last acqt record", cmd_recdump_locked);
+	rtems_shell_add_cmd("acqt", "adapter", "acqt [post blocks] [timeout ms] [dump]: 9304 acquisition on the trigger "
+	    "(docs/18 part 7)", cmd_acqt_locked);
+	rtems_shell_add_cmd("trig9374", "adapter", "trig9374 [<1..4> <pos|neg> <level hex> [dc|ac|lfrej|hfrej|hf]]: 937x edge trigger", cmd_trig9374_locked);
+	rtems_shell_add_cmd("tcal9374", "adapter", "tcal9374 [1..4|all] [V/div] [settle ms]: 937x threshold calibration, a line per gain code", cmd_tcal9374_locked);
+	rtems_shell_add_cmd("tb9374", "adapter", "tb9374 [period: 4n 250n 3u 1m]: 937x sample period (_TRIB, MTB411 FD)", cmd_tb9374_locked);
+	rtems_shell_add_cmd("trig", "adapter", "trig [<1..4> <pos|neg> <level: hex code or counts as 12c> "
+	    "[dc|ac|lfrej|hfrej|hf]]: 9304 edge trigger, path A (docs/18 part 5)", cmd_trig_locked);
+	rtems_shell_add_cmd("disp", "adapter", "disp [<mode>|edid|status|pattern|rotate [0|180]]: HDMI output, test pattern",
+	    cmd_disp_locked);
+	rtems_shell_add_cmd("scope", "adapter", "scope [start|stop|status|menu y0 pitch]: the scope screen on HDMI, front-panel controls "
+	    "(after init9304 or init9374)", cmd_scope);
+	rtems_shell_add_cmd("cal", "adapter", "cal [show|save|load]: the tcal/vcal results, " SD_MOUNT "/cal93.bin",
+	    cmd_cal_locked);
+	rtems_shell_add_cmd("vcal", "adapter", "vcal [1..4|all] [V/div|all] [settle ms]: gain and zero calibration "
+	    "(docs/18 part 8)", cmd_vcal_locked);
+	rtems_shell_add_cmd("tcal", "adapter", "tcal [1..4|all] [settle ms]: path A trigger threshold calibration",
+	    cmd_tcal_locked);
+	rtems_shell_add_cmd("pmic", "adapter", "pmic: BBB power inputs (adapter +5 V up?)", cmd_pmic_locked);
+	rtems_shell_add_cmd("sd", "system", "sd mount|umount: µSD at /sd and FTP, on demand", cmd_sd_locked);
+	rtems_shell_add_cmd("update", "system", "update: install /sd/rtems.new (make deploy)", cmd_update_locked);
+	rtems_shell_add_cmd("reboot", "system", "reboot: flush /sd, reset the BBB", cmd_reboot_locked);
+
+	/* the console shell comes up even when the network does not (no cable, no DHCP server) */
+	{
+		rtems_id id;
+
+		/* above the shells (100): the watch keeps its 30 ms while a command is typed */
+		if (rtems_task_create(rtems_build_name('O', 'V', 'L', 'D'), 90, 8 * 1024, RTEMS_DEFAULT_MODES,
+		    RTEMS_DEFAULT_ATTRIBUTES, &id) == RTEMS_SUCCESSFUL)
+			rtems_task_start(id, ovl_task, 0);
+	}
+	if (net_start("lc-adapter", net_bound) == 0) {
+		net_telnet_start(NET_TELNET_PORT, 3);
+		net_cmd_start(NET_CMD_PORT);
+		net_wave_start(WAVE_PORT, wave_frame);
+	}
+	rtems_shell_init("SHLL", 32 * 1024, 100, "/dev/console", true, true, NULL);
+	exit(0);
+}
+
+/* libbsd: the Beagle nexus (cpsw, sdhci on µSD, musb); the adapter DTB keeps eMMC off (docs/12 §5) */
+#define RTEMS_BSD_CONFIG_NET_PF_UNIX
+#define RTEMS_BSD_CONFIG_BSP_CONFIG
+#define RTEMS_BSD_CONFIG_INIT
+#include <machine/rtems-bsd-config.h>
+
+#define CONFIGURE_APPLICATION_NEEDS_CLOCK_DRIVER
+#define CONFIGURE_APPLICATION_NEEDS_CONSOLE_DRIVER
+#define CONFIGURE_APPLICATION_NEEDS_STUB_DRIVER
+#define CONFIGURE_APPLICATION_NEEDS_ZERO_DRIVER
+#define CONFIGURE_APPLICATION_NEEDS_LIBBLOCK
+#define CONFIGURE_FILESYSTEM_DOSFS
+#define CONFIGURE_BDBUF_BUFFER_MAX_SIZE (64 * 1024)
+#define CONFIGURE_BDBUF_CACHE_MEMORY_SIZE (1024 * 1024)
+#define CONFIGURE_UNLIMITED_OBJECTS
+#define CONFIGURE_UNLIMITED_ALLOCATION_SIZE 32
+#define CONFIGURE_UNIFIED_WORK_AREAS
+#define CONFIGURE_MAXIMUM_FILE_DESCRIPTORS 64
+#define CONFIGURE_MAXIMUM_USER_EXTENSIONS 1
+#define CONFIGURE_MICROSECONDS_PER_TICK 1000
+#define CONFIGURE_INIT_TASK_STACK_SIZE (32 * 1024)
+#define CONFIGURE_INIT_TASK_ATTRIBUTES RTEMS_FLOATING_POINT
+#define CONFIGURE_RTEMS_INIT_TASKS_TABLE
+#define CONFIGURE_INITIAL_EXTENSIONS { .fatal = (rtems_fatal_extension)leds_fatal_extension }
+#define CONFIGURE_INIT
+#include <rtems/confdefs.h>
+
+#define CONFIGURE_SHELL_COMMANDS_INIT
+#define CONFIGURE_SHELL_COMMAND_MDUMP
+#define CONFIGURE_SHELL_COMMAND_WDUMP
+#define CONFIGURE_SHELL_COMMAND_LDUMP
+#define CONFIGURE_SHELL_COMMAND_MEDIT
+#define CONFIGURE_SHELL_COMMAND_CPUUSE
+#define CONFIGURE_SHELL_COMMAND_STACKUSE
+#define CONFIGURE_SHELL_COMMAND_RTEMS
+#define CONFIGURE_SHELL_COMMAND_CPUINFO
+#define CONFIGURE_SHELL_COMMAND_LS
+#define CONFIGURE_SHELL_COMMAND_CD
+#define CONFIGURE_SHELL_COMMAND_PWD
+#define CONFIGURE_SHELL_COMMAND_CAT
+#define CONFIGURE_SHELL_COMMAND_MOUNT
+#define CONFIGURE_SHELL_COMMAND_UNMOUNT
+#define CONFIGURE_SHELL_COMMAND_DF
+#define CONFIGURE_SHELL_COMMAND_DATE
+#define CONFIGURE_SHELL_COMMAND_LSOF
+#define CONFIGURE_SHELL_MOUNT_MSDOS
+#include <rtems/netcmds-config.h>
+#define CONFIGURE_SHELL_USER_COMMANDS \
+	&rtems_shell_ARP_Command, \
+	&rtems_shell_HOSTNAME_Command, \
+	&rtems_shell_PING_Command, \
+	&rtems_shell_ROUTE_Command, \
+	&rtems_shell_NETSTAT_Command, \
+	&rtems_shell_IFCONFIG_Command, \
+	&rtems_shell_SYSCTL_Command, \
+	&rtems_shell_VMSTAT_Command
+#include <rtems/shellconfig.h>

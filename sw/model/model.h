@@ -1,0 +1,625 @@
+/*
+ * Instrument identification over the bus (docs/15 §5, docs/16 §3, docs/14 §7). Portable.
+ * Each step is reported through a log callback so the bring-up program shows what answered.
+ */
+#ifndef MODEL_MODEL_H
+#define MODEL_MODEL_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "bus.h"
+
+enum model_family {
+	FAMILY_UNKNOWN,
+	FAMILY_93XX,		/* 9304/9310/9314 (class 0), 9320, 9360, 9350/9370/9380 */
+	FAMILY_LC584,
+};
+
+struct model_info {
+	enum model_family family;
+	char name[8];		/* "9304", "9314", "LC584", ... */
+	int cls;		/* 93xx main-board class (6.7.0 0x0040_BC42), -1 = unknown */
+	bool ccpu_pp1;		/* CTRL.PP1 level that makes the 93xx main board answer */
+	uint8_t status;		/* 93xx serial device 11 (status) */
+	uint32_t mem_points[4];	/* buffer memory per channel, 0 = not sized */
+};
+
+typedef void (*model_log_fn)(void *arg, const char *fmt, ...);
+
+/* 93xx main-board map (docs/15 §3) */
+#define M93_BUF(ch)		(0x02000000u + 0x00400000u * (ch))	/* +0x10 = data start */
+#define M93_ACQCTL(ch)		(0x03100000u + 0x00040000u * (ch))
+/*
+ * Time-base mode register (A439 74HCT273, clocked by _SWREG from RESINE), write-only, byte on DD8..15:
+ * bit 0 RMIE, 2 buzzer, 7..5 CAL-output mux. 6.7.0 FUN_000454c8 keeps 0x60 (CAL = GND) and toggles bit 2.
+ */
+#define M93_SWREG		0x03200006u
+#define   SWREG_NORMAL		0x60u
+#define   SWREG_BUZZER		0x04u
+#define   SWREG_RMIE		0x01u	/* releases A431: _ITMB at the end of an acquisition */
+/* MCL404 + DAC703 (A22/A24), 16-bit, write-only: reads are never acknowledged */
+#define M93_DAC			0x03000000u
+#define M93_DAC_GAIN(ch)	(M93_DAC + 4u * (ch))
+#define M93_DAC_OFFSET(ch)	(M93_DAC + 4u * (ch) + 2u)
+#define   DAC_MID		0x7fffu
+#define M93_DAC_CAL		(M93_DAC + 0x14u)	/* CAL DAC: VCAL, the amplifier input at ground coupling */
+/* MST412, 6 bytes on DD8..15, write-only */
+/*
+ * ADC-BUF on the 9350/9370/9380 (6.7.0 name; 9374 A44 74HCT273 on _SVCON), write-only, byte on DD8..15, cleared by
+ * _RESET (docs/19 §2.4): bit 0 MDINC, 1 MDCPL, 4..2 TYP (1 = channels not combined), 5 EN_AC, 6 EN_BD, 7 EN_PP.
+ * Until it holds TYP 1 and both enables, the channel windows read a scrambled static view.
+ */
+#define M93_SVCON		0x03200007u
+#define   SVCON_NORMAL		0x64u
+/* M93_ACQCTL(ch) on the 937x is the MDX416 register block; 8.2.2 writes this byte to it before sizing */
+#define   MDX_SIZING		0x04u
+/* PCD8584 I2C controller (docs/chips/93xx/pcd8584.md): S0 at +0, S1 at +2 of M93_IIC + 0x100 x bus */
+#define M93_IIC			0x03080000u
+#define M93_IIC_EEPROM_BUS	6	/* SSDA_I: the calibration EEPROM (9374 A11 24LC16) */
+#define M93_IIC_EEPROM		0x50	/* 7-bit address of block 0 */
+#define M93_MST412		0x03200000u
+#define M93_MST412_LEN		6
+/*
+ * MTB411 time base (A425), 8-bit port on DD8..15. The 68k stores multi-byte registers big-endian, one byte
+ * cycle each (dynamic bus sizing): use m93xx_write_be().
+ */
+#define M93_MTB			0x03300000u
+#define   MTB_MODE		0x00
+#define   MTB_RUN		0x01	/* write 1 = arm, 0 = stop; read = status */
+#define   MTB_FD		0x28	/* fine divider, 32-bit: sample period 10 ns x (FD + 1) (docs/18 part 7) */
+#define   MTB_FD_IDLE		(200 / 10 - 1)	/* a90f6: 200 ns */
+#define   MTB_FORCE		0x0c	/* 16-bit write 1: forced trigger (6.7.0 2be4a) */
+#define   MTB_PE		0x02	/* 16-bit: a trigger is accepted once PE + 1 blocks are written */
+#define   MTB_EA		0x0a	/* read, 16-bit: EA, the 16-word block where writing ended (6.7.0 2b028) */
+#define   MTB_IT		0x0c	/* read, 16-bit: interpolator (fine time), set by a real trigger */
+#define   MTB_ITTEP		0x0c	/* write, 16-bit: 937x 0 before every arm (8.2.2) */
+#define   MTB_PO		0x10	/* 32-bit: blocks recorded after the trigger */
+#define   MTB_RT		0x14	/* read, 32-bit: 10 ns ticks from the trigger to the end of the acquisition */
+/* ST, read at MTB_RUN: idle 0a, armed 8a -> ee, ready fe, after the force ec/fc, triggered and done 92 */
+#define   MTB_ST_WAIT		0x02	/* clears at the trigger or the force */
+#define   MTB_ST_READY		0x10	/* pre-trigger full: a trigger is accepted */
+#define   MTB_ST_BUSY		0x20	/* clears when a triggered acquisition ends */
+#define   MTB_LEN		0x40	/* 6 address bits */
+/*
+ * Record length: MTB +0x04 = points / 16 + 1, and the buffer is a ring of (+0x04 + 1) blocks of 16 words from the
+ * channel base, two blocks longer than the record (docs/18 part 7). The idle set-up (a90f6) uses 128 points.
+ */
+#define M93_REC_POINTS		128
+#define M93_REC_MAX		4096	/* our limit; the buffer holds 64 K points */
+/* 937x: LEN is 16 bits of 16-word blocks, so at most 65535 blocks: 1,048,544 points and a ring of 1 M words */
+#define M937_REC_MAX		(65535u * 16u - 16u)
+#define M93X_REC_MAX(r)		((r)->trib != 0 ? M937_REC_MAX : M93_REC_MAX)
+/* MTB411 reads are sampled this long into the GPMC cycle: its data comes after PERSIL's _DSACK (docs/16 §3.3a) */
+#define M93_MTB_READ_NS		400
+/* mode word at M93_ACQCTL(0), 6.7.0's "MMC413" (on the 9304 the A224 MNX401 min/max, docs/chips/93xx/mnx401.md):
+ * 6.7.0's forced-trigger value; reads back 0x41e while acquiring (bit 4 = acquiring), 0x40e after the stop */
+#define   MMC_MODE_FORCED	0x043eu
+#define M93_PROBE_9360		0x03700000u
+#define M93_PROBE_CLASS		0x02d00000u
+#define M93_SER_STATUS		0x01404000u	/* serial device 11 */
+#define M93_SER_ID27		0x01401000u	/* serial device 27 */
+#define M93_SER_ID25		0x01403000u	/* serial device 25 */
+#define M93_SER_OVERLOAD	0x01405000u	/* serial device 12, 1 bit: an input is overloaded */
+/* status device 11 on a 4-channel board (6.7.0 ROM 0xF0106) */
+#define   STATUS_OVL_CH(ch)	(1u << (ch))
+#define   STATUS_OVL_EXT	0x20u
+#define M93_OVL_EXT		4	/* index of the external trigger input in struct m93xx_overload */
+
+/* LC584 (docs/06 §3.1, docs/14 §7) */
+#define LC584_MTC428_SIG	0x23490007u	/* 8-bit, reads 0x96 */
+
+/* Try both _CCPU levels; a 93xx main board answers the DAC (16-bit) at the right one. */
+int m93xx_find_ccpu(struct bus *bus, struct model_info *mi, model_log_fn log, void *arg);
+
+/* 6.7.0 FUN_331c probe sequence plus the 930x status test; needs m93xx_find_ccpu first. */
+int m93xx_identify(struct bus *bus, struct model_info *mi, model_log_fn log, void *arg);
+
+/*
+ * 6.7.0 FUN_3a584: buffer memory size of one channel in points, stepping 256 halfwords and
+ * stopping at the first mismatch or address wrap. Data is on D15..8. Destroys buffer contents.
+ */
+int m93xx_mem_size(struct bus *bus, int ch, uint32_t max_points, uint32_t *points,
+    model_log_fn log, void *arg);
+
+/*
+ * 8.2.2 FUN_10035f6c for the 9350/9370/9380 (docs/19 §2.5): the window is the ADC memory behind the MDX416, which
+ * stores each 16-byte row one row late, so every test writes 10 words starting 8 words early. ADC-BUF is 0 and
+ * the channel's MDX416 byte MDX_SIZING during the test; both are put back (SVCON_NORMAL, 0). Up to max_points
+ * (2 M on the 9374L), stepping 256 points. Destroys the memory contents.
+ */
+int m93xx_mem_size_9370(struct bus *bus, int ch, uint32_t max_points, uint32_t *points,
+    model_log_fn log, void *arg);
+
+/*
+ * ADC0858 on the main board (probe sense, CALMON, NTC): Auto A/D scan of the 8 inputs, codes 0..255 of VREF.
+ * IN0..3 PRG_A..D, IN4 PRG_T, IN5 PRG_P, IN6 CALMON, IN7 NTC 47 k (25 C) over 22 k. 0 or -errno.
+ */
+int m93xx_wdadc_scan(struct bus *bus, uint8_t val[8]);
+
+/* PCD8584: 6.7.0/8.2.2 init (own address 0x55, 8 MHz, 90 kHz SCL); -ENODEV if S0 does not read back */
+int m93xx_iic_init(struct bus *bus);
+
+/* Random read: dev (7-bit) word address off, then n bytes, the last one not acknowledged; 0 or -errno */
+int m93xx_iic_read(struct bus *bus, int ibus, uint8_t dev, uint8_t off, uint8_t *buf, unsigned n);
+
+/*
+ * 9304 front-end and trigger serial registers (docs/18 part 5): 74HC594 chains, 16 bits, MSB first, cleared by
+ * _RESET (then every input is disconnected, attenuator in, AC, no 50 ohm).
+ */
+#define M93_SER_FE(ch)		(0x01410000u + 0x1000u * (ch))	/* devices 4..7, `_TRFE_A.._D` */
+#define M93_SER_TRIG		0x01414000u			/* device 8, `_TRFE_T` */
+#define M93_SER_TVEXT		0x01415000u			/* device 10, `_TRTV_T` */
+#define   FE_50OHM		0x0001u		/* RE50, RL1001: 50 ohm termination */
+#define   FE_DC			0x0002u		/* REAC, RL1003: 1 = DC, 0 = AC */
+#define   FE_OFS_DIV		0x0004u		/* offset through the /10 divider (2 and 5 mV ranges) */
+#define   FE_INVERT		0x0040u		/* _ADINV: the channel's sign is inverted (6.7.0 3c348) */
+#define   FE_TRIG1		0x0008u		/* pick-off to trigger comparator 1 (6.7.0 path B) */
+#define   FE_TRIG2		0x0010u		/* pick-off to trigger comparator 2 (6.7.0 path A) */
+#define   FE_BWL		0x0020u		/* bandwidth limit */
+#define   FE_ATT_OUT		0x4000u		/* REDIV10, RL1002: attenuator out (x1) */
+#define   FE_INPUT		0x8000u		/* RECAL, RL1000: BNC connected; 0 = amplifier on VCAL */
+#define   FE_COUPLING_MASK	0x8003u
+#define   TRIG_EXT50		0x0080u		/* TRAC50: external trigger 50 ohm (RL5001) */
+/* path A byte (bits 15..8, comparator 2), as 6.7.0 3c7c4 builds it */
+#define   TRIG_CAL40		0x80u		/* calibrator tap 1/40; 6.7.0 default on */
+#define   TRIG_CHANNEL		0x04u		/* SET_IMTR: a channel source */
+#define   TRIG_RISE		0x02u		/* measured: the record ends after a rising edge */
+#define   TRIG_FALL		0x01u		/* both = HF coupling */
+#define   TVEXT_EDGE		0x00fbu		/* 3cb10: ROM 0xF0070[edge] | 0x10, no EXT relays */
+#define M93_THR_A		(M93_DAC + 0x12u)	/* threshold of path A */
+#define M93_THR_B		(M93_DAC + 0x10u)
+#define   TVEXT_RELAYS		0x7000u		/* TEXT_ON_MTR2, TEXT_ON_MTR1, EXT10 (1 = x1) */
+
+/* 6.7.0 VERT_COUPLING enum and FIXED_VERT_GAIN range index */
+enum m93xx_coupling { CPL_DC50 = 0, CPL_GND = 1, CPL_DC1M = 2, CPL_AC1M = 4 };
+/* 6.7.0 TRIG_COUPLING enum (strings at 0x0D7290) */
+enum m93xx_trig_coupling { TCPL_DC, TCPL_AC, TCPL_LFREJ, TCPL_HFREJ, TCPL_HF };
+#define M93_RANGE_MIN		10	/* 2 mV/div */
+#define M93_RANGE_MAX		20	/* 5 V/div */
+
+/* Shadows of the 93xx write-only registers (6.7.0 keeps them in RAM) */
+struct m93xx_regs {
+	uint8_t swreg;
+	uint8_t mst[M93_MST412_LEN];
+	uint16_t fe[4];		/* devices 4..7 */
+	uint16_t trig;		/* device 8 */
+	uint16_t tvext;		/* device 10 */
+	uint32_t fd;		/* MTB411 fine divider */
+	uint16_t thr[2];	/* threshold DACs, paths A and B */
+	uint16_t gain[4];	/* gain DACs */
+	uint16_t offset[4];	/* offset DACs */
+	uint8_t range[4];	/* M93_RANGE_MIN..MAX as last set by m93xx_vert_set(), 0 = unknown */
+	uint8_t cpl[4];		/* enum m93xx_coupling, as last set by m93xx_vert_set() */
+	uint32_t rec;		/* record points, a multiple of 16 */
+	uint16_t fd_clk_ns;	/* MTB411 FD clock period; 0 = 10 ns (9304: 100 MHz) */
+	uint16_t trib;		/* 937x _TRIB */
+	uint32_t fe24[4];	/* 937x 24-bit front-end words (FE937_*) */
+	uint8_t tsrc937;	/* 937x trigger source + 1 (its front end gets ENB), 0 = none */
+	uint8_t tcpl937[5];	/* 937x trigger coupling bytes A, B, C, D, EXT (M93_SER_TRIG) */
+	uint32_t tribt937;	/* 937x _TRIB_T */
+	uint16_t thr937[5];	/* 937x threshold DACs ch1..4, EXT */
+	struct m937x_eeprom {	/* m937x_eeprom_load(): the channel blocks of the calibration EEPROM (docs/19 §2.12) */
+		float att[3];		/* 1 Mohm /1, /10, /100 ratios */
+		float voff_v;		/* VOFF1 high table: volts per offset-DAC code (negative) */
+		uint16_t voff_zero;	/* its code for 0 V */
+		uint16_t voff3_null;	/* VOFF3 high bias code (+0x20): the code that injects nothing (docs/19 §2.18) */
+		bool valid;
+	} ee937[4];
+	uint8_t vcal_g937[4][M93_RANGE_MAX - M93_RANGE_MIN + 1];	/* 937x G1G0 per range, m937x_vcal_run() */
+	bool allow_50ohm;	/* only with the overload watch and its action running */
+	struct m93xx_tcal {	/* path A threshold, m93xx_tcal_run(): code = rise|fall + slope * ADC counts */
+		float rise;	/* code at 0 counts for a rising edge */
+		float fall;	/* for a falling edge (the hysteresis between them) */
+		float slope;	/* codes per count: negative (a higher code is a lower level), positive when inverting */
+		bool valid;
+	} tcal[4][2];		/* [ch][range with FE_INVERT] */
+	struct m93xx_tcal tcal937[4][3];	/* 937x threshold lines per channel and G1G0 code, m937x_tcal_run() */
+	struct m93xx_vcal {	/* m93xx_vcal_run() */
+		uint16_t gain;		/* gain DAC for M93_COUNTS_PER_DIV */
+		uint16_t zero;		/* offset DAC for 0 counts at 0 V */
+		float per_div;		/* offset DAC codes per division (sign included) */
+		bool valid;
+	} vcal[4][M93_RANGE_MAX - M93_RANGE_MIN + 1];
+};
+
+typedef void (*m93xx_delay_fn)(void *arg, unsigned ms);
+
+/* len bytes of val to an 8-bit port, most significant first, as the 68k does. 0 or -EIO. */
+int m93xx_write_be(struct bus *bus, uint32_t addr, uint32_t val, unsigned len);
+
+/*
+ * n MTB411 registers from off, with the fixed-time read (M93_MTB_READ_NS): a normal read gives ff on the 9304,
+ * because PERSIL acknowledges from _BWT1 before the MTB411's data is out. 0 or -EINVAL.
+ */
+int m93xx_mtb_read(struct bus *bus, unsigned off, uint8_t *buf, unsigned n);
+
+/*
+ * 6.7.0 power-on init up to the front ends (docs/18 parts 1-4, no relays, no arming): identification,
+ * buffer sizing, DACs to mid-scale, MST412 defaults, MTB411 idle, _SWREG. Steps go on after a BERR;
+ * 0, the identification error, or -EIO if any step failed.
+ */
+int m93xx_init(struct bus *bus, struct model_info *mi, struct m93xx_regs *regs, model_log_fn log, void *arg);
+
+/* 50 ohm overload watch (6.7.0 LAB_3d53a, every 30 ms) */
+struct m93xx_overload {
+	uint32_t polls;
+	uint32_t hits[5];	/* polls that found ch1..4 / the external trigger overloaded */
+	uint8_t latched;	/* bit i: input i overloaded since the last clear (bit 4 = external trigger) */
+	uint8_t status;		/* device 11 at the last overload */
+};
+
+/*
+ * One poll: the 1-bit device 12 and, only when it is set, status device 11. Returns the mask of inputs that are
+ * overloaded and were not latched yet (6.7.0 acts once per input: it switches the channel to 1 Mohm and
+ * re-applies the front ends; that needs part 5 and is the caller's business).
+ */
+unsigned m93xx_overload_poll(struct bus *bus, struct m93xx_overload *ov);
+
+/* FE word for a range index (M93_RANGE_MIN..MAX) and coupling (6.7.0 3d380), or -EINVAL. */
+int m93xx_fe_word(int range, int coupling);
+
+/*
+ * One channel's FE word with 6.7.0's relay sequencing (3b9b6): the input relay and DC never move together, and
+ * the settling wait follows the change. Returns 6.7.0's grade (0, 3 = relay, 5 = input/DC relay), -EPERM for
+ * 50 ohm when not allowed, -EINVAL. delay may be NULL (no waits).
+ */
+int m93xx_fe_write(struct bus *bus, struct m93xx_regs *r, int ch, uint16_t word, m93xx_delay_fn delay, void *arg);
+
+/* Trigger (device 8, -EPERM for TRAC50 when 50 ohm is not allowed) and TV/EXT (device 10) words. */
+int m93xx_trig_write(struct bus *bus, struct m93xx_regs *r, uint16_t word);
+int m93xx_tvext_write(struct bus *bus, struct m93xx_regs *r, uint16_t word, m93xx_delay_fn delay, void *arg);
+
+/*
+ * Edge trigger on channel ch through path A (comparator 2), as 6.7.0's apply builds it (3c7c4, 3cb10): the
+ * pick-off on ch only (FE bit 4), the path A byte, device 10 for edge mode, and the threshold DAC. level is the
+ * DAC code: a higher code is a lower level (about 68 codes per ADC count; m93xx_tcal_code() converts). The
+ * slope follows the channel's sign (FE_INVERT), so set the range first. 0 or -errno.
+ */
+int m93xx_trig_edge(struct bus *bus, struct m93xx_regs *r, int ch, bool falling, int coupling, uint16_t level,
+    m93xx_delay_fn delay, void *arg);
+
+/*
+ * Path A threshold calibration of channel ch (6.7.0 a8444 with a7222's search), for the normal ranges or (inverting)
+ * for those with FE_INVERT, whose comparator sees the signal negated and whose zero differs (BBB 2026-11-16: 8
+ * counts at 200 mV/div against the mirrored normal line). The channel goes to ground coupling at M93_TCAL_RANGE
+ * (or _INV) through m93xx_vert_set(), so with that range's vertical calibration if there is one, and its offset DAC
+ * moves the level around the zero through M93_TCAL_POINTS steps of about 30 ADC counts. At each: the
+ * ADC mean of a forced acquisition, then the threshold codes at which a rising and a falling edge trigger fire,
+ * each by a binary search. 6.7.0 reads the comparator as serial device 13; on this 9304 that bit stays 0 (BBB
+ * 2026-11-16), so the trigger itself is the detector: threshold far on the quiet side, arm, threshold to the code
+ * under test, and _ITMB within settle_ms means it crossed (the DACs need about 20 ms; the offset gets the same).
+ * A least-squares line with one slope gives r->tcal[ch][inverting]. The FE words, offset, threshold, trigger,
+ * TV/EXT, gain and time base are restored. pts (may be NULL) gets the measurements. Takes seconds, so it refuses while
+ * any input is at 50 ohm (the caller's overload watch would wait). 0, -EINVAL, -EBUSY (50 ohm), -EIO, -ETIMEDOUT
+ * (no ready), -ERANGE (no switch point or an implausible line; the old line stays).
+ */
+#define M93_TCAL_POINTS		5
+#define M93_TCAL_RANGE		18	/* 1 V/div */
+#define M93_TCAL_RANGE_INV	16	/* 200 mV/div, FE_INVERT */
+struct m93xx_tcal_point {
+	uint16_t offset;	/* offset DAC */
+	float mean;		/* ADC counts */
+	uint16_t rise, fall;	/* threshold codes at which a rising / falling edge trigger fires */
+};
+int m93xx_tcal_run(struct bus *bus, struct m93xx_regs *r, int ch, bool inverting, unsigned settle_ms,
+    m93xx_delay_fn delay, void *arg, struct m93xx_tcal_point *pts);
+/*
+ * Least squares with one slope for both edges over n points; inv = an inverting range (positive slope). Refuses
+ * (-ERANGE) a slope outside -140..-30 codes per count, hysteresis (counts) not above hyst_min or above 30, or a
+ * point more than 200 codes off the line; *c is then unchanged. A negative hysteresis is noise wider than the
+ * comparator's: the edges then fire on the noise peaks (937x at 2 mV/div).
+ */
+int m93xx_tcal_fit(const struct m93xx_tcal_point *pts, unsigned n, bool inv, double hyst_min, struct m93xx_tcal *c);
+
+/*
+ * Threshold code for an edge at a level in ADC counts on channel ch, for its current range (normal or inverting
+ * line; the counts are otherwise the same at every range), from r->tcal or the nominal line when that is not
+ * valid. Clamped to 0..0xFFFF. m93xx_tcal_counts() is the inverse for the current threshold A and path A slope,
+ * with ch the source.
+ */
+uint16_t m93xx_tcal_code(const struct m93xx_regs *r, int ch, bool falling, double counts);
+double m93xx_tcal_counts(const struct m93xx_regs *r, int ch);
+
+/*
+ * Vertical calibration of channel ch at one range (6.7.0 a9e54: a7f0a gain curve, a7b5c/a7ff6 offsets), as
+ * measured on the 9304 (BBB 2026-11-16, docs/18 part 8). Ground coupling: the amplifier input is VCAL, the CAL DAC
+ * (0x0300_0014) through the 1/4 tap, or the 1/40 tap with CAL40 (trigger word bit 15). 6.7.0's default table (ROM
+ * 0xFF14C, class 0): 0x7FFF = 0 V, 13.107 codes per mV at the 1/4 tap; 6.7.0 takes the 1/40 tap below 225 mV.
+ *   1. gain: VCAL at +-1.5 div (at most +-2.4 V), the gain DAC searched (secant, M93_GAIN_MIN..MAX; 6.7.0's
+ *      table at 0xFCF3C spans 0x2198..0xFFDC) for M93_COUNTS_PER_DIV;
+ *   2. zero: VCAL 0, the offset DAC searched for an ADC mean of 0, and its codes per division.
+ * Each DAC write waits settle_ms. The FE word, trigger word, gain, offset and CAL DACs and the time base are
+ * restored. Refuses while any input is at 50 ohm. 0, -EINVAL, -EBUSY, -EIO, -ETIMEDOUT, -ERANGE (target not
+ * reached; the old values stay). rep (may be NULL) gets the result.
+ */
+#define M93_COUNTS_PER_DIV	25.0	/* 6.7.0 ab7cc: 0.04 div per count */
+#define M93_GAIN_MIN		0x2000u	/* 6.7.0's table ends at 0x2198; the gain falls evenly to 0x2000 (BBB, 50 mV) */
+#define M93_GAIN_MAX		0xffdcu
+#define M93_VCAL_ZERO		0x7fffu
+#define M93_VCAL_CODES_PER_MV	13.10725	/* (0xE666 - 0x1999) / 4000 mV */
+struct m93xx_vcal_report {
+	float cpd_mid;		/* counts per division at gain DAC 0x7FFF */
+	float cpd;		/* at the gain found */
+	float zero_mid;		/* ADC mean at 0 V with the offset DAC at 0x7FFF */
+	float zero;		/* at the zero found */
+	unsigned steps;		/* gain and offset iterations */
+};
+int m93xx_vcal_run(struct bus *bus, struct m93xx_regs *r, int ch, int range, unsigned settle_ms, m93xx_delay_fn delay,
+    void *arg, struct m93xx_vcal_report *rep);
+
+/*
+ * The calibrations (r->tcal, r->vcal) as a file image: "C93\0", version, payload size, the two arrays as in memory
+ * (one firmware build to the next, same layout; the version changes with it), then a 32-bit sum of the bytes
+ * before it. m93xx_cal_pack() returns the length or -ENOSPC; m93xx_cal_unpack() 0, or -EINVAL for a wrong or
+ * damaged image (r untouched).
+ */
+#define M93_CAL_VERSION		1
+#define M93_CAL_IMAGE_MAX	1024
+int m93xx_cal_pack(const struct m93xx_regs *r, uint8_t *buf, unsigned len);
+int m93xx_cal_unpack(struct m93xx_regs *r, const uint8_t *buf, unsigned len);
+
+/* Volts per division of a range index (M93_RANGE_MIN..MAX), or 0. */
+double m93xx_range_vdiv(int range);
+
+/*
+ * Channel ch to a range and coupling: the FE word (keeping the trigger pick-offs and the bandwidth limit), then the
+ * gain DAC and the offset DAC from r->vcal (offset_div divisions above the calibrated zero), or both at mid-scale
+ * when that range is not calibrated. Returns m93xx_fe_write()'s grade or -errno.
+ */
+int m93xx_vert_set(struct bus *bus, struct m93xx_regs *r, int ch, int range, int coupling, double offset_div,
+    m93xx_delay_fn delay, void *arg);
+
+/* Shadows after _RESET: all zero. */
+void m93xx_fe_reset(struct m93xx_regs *r);
+
+/*
+ * 6.7.0 3d3a8's action for the inputs in mask (as from m93xx_overload_poll): channels go to DC 1 Mohm, the
+ * external trigger loses TRAC50. Returns the inputs changed.
+ */
+unsigned m93xx_overload_action(struct bus *bus, struct m93xx_regs *r, unsigned mask, m93xx_delay_fn delay,
+    void *arg);
+
+/* Record of points (16..M93X_REC_MAX(r), a multiple of 16): MTB +0x04. 0, -EINVAL or -EIO. */
+/*
+ * 9350/9370/9380 (classes 8..10, docs/19). Front end: 24 bits per channel at M93_SER_FE(ch) (HFE419 byte, relay
+ * byte, VOFF byte; manual 4-9 and 8.2.2 FUN_1001fb38).
+ */
+#define FE937_ENC		0x400000u	/* HFE419 output C, S/H 2 */
+#define FE937_ENB		0x200000u	/* output B, trigger comparator */
+#define FE937_ENA		0x100000u	/* output A, S/H 1 */
+#define FE937_G1		0x080000u	/* G1G0: 00 gain 2.5, 01 5, 1x 12.5 */
+#define FE937_G0		0x040000u
+#define FE937_BWL25		0x020000u	/* BWL1BWL0: 00 full, 01 200 MHz, 1x 25 MHz */
+#define FE937_BWL200		0x010000u
+#define FE937_RSH		0x008000u	/* one channel on two ADCs */
+#define FE937_1LZ		0x004000u	/* :1LZ and :10LZ both set: 1 Mohm */
+#define FE937_10LZ		0x002000u
+#define FE937_100HZ		0x001000u	/* (:100HZ, :10HZ): 10 = /1, 11 = /10, 01 = /100 */
+#define FE937_10HZ		0x000800u
+#define FE937_DC		0x000400u
+#define FE937_HZ		0x000200u
+#define FE937_LZ		0x000100u	/* 50 ohm: never set without the overload watch */
+#define FE937_VOFF3		0x000002u	/* input coupling (0: DC calibration, BNC open) */
+#define FE937_1VOFF		0x000001u	/* offset attenuation off */
+/*
+ * _TRIB (docs/09 §3.5, docs/19 §2.24): bit 7 DISFD, bits 6..4 _SF200 SF500 SF400, 3..0 DIV; n = 16 - DIV. With
+ * the MTB411 fine divider: FD clock = 4n / f_PLL, sample = FD clock x (FD + 1). With DISFD (or n = 1): sample =
+ * 2n / f_PLL, the MTB411 FD ignored [measured]
+ */
+/* _TRCAL (8 bits, docs/19 §2.13): bit 0 = 0 (reset) injects the calibration square (63 us) into ch2/ch3 */
+#define M93_SER_TRCAL		0x01416000u
+#define TRCAL_NORMAL		0x01u		/* 8.2.2 FUN_100125xx sets bits 0..1, bit 1 per mode */
+#define M93_SER_TRIB		0x01418000u
+#define TRIB_PLL500		0x0060u		/* SF500 | _SF200 */
+#define TRIB_PLL400		0x0050u		/* SF400 | _SF200 */
+#define TRIB_PLL200		0x0010u		/* SF400: 400 / 2 */
+#define TRIB_PLL_MASK		0x0070u
+#define TRIB_DISFD		0x0080u
+#define TRIB_DIV(n)		((16u - (n)) & 15u)
+
+/* ADC trims: _TRAD frames [DAC8800 address][value][pair byte] (docs/19 §2.8) */
+#define M93_SER_TRAD_AB		0x01419000u
+#define M93_SER_TRAD_CD		0x0141a000u
+#define TRAD_PAIR_INIT		0x51u	/* the third byte of every _TRAD frame (8.2.2 FUN_10010740 for A/B) */
+/* calibration EEPROM image (8.2.2 CL_PROM): per-channel blocks, each ending with the 3 clock-rate trim entries */
+#define CAL937_RATES		0x034u
+#define CAL937_CH_STRIDE	0x120u
+#define CAL937_ATT		0x014u		/* within a channel block: 3 floats, 1 Mohm /1, /10, /100 */
+#define CAL937_VOFF1_HIGH	0x0d0u		/* 5 x (u32 offset-DAC code, float volts), direct 1 Mohm high */
+#define CAL937_VOFF3_BIAS	0x020u		/* (u32 code, float volts): direct 50 ohm high bias, the VOFF3 null */
+/* type 0/1 trims of every channel from the EEPROM entry for rate_ps (2000/2500/5000) */
+int m937x_trims_load(struct bus *bus, unsigned rate_ps, model_log_fn log, void *arg);
+
+/*
+ * Word for 1 Mohm, att 1/10/100, gain code g (G1G0: 0 x2.5, 1 x5, 2 x12.5), DC or AC; nch = channels fitted.
+ * VOFF3 off and :1VOFF on: the offset DAC on the VOFF1 high table (docs/19 §2.15).
+ */
+uint32_t m937x_fe_word(int ch, int nch, int att, int g, bool dc);
+/*
+ * relay byte for 1 Mohm with the BNC cut off ("HiZ, cal 50 ohm", manual 4-9): the zero reference. The offset DAC
+ * reaches the amplifier there only with VOFF3 (measured)
+ */
+#define FE937_RELAY_MASK	0x00ff00u
+#define FE937_RELAY_CUT		0x000a00u
+/* attenuator ratios and the VOFF1 high table of every channel into r->ee937 */
+int m937x_eeprom_load(struct bus *bus, struct m93xx_regs *r, model_log_fn log, void *arg);
+/*
+ * Vertical calibration of one range at 1 Mohm DC (docs/19 §2.15): attenuator from the range, the smallest G whose
+ * gain-DAC setting falls inside the ROM curve, then the gain DAC for M93_COUNTS_PER_DIV measured with offset-DAC
+ * steps converted to volts by the EEPROM's VOFF1 table, and the zero with the BNC cut off. Fills r->vcal[ch][range]
+ * and r->vcal_g937. 0 or -errno; the front end is left on the range.
+ */
+int m937x_vcal_run(struct bus *bus, struct m93xx_regs *r, int ch, int range, m93xx_delay_fn delay, void *arg,
+    model_log_fn log, void *larg);
+/*
+ * A calibrated range at 1 Mohm (dc or ac): the range's attenuator and G code, its gain DAC, and the offset DAC at
+ * zero + offset_div x per_div (offset in divisions, + moves the trace up), then a settle wait (longer after a relay
+ * change). -ENODATA if the range is not calibrated.
+ */
+int m937x_vert_set(struct bus *bus, struct m93xx_regs *r, int ch, int range, bool dc, double offset_div,
+    m93xx_delay_fn delay, void *arg);
+/*
+ * The 937x calibration (vcal, the G codes, and from version 2 the threshold lines) as a file image, "C937" +
+ * version, with a byte sum; unpack also takes version 1 (the lines are then left as they are)
+ */
+#define M937X_CAL_VERSION	2
+int m937x_cal_pack(const struct m93xx_regs *r, uint8_t *buf, unsigned len);
+int m937x_cal_unpack(struct m93xx_regs *r, const uint8_t *buf, unsigned len);
+/* ENB is set on the trigger source (r->tsrc937) and cleared on the others, whatever word says */
+int m937x_fe_write(struct bus *bus, struct m93xx_regs *r, int ch, uint32_t word);
+
+/*
+ * 937x edge trigger (docs/19 §2.22, 8.2.2 FUN_100123ac / FUN_100128ee / FUN_10012d9a). Coupling register
+ * M93_SER_TRIG, 40 bits, a byte per source A, B, C, D, EXT: coupling code << 3 (TBWL row with the channel's
+ * bandwidth limit) | slope (TRIG937_RISE / FALL, both = HF). _TRIB_T (32 bits) selects the source.
+ */
+#define TRIG937_RISE		0x01u	/* SPOS (measured: fires on the CAL square's rising edge) */
+#define TRIG937_FALL		0x02u	/* SNEG */
+#define TRIG937_TVOFF		0x00f0u	/* _TRTV_T: _STI _STW _SVS _STS high, TV and MST412 off */
+#define M937_THR(src)		(M93_DAC + 0x18u + 2u * (src))	/* ch1..4 threshold DACs */
+#define M937_THR_EXT		(M93_DAC + 0x10u)
+#define M93_SER_TRIBT		0x0141b000u
+#define TRIBT937_CH(src)	((uint32_t)((src) & 7) << 11 | 0x60u)	/* single source, 4 channels */
+/* the coupling bytes and _TRIB_T for channel src (0..3) into r (no bus access); 0 or -EINVAL */
+int m937x_trig_words(struct m93xx_regs *r, int src, bool falling, int coupling);
+/*
+ * Edge trigger on channel src: ENB moved to src, the coupling bytes, TV/MST412 off, _TRIB_T, and the threshold DAC
+ * level (a higher code is a lower level; about 110 codes per ADC count at 200 mV/div). 0 or -errno.
+ */
+int m937x_trig_edge(struct bus *bus, struct m93xx_regs *r, int src, bool falling, int coupling, uint16_t level);
+/* writes the trigger state in r (ENB on r->tsrc937, coupling bytes, TV off, _TRIB_T, the source's threshold) */
+int m937x_trig_apply(struct bus *bus, struct m93xx_regs *r);
+/*
+ * The HFE419 bandwidth limit of a channel (0, FE937_BWL200 or FE937_BWL25); on the trigger source also the
+ * coupling code's row (TBWL) and m937x_trig_apply(), as m937x_trig_words() would set it.
+ */
+int m937x_bwl_set(struct bus *bus, struct m93xx_regs *r, int ch, uint32_t bwl);
+/*
+ * Threshold calibration of channel ch at a calibrated range (docs/19 §2.23), as m93xx_tcal_run() for the 9304: the
+ * BNC cut off with VOFF3, so the offset DAC sets the level whatever is on the input; M93_TCAL_POINTS levels about
+ * 30 ADC counts apart around 0; at each the ADC mean, then the threshold codes at which a rising and a falling edge
+ * trigger fire (binary searches, the trigger as the detector). The line (code = rise|fall + slope x counts) goes to
+ * r->tcal937[ch][G1G0 of the range]: it is the same at every range of one G code (measured, ch2), but its zero
+ * moves with G (2.3 counts at x5, 5.6 at x12.5). Front ends, offset, gain, time base and trigger are restored. pts (may be NULL) gets the points.
+ * 0, -EINVAL, -ENODATA (range not calibrated or no EEPROM tables), -EIO, -ETIMEDOUT, -ERANGE (no switch point or an
+ * implausible line; the old line stays).
+ */
+int m937x_tcal_run(struct bus *bus, struct m93xx_regs *r, int ch, int range, unsigned settle_ms,
+    m93xx_delay_fn delay, void *arg, struct m93xx_tcal_point *pts);
+/*
+ * threshold code for a level in ADC counts on channel ch at its current range (r->range, the line of its G code);
+ * -ENODATA without a calibration
+ */
+int m937x_tcal_code(const struct m93xx_regs *r, int ch, bool falling, double counts, uint16_t *code);
+/* also sets r->fd_clk_ns (the sample period itself with DISFD) */
+int m937x_trib_write(struct bus *bus, struct m93xx_regs *r, uint16_t trib);
+/*
+ * _TRIB and MTB411 FD for a sample period in ns (docs/19 §2.24), on the 500 or 400 MHz PLL (not 200: no
+ * acquisition with its trims): DISFD when 2n / f_PLL is the period (4 .. 80 ns), else the fine divider on the largest FD clock 4n / f_PLL (n >= 2, not 500 MHz n = 3) that divides it,
+ * 500 MHz first. A PLL change reloads the ADC trims for that clock from the EEPROM; the vertical calibration is
+ * for 500 MHz. Waits TRIB_SETTLE_MS after a _TRIB change (the PLL). Sets *trib_out / *fd_out when not NULL. 0, -EINVAL (no
+ * setting gives the period), -EIO.
+ */
+int m937x_timebase(struct bus *bus, struct m93xx_regs *r, uint32_t ns, m93xx_delay_fn delay, void *arg);
+/* the setting m937x_timebase() would use, without bus access; 0 or -EINVAL */
+int m937x_timebase_pick(uint32_t ns, uint16_t *trib, uint32_t *fd);
+/* stop, _SWREG, MDX416 bytes, _TRIB (25 MHz FD clock), offsets mid-scale, front ends 1 Mohm DC /100 */
+int m937x_init(struct bus *bus, struct model_info *mi, struct m93xx_regs *regs, m93xx_delay_fn delay, void *darg,
+    model_log_fn log, void *arg);
+
+int m93xx_record(struct bus *bus, struct m93xx_regs *r, uint32_t points);
+static inline uint32_t m93xx_ring_words(const struct m93xx_regs *r) { return r->rec + 32; }
+
+/* Sample period 10 ns x (fd + 1): MTB411 fine divider. 0 or -EIO. */
+int m93xx_timebase(struct bus *bus, struct m93xx_regs *r, uint32_t fd);
+uint64_t m93xx_sample_ns(const struct m93xx_regs *r);
+
+/*
+ * One acquisition (docs/18 part 7):
+ *   m93xx_acq_arm(post): MMC mode, MTB cleared, PE = the whole ring, PO = post blocks after the trigger, armed;
+ *     RMIE off, so _ITMB is the MTB411's own end-of-acquisition (with RMIE on, the roll-mode flip-flop A431
+ *     pulls it low as soon as the MTB is armed);
+ *   m93xx_acq_ready(): pre-trigger full (ST bit 4), at most m93xx_acq_fill_ns() after the arm;
+ *   then either a trigger ends it by itself (m93xx_acq_done(), _ITMB low), or m93xx_acq_force(), which does not
+ *     end it: the ring is written until the stop;
+ *   m93xx_acq_stop(), then wait m93xx_acq_settle_ns() before reading the buffer (right after the stop it reads
+ *     in 4-word repeats for about 4 sample periods, BBB 2026-11-15).
+ * 0 or -EIO.
+ */
+int m93xx_acq_arm(struct bus *bus, struct m93xx_regs *r, uint32_t post);
+bool m93xx_acq_ready(struct bus *bus);
+int m93xx_acq_force(struct bus *bus);
+bool m93xx_acq_done(struct bus *bus);
+int m93xx_acq_stop(struct bus *bus, struct m93xx_regs *r);
+uint64_t m93xx_acq_fill_ns(const struct m93xx_regs *r);
+uint64_t m93xx_acq_settle_ns(const struct m93xx_regs *r);
+
+/* The MTB411 after an acquisition (6.7.0 TBData, 2b028) */
+struct m93xx_acq_info {
+	uint8_t st;
+	unsigned ea;		/* MTB_EA */
+	uint16_t it;		/* MTB_IT */
+	uint32_t rt;		/* MTB_RT */
+	uint8_t drt;		/* 937x: TDC fine count DRT0..3 (0x0320_0006 & 0x0f), read before the stop; 0 on the 9304 */
+};
+int m93xx_acq_info(struct bus *bus, struct m93xx_acq_info *ai);
+/* 937x: m93xx_acq_info() and DRT, as 8.2.2 FUN_1000c7fc */
+int m937x_acq_info(struct bus *bus, struct m93xx_acq_info *ai);
+
+/*
+ * Trigger position in samples from the start of the n words m93xx_acq_read() returns, after a triggered
+ * acquisition armed with post: n - 5.25 - 16 * post - RT / (FD + 1) (BBB 2026-11-15: within half a sample at
+ * 10-100 us/sample, PO 0-6). May be negative (before the record).
+ */
+double m93xx_acq_trig_pos(const struct m93xx_regs *r, const struct m93xx_acq_info *ai, unsigned n, uint32_t post);
+/*
+ * 937x (docs/19 §2.26): the MTB411 time-to-digital converter. From the trigger to the end of its 16-sample block
+ * are 16 x RT + DRT - 1 base periods (2 ns at 500 MHz, 2.5 at 400) plus (IT - 300) / 200 of one, as 8.2.2 reads
+ * them; the record adds 8.97 samples and a delay per bandwidth limit (19.5 ns full). Within 0.1 samples at
+ * 4 ns per sample. m937x_trig_window() is the half-width in samples to look for the level crossing as a check.
+ */
+double m937x_acq_trig_pos(const struct m93xx_regs *r, const struct m93xx_acq_info *ai, unsigned n, uint32_t post);
+double m937x_trig_window(const struct m93xx_regs *r);
+/* the trigger level in ADC counts and slope from the threshold line of the source's range; -ENODATA without one */
+int m937x_trig_level(const struct m93xx_regs *r, double *counts, bool *falling);
+/*
+ * The level crossing (linear between samples, the high byte of buf signed) with the slope nearest pos within
+ * window samples: the trigger time to a fraction of a sample. 0, or -ENOENT (no crossing there).
+ */
+int m937x_trig_refine(const uint16_t *buf, unsigned n, double pos, double level, bool falling, double window,
+    double *out);
+
+/*
+ * After the stop: EA, the block where writing ended. The newest sample is at word EA * 16 + 0, 8 or 16 (8-word
+ * steps; a forced trigger gives no finer position), and at slow rates up to about 8 words more. So the
+ * n <= r->rec words (the ring less 6.7.0's two spare blocks) ending at EA * 16 never cross the seam (BBB
+ * 2026-11-15: ring 160, 128 and 136 always clean at 20, 50 and 100 us/sample, 144 not). 0, -EIO, or -ERANGE
+ * for an EA outside the ring.
+ */
+int m93xx_acq_end_block(struct bus *bus, const struct m93xx_regs *r, unsigned *ea);
+
+/* Channel ch's newest n words before EA * 16, oldest first (two block reads across the wrap). 0, -EIO, -EINVAL. */
+int m93xx_acq_read(struct bus *bus, const struct m93xx_regs *r, int ch, unsigned ea, uint16_t *buf, unsigned n);
+/*
+ * Channel ch's last n x decim words before EA * 16, every decim-th from the oldest: n int8 samples (the high
+ * bytes), for a display frame (docs/20). 0, -EIO, -EINVAL.
+ */
+int m93xx_acq_read_decim(struct bus *bus, const struct m93xx_regs *r, int ch, unsigned ea, int8_t *out, unsigned n,
+    unsigned decim);
+
+/* poll ok() up to ms milliseconds (at least once) */
+bool m93xx_poll_ms(bool (*ok)(struct bus *), struct bus *bus, unsigned ms, m93xx_delay_fn delay, void *arg);
+
+/* ADC mean of ch over the newest M93_MEAN_N samples of a forced acquisition, in counts. 0 or -errno. */
+#define M93_MEAN_N		128
+#define M93_READY_MS		100	/* arm to ready, at most, beyond twice the ring fill */
+int m93xx_acq_mean(struct bus *bus, struct m93xx_regs *r, int ch, m93xx_delay_fn delay, void *arg, float *mean);
+
+/* LC584: MTC428 signature at 0x2349_0007 (odd 8-bit register, BA0F path). */
+bool lc584_present(struct bus *bus, model_log_fn log, void *arg);
+
+/* Whole detection: 93xx first (both _CCPU levels), then LC584. */
+int model_detect(struct bus *bus, struct model_info *mi, model_log_fn log, void *arg);
+
+#endif

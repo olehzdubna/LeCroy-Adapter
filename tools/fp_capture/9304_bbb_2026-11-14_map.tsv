@@ -1,0 +1,66 @@
+pre-loop (leftover, unattributed)	M76(15) +0, M32(13) +12, [5e fe]
+auto setup	G7
+menu 1	G6
+menu 2	G5
+menu 3	G4
+menu 4	G3
+menu 5	F3
+menu 6	F2
+menu 7	G2
+return	G1
+screen dump	G0
+show status	F0
+clear sweep	E1
+display	F5
+utilities	E6
+waveform store	F4
+waveform recall	E5
+cursors/measure	F1
+panel setups	E3
+stop	D7
+auto	D4
+norm	D5
+sngl	D6
+(noise)	J10(0) +0 before SNGL: knob message with delta 0
+zero	F7
+timebase setup	E7
+trigger setup	NOTHING (pressed twice? no event; retry at the end)
+trace 1	B2
+trace 2	B1
+trace 3	B0
+trace 4	D0
+channel 1	D2
+channel 2	D3
+channel 3	C5
+channel 4	C7
+find	D1
+var	C1
+coupling	C2
+zoom trace a	C6
+zoom trace b	C3
+zoom trace c	NOTHING (no event; retry at the end)
+zoom trace d	E4
+select a b c d	E2
+reset	E0
+math setup	NOTHING (no event)
+delay	J76(3) n=94 sum=+77
+time/div	K76(7) n=46 sum=+23
+level	J10(0) n=43 sum=-35
+menu knob 1	L76(11) n=35 sum=+16
+menu knob 2	M76(15) n=39 sum=-13
+offset	N32(17) n=45 sum=+25
+volts/div	N10(16) n=50 sum=-24
+zoom position	M10(12) n=28 sum=-6
+zoom position y	L10(8) n=33 sum=+24
+zoom x	M32(13) n=38 sum=-3
+zoom y	L32(9) n=43 sum=+5
+trigger setup (retry)	E7
+zoom trace c (retry)	C3
+math setup (retry)	E0
+zoom trace b (retry)	C4
+fast spin test	DELAY 43 n=169 -57..+25; OFFSET 51 n=128 -31..+18; TIME/DIV 47 n=7 (touched?); no other first bytes
+reset (retry)	E2 (7 presses, one extra release)
+trigger setup (confirmed)	E7 (9 presses)
+timebase setup (confirmed)	F6 (8 presses, one extra release)
+zoom trace d (confirmed)	C0 (9 presses)
+select a b c d (confirmed)	E4 (8 presses)

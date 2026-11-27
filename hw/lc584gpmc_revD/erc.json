@@ -1,0 +1,100 @@
+{
+    "$schema": "https://schemas.kicad.org/erc.v1.json",
+    "coordinate_units": "mm",
+    "date": "2026-11-27T11:53:15",
+    "ignored_checks": [
+        {
+            "description": "Global label only appears once in the schematic",
+            "key": "single_global_label"
+        },
+        {
+            "description": "Local and global labels have same name",
+            "key": "same_local_global_label"
+        },
+        {
+            "description": "Four connection points are joined together",
+            "key": "four_way_junction"
+        },
+        {
+            "description": "SPICE model issue",
+            "key": "simulation_model_issue"
+        },
+        {
+            "description": "Assigned footprint doesn't match footprint filters",
+            "key": "footprint_filter"
+        }
+    ],
+    "included_severities": [
+        "error",
+        "warning",
+        "exclusion"
+    ],
+    "kicad_version": "10.0.4",
+    "sheets": [
+        {
+            "path": "/",
+            "uuid_path": "/63a9f0ea-7bb9-8050-796b-649e85481845",
+            "violations": []
+        },
+        {
+            "path": "/Backplane connector J6500, strobe drivers, pull-ups/",
+            "uuid_path": "/63a9f0ea-7bb9-8050-796b-649e85481845/fb2754eb-5947-2447-ac05-1a2f1025326c",
+            "violations": []
+        },
+        {
+            "path": "/Address latches and data transceivers/",
+            "uuid_path": "/63a9f0ea-7bb9-8050-796b-649e85481845/bcc17433-171b-e39f-fc08-851f04c24e79",
+            "violations": []
+        },
+        {
+            "path": "/PAGE / CTRL / STATUS registers/",
+            "uuid_path": "/63a9f0ea-7bb9-8050-796b-649e85481845/8d7f4024-ca8c-a92d-eaa0-01eb7e1a416e",
+            "violations": [
+                {
+                    "description": "Pins of type Tri-state and Output are connected",
+                    "items": [
+                        {
+                            "description": "Symbol U9 Pin 17 [B1, Tri-state, Line]",
+                            "pos": {
+                                "x": 2.8194,
+                                "y": 1.9304
+                            },
+                            "uuid": "31bb6eb0-0dbc-be38-4197-62919e740725"
+                        },
+                        {
+                            "description": "Symbol U13 Pin 5 [Q, Output, Line]",
+                            "pos": {
+                                "x": 2.413,
+                                "y": 1.905
+                            },
+                            "uuid": "5c4e1b6f-18ab-a42f-35cb-4c46544b8c78"
+                        }
+                    ],
+                    "severity": "warning",
+                    "type": "pin_to_pin"
+                }
+            ]
+        },
+        {
+            "path": "/Intel -> Motorola glue logic/",
+            "uuid_path": "/63a9f0ea-7bb9-8050-796b-649e85481845/bec0d5c3-cfe6-7f49-aa32-2a8851714429",
+            "violations": []
+        },
+        {
+            "path": "/BeagleBone Black, input buffers, RTC, EEPROM/",
+            "uuid_path": "/63a9f0ea-7bb9-8050-796b-649e85481845/f635cc57-3e84-1166-dd55-dabde9b5773e",
+            "violations": []
+        },
+        {
+            "path": "/Front panel/",
+            "uuid_path": "/63a9f0ea-7bb9-8050-796b-649e85481845/c3f902e4-7dd9-8805-39ca-7fa59348c42b",
+            "violations": []
+        },
+        {
+            "path": "/Power, LEDs/",
+            "uuid_path": "/63a9f0ea-7bb9-8050-796b-649e85481845/d155a8eb-3290-9655-980b-dd34bbaa6be0",
+            "violations": []
+        }
+    ],
+    "source": "lc584gpmc.kicad_sch"
+}

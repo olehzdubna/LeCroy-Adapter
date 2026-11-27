@@ -1,0 +1,74 @@
+# LC584 9.3.0 firmware start-up, step by step from the serial monitor: mon.py PORT script fw_sysinit.txt
+# Before: the monitor running and the firmware in RAM (mon.py PORT fwload LC58X.BIN).
+# Same calls, same order as main_loop 0x19e9dc -> system_init 0x19ea24, except:
+#   - early_hw_init 0x2f7e40 is reduced to its harmless parts (math tables, DRAM size);
+#   - the RS-232 chip probe 0x1240b8 is patched to answer "none": the firmware installs its dummy serial
+#     driver (0x124444..) and the monitor keeps the port;
+#   - 0x2f81cc is skipped: it registers the firmware's exception callback with the boot (the monitor keeps its own);
+#   - mass_storage_init_autoexec 0x1faf2c (floppy / PCMCIA, AUTOEXEC.DSO) is skipped.
+# {ram144} = the DRAM size the monitor left at RAM 0x144, {dram} = the true size (RAM 0x14C). "!load FILE ADDR" loads a file with S-records.
+g 2f9940                     # C runtime: BSS clear, argv, static constructors
+g 280358                     # early_hw_init: math tables
+ww 3b4b60 {dram}             # early_hw_init: DRAM size (the true 64 MB: Model_BuildName wants >= 64M for 2M
+                             # memory; the heap still ends at RAM 0x144, below the monitor)
+ww 1240b8 38600000 4e800020  # patch: RS-232 chip probe -> 0 (li r3,0; blr)
+g 27a5e0                     # system_init  1: sysparam_init (NVRAM parameters, GPIB driver, 1 s NVRAM saver)
+g 276230                     #  2: hw_option_probe
+g 1079ec 30b868              #  3: AcqPanel_Identify
+g 10843c 30b868 0 186a0 1    #  4: 100 ms power-on beep
+g 1dedb0                     #  6: clock module (Rtc_Init)
+v 0                          #     the monitor stops drawing on the screen
+g 1da3ec                     #  7: display_init
+g 1e0028                     #  8: log the boot time
+g 1c6c40                     #  9: menu system
+g 190d7c 0                   #     remote I/O set-up (gets the dummy RS-232 driver)
+g 194b20                     #     command table
+g 300044 1dff58
+g 44cc0                      # 10: DDA options
+g 1842ec
+g 1d1fa8                     # 11: software options / option keys
+g 1e551c
+g 19f0fc
+g 2768a0                     # 12: version string
+g 28a5d4                     # 13: module panels
+g 22d92c
+g 147148
+g 1bd63c
+g 5ddb4
+g 181e6c
+g 27a7f4                     # 14: panel_init (last setup from NVRAM)
+g 27a1f0
+g 1a4584                     # 15: waveform objects
+g 1a1678
+g 107c80 30b868              # 16: AcqPanel_Init
+g 44db4                      # 17..20: more module init, UI, self-test and profiler panels
+g 1842e8
+g 28a5fc
+g 2a313c
+g 147170
+g 22d954
+g 1bd664
+g 2acd80
+g 27dec0
+g 27baa8
+g 1ffee4
+g 1c2d94
+g 19a3e0
+g 1d4220
+g 1a7634
+g 188764
+g 190130
+g 18f7ec
+g 10843c 30b868 0 186a0 1    # 21: second beep
+g 1ba7b8                     # 22: Fp_Init (front-panel 68HC05)
+g 3a0 0                      # 23: unmask all PIC levels (MSR EE stays off except during "n")
+g 1e0088                     # 24
+g 1b5428
+g 1e93e0
+g 107d44 30b868              # 25: AcqPanel_Start (temperature monitor)
+g 27a890                     # 26: recall the panel
+g 22da10                     #     start acquisition
+g 192e64 a                   # main_loop: before the loop
+g 1e16c0 0
+!load fw_mainpass.code 1f01000
+# then: n 1f01000 runs main-loop passes with interrupts on until a key arrives

@@ -1,0 +1,27 @@
+# Build outputs
+/sw/build/
+/sw/host/build/
+/sw/scopepanel/build/
+__pycache__/
+*.pyc
+/tools/lc584_test/*.o
+/tools/lc584_test/*.img
+/tools/lc584_test/*.hfe
+/tools/lc584_test/*.bin
+/tools/lc584_test/*.code
+
+# Routing intermediates (route.sh, finish.sh)
+/hw/*/route/
+
+# KiCad state
+*.lck
+*-backups/
+fp-info-cache
+*.kicad_prl
+
+# LeCroy material (firmware images, manuals, schematics, Ghidra databases) never goes in this repository
+/archive/
+/extracted/
+/manuals/
+/ghidra*/
+*.raw

@@ -1,0 +1,236 @@
+> ad init
+adapter ready, BUSEN = 1, acq board in reset (ad reset 0 to release)
+STATUS bf: SDRA _ITMB=1 _INT4=1 _FAST=1 LINE _FIN=1 BOOT_N=1
+> fp init
+-FPCP = 0 (0 = panel ready)
+81 5A 0D -> version 0c OK
+[errors 0, ready timeouts 0, ack timeouts 0]
+> fp watch 3c
+polling every 40 ms; press keys, turn knobs
+[5f 0c] heartbeat, version 0c
+[5e 07] alive 07
+[5e 07] alive 07
+[f7]   button 37 (G7) pressed
+[b7]   button 37 (G7) released
+[f6]   button 36 (G6) pressed
+[b6]   button 36 (G6) released
+[f5]   button 35 (G5) pressed
+[b5]   button 35 (G5) released
+[f4]   button 34 (G4) pressed
+[b4]   button 34 (G4) released
+[5e 07] alive 07
+[f4]   button 34 (G4) pressed
+[b4]   button 34 (G4) released
+[f3]   button 33 (G3) pressed
+[b3]   button 33 (G3) released
+[eb]   button 2b (F3) pressed
+[ab]   button 2b (F3) released
+[5e 07] alive 07
+[ea]   button 2a (F2) pressed
+[aa]   button 2a (F2) released
+[ea]   button 2a (F2) pressed
+[aa]   button 2a (F2) released
+[f2]   button 32 (G2) pressed
+[b2]   button 32 (G2) released
+[f1]   button 31 (G1) pressed
+[b1]   button 31 (G1) released
+[5e 07] alive 07
+[f0]   button 30 (G0) pressed
+[b0]   button 30 (G0) released
+[e8]   button 28 (F0) pressed
+[a8]   button 28 (F0) released
+[e9]   button 29 (F1) pressed
+[a9]   button 29 (F1) released
+[e1]   button 21 (E1) pressed
+[a1]   button 21 (E1) released
+[5e 07] alive 07
+[e3]   button 23 (E3) pressed
+[a3]   button 23 (E3) released
+[e5]   button 25 (E5) pressed
+[a5]   button 25 (E5) released
+[ec]   button 2c (F4) pressed
+[ac]   button 2c (F4) released
+[ed]   button 2d (F5) pressed
+[ad]   button 2d (F5) released
+[5e 07] alive 07
+[e6]   button 26 (E6) pressed
+[a6]   button 26 (E6) released
+[e7]   button 27 (E7) pressed
+[a7]   button 27 (E7) released
+[ee]   button 2e (F6) pressed
+[ae]   button 2e (F6) released
+[ef]   button 2f (F7) pressed
+[af]   button 2f (F7) released
+[5e 07] alive 07
+[de]   button 1e (D6) pressed
+[9e]   button 1e (D6) released
+[dd]   button 1d (D5) pressed
+[9d]   button 1d (D5) released
+[dc]   button 1c (D4) pressed
+[9c]   button 1c (D4) released
+[df]   button 1f (D7) pressed
+[9f]   button 1f (D7) released
+[5e 07] alive 07
+[ca]   button 0a (B2) pressed
+[8a]   button 0a (B2) released
+[c9]   button 09 (B1) pressed
+[89]   button 09 (B1) released
+[c8]   button 08 (B0) pressed
+[88]   button 08 (B0) released
+[d8]   button 18 (D0) pressed
+[98]   button 18 (D0) released
+[5e 07] alive 07
+[da]   button 1a (D2) pressed
+[9a]   button 1a (D2) released
+[db]   button 1b (D3) pressed
+[9b]   button 1b (D3) released
+[d5]   button 15 (C5) pressed
+[95]   button 15 (C5) released
+[d7]   button 17 (C7) pressed
+[97]   button 17 (C7) released
+[5e 07] alive 07
+[d9]   button 19 (D1) pressed
+[99]   button 19 (D1) released
+[d1]   button 11 (C1) pressed
+[91]   button 11 (C1) released
+[d2]   button 12 (C2) pressed
+[92]   button 12 (C2) released
+[d6]   button 16 (C6) pressed
+[96]   button 16 (C6) released
+[5e 07] alive 07
+[d3]   button 13 (C3) pressed
+[93]   button 13 (C3) released
+[e4]   button 24 (E4) pressed
+[a4]   button 24 (E4) released
+[e2]   button 22 (E2) pressed
+[a2]   button 22 (E2) released
+[5e 07] alive 07
+[e0]   button 20 (E0) pressed
+[a0]   button 20 (E0) released
+[43 01] knob  3 (J76) +1
+[43 01] knob  3 (J76) +1
+[43 03] knob  3 (J76) +3
+[43 06] knob  3 (J76) +6
+[43 05] knob  3 (J76) +5
+[43 05] knob  3 (J76) +5
+[43 01] knob  3 (J76) +1
+[43 01] knob  3 (J76) +1
+[43 02] knob  3 (J76) +2
+[43 04] knob  3 (J76) +4
+[43 01] knob  3 (J76) +1
+[43 fc] knob  3 (J76) -4
+[43 f8] knob  3 (J76) -8
+[43 fc] knob  3 (J76) -4
+[43 ff] knob  3 (J76) -1
+[43 fe] knob  3 (J76) -2
+[43 ff] knob  3 (J76) -1
+[43 fd] knob  3 (J76) -3
+[43 ff] knob  3 (J76) -1
+[43 ff] knob  3 (J76) -1
+[43 fd] knob  3 (J76) -3
+[43 fe] knob  3 (J76) -2
+[43 fe] knob  3 (J76) -2
+[43 ff] knob  3 (J76) -1
+[43 ff] knob  3 (J76) -1
+[43 ff] knob  3 (J76) -1
+[43 ff] knob  3 (J76) -1
+[43 ff] knob  3 (J76) -1
+[43 fe] knob  3 (J76) -2
+[43 ff] knob  3 (J76) -1
+[43 ff] knob  3 (J76) -1
+[43 04] knob  3 (J76) +4
+[43 04] knob  3 (J76) +4
+[43 03] knob  3 (J76) +3
+[43 06] knob  3 (J76) +6
+[43 06] knob  3 (J76) +6
+[43 01] knob  3 (J76) +1
+[43 04] knob  3 (J76) +4
+[43 02] knob  3 (J76) +2
+[43 03] knob  3 (J76) +3
+[43 03] knob  3 (J76) +3
+[5e 07] alive 07
+[43 04] knob  3 (J76) +4
+[43 02] knob  3 (J76) +2
+[43 01] knob  3 (J76) +1
+[43 01] knob  3 (J76) +1
+[43 ff] knob  3 (J76) -1
+[43 fe] knob  3 (J76) -2
+[43 fb] knob  3 (J76) -5
+[43 fd] knob  3 (J76) -3
+[43 ff] knob  3 (J76) -1
+[43 fc] knob  3 (J76) -4
+[43 fd] knob  3 (J76) -3
+[43 fe] knob  3 (J76) -2
+[43 fe] knob  3 (J76) -2
+[43 fc] knob  3 (J76) -4
+[43 fb] knob  3 (J76) -5
+[43 f7] knob  3 (J76) -9
+[43 fc] knob  3 (J76) -4
+[43 fd] knob  3 (J76) -3
+[43 fd] knob  3 (J76) -3
+[43 fb] knob  3 (J76) -5
+[43 fd] knob  3 (J76) -3
+[43 03] knob  3 (J76) +3
+[43 0a] knob  3 (J76) +10
+[43 0e] knob  3 (J76) +14
+[43 0d] knob  3 (J76) +13
+[43 0b] knob  3 (J76) +11
+[43 07] knob  3 (J76) +7
+[43 01] knob  3 (J76) +1
+[47 fc] knob  7 (K76) -4
+[47 ff] knob  7 (K76) -1
+[47 fd] knob  7 (K76) -3
+[47 fb] knob  7 (K76) -5
+[47 fd] knob  7 (K76) -3
+[47 fc] knob  7 (K76) -4
+[47 fd] knob  7 (K76) -3
+[47 ff] knob  7 (K76) -1
+[47 fc] knob  7 (K76) -4
+[47 ff] knob  7 (K76) -1
+[47 04] knob  7 (K76) +4
+[47 04] knob  7 (K76) +4
+[47 04] knob  7 (K76) +4
+[47 04] knob  7 (K76) +4
+[47 04] knob  7 (K76) +4
+[47 04] knob  7 (K76) +4
+[47 07] knob  7 (K76) +7
+[47 06] knob  7 (K76) +6
+[47 07] knob  7 (K76) +7
+[47 03] knob  7 (K76) +3
+[47 01] knob  7 (K76) +1
+[47 fd] knob  7 (K76) -3
+[47 fc] knob  7 (K76) -4
+[47 f8] knob  7 (K76) -8
+[47 fc] knob  7 (K76) -4
+[47 fc] knob  7 (K76) -4
+[47 fc] knob  7 (K76) -4
+[5e 07] alive 07
+[4b 01] knob 11 (L76) +1
+[4b 09] knob 11 (L76) +9
+[4b 0a] knob 11 (L76) +10
+[4b 08] knob 11 (L76) +8
+[4b 05] knob 11 (L76) +5
+[4b 05] knob 11 (L76) +5
+[4b 04] knob 11 (L76) +4
+[4b fb] knob 11 (L76) -5
+[4b f5] knob 11 (L76) -11
+[4b f1] knob 11 (L76) -15
+[4b f6] knob 11 (L76) -10
+[4b fc] knob 11 (L76) -4
+[4b fe] knob 11 (L76) -2
+[4b fd] knob 11 (L76) -3
+[4b fd] knob 11 (L76) -3
+[4b 07] knob 11 (L76) +7
+[4b 07] knob 11 (L76) +7
+[4b 05] knob 11 (L76) +5
+[4b 08] knob 11 (L76) +8
+[4b 0a] knob 11 (L76) +10
+[4b 05] knob 11 (L76) +5
+[4b 01] knob 11 (L76) +1
+[4f 02] knob 15 (M76) +2
+[4f 01] knob 15 (M76) +1
+[4f 09] knob 15 (M76) +9
+[4f 0e] knob 15 (M76) +14
+[4f 06] knob 15 (M76) +6
+[4f 05] knob 15 (M76) +5
+[errors 0, ready timeouts 0, ack timeouts 0]

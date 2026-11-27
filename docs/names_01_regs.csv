@@ -1,0 +1,210 @@
+0008a144,Tester4963_ctor,4963-32 tester registers
+0008accc,hw_ser_HAD_int,0x34408000
+0008acd8,hw_ser_HAD_ext,0x34408800
+0008ace4,hw_ser_DVM_sel,0x34409400
+0008acf0,hw_ser_HAM_dac,0x34408C00
+0008acfc,hw_ser_HAM_misc,0x34409000
+0008ad08,hw_ser_delay_CKDIV,0x34409C00
+0008ad14,hw_ser_delay_MCK,0x3440A000
+0008b198,AcqBoard_detect,MTC428 signature 0x96 / revision probe
+0008c9bc,BoardConfig_read,Ser_SDRPS/SDRPJ
+0008f6d0,BufferMem_ctor,buffer memory 0x28000000 4MB/ch
+0008f840,BufferMem_probe,probe+pattern test per channel
+0008fa40,BufferMem_ptr,sample pointer in buffer memory
+0008fc58,CalOut_ctor,CAL BNC amplitude object
+0008ffb8,CalOscBeep_ctor,0x23460000 CAL/beep/powerdown reg
+000903c8,CalOscBeep_dump,bit description
+0009230c,desc_FE_gain,DAC descriptor FE gain ch
+00092388,desc_FE_offset,DAC descriptor FE offset ch
+00092404,desc_TC_trig_level,DAC descriptor trigger level
+00092480,desc_TC_vali_level,DAC descriptor validation level
+000924fc,desc_CAL_out_ampl,DAC descriptor CAL out
+00092564,desc_mst429_delay,DAC descriptor mst429 delay
+000925e0,desc_DI_cal_signal,DAC descriptor DI cal
+00092824,DiCalSignal_ctor,DI cal signal DAC
+00092ffc,Digitizer_ctor,per-channel digitizer
+00094b34,FeChannelOld_ctor,older FE variant
+00094c5c,FeChainOld_write24,24-bit FE frame
+00095afc,TfeOverload_set_thresholds,two 8-bit overload thresholds
+00095cfc,TfeOverload_hw_write,overload DAC write with load strobe bit
+0009648c,FeSerialChain_ctor,per-channel 40-bit FE chain at 0x3441x000
+00096604,FeChain_write40,builds and shifts 40-bit FE frame
+0009693c,FeChannel9615_ctor,F9615 front-end channel
+00097fac,Channel_ctor,selects FE variant by board type
+0009af28,DiDelay_ctor,octal 8-bit delay DAC
+0009b2a8,Hsy425_ctor,switchyard 32-bit serial reg 0x34416000
+0009bea4,DiGainOffset_ctor,8x10-bit DAC chain 0x34408000+ch*0x1000
+0009c078,DiGainOffset_write80,80-bit serial frame
+0009ca84,Mst429StatusBit_ctor,MuxRdBit subclass (mst429_status_MSTTR)
+0009d3d0,regq_enqueue,deferred byte write queue add
+0009d404,regq_flush,flush deferred byte writes
+000a1f5c,Mcg426_ctor,MCG426 parallel regs 0x23440000
+000a2848,MCG426_start,SS=1
+000a29cc,MCG426_mc_clear,MC=0
+000a2a44,MCG426_set_clock_source,SEXTCK/SEXTREF
+000a2b08,MCG426_set_interleave,ENPP
+000a70d8,MDA430_ctor,persistence/minmax hybrid regs
+000a9170,AcqMem_transfer_segment,HMM->buffer transfer via MTC428
+000a9284,AcqMem_copy_buffer,16-bit buffer to buffer copy
+000a97fc,AcqMem_scan_transitions,16-bit sample readout loop
+000aa648,MNX427_ctor,min/max regs
+000acb30,CalDac14_ctor_from_desc,DAC from descriptor table 0x308b50
+000acbf4,CalDac14_ctor,14-bit DAC reg with 4-bit chan and settle time
+000accac,CalDac14_hw_write,24-bit serial frame chan<<14|value
+000ad040,MST429_qual_ctor,5 qualifier byte regs
+000ad174,MST429_qual_write,direct or queued byte stores
+000ad8e0,MST429_ctor,smart trigger regs 0x23420000 + status bits
+000b0a14,MST429_write_preset,fixed register preset
+000b27a4,MTB411_ctor,timebase regs at 0x23430000
+000b3bc0,MTB411_clear,CLR strobe
+000b3ca4,MTB411_start,SS bit0=1
+000b3d60,MTB411_read_trigger_times,IT/RT/TShi/TSlo readback
+000b4b84,MTC428_ctor,transfer controller regs at 0x23490000
+000b51cc,MTC428_reset,RST_cmd 0x0F then 0x00
+000b52d8,MTC428_wait_not_busy,unbounded spin on 0x23490004 busy bit
+000b5394,MTC428_is_ready,mode_r bit3 with 100ms retry
+000b5428,MTC428_set_mode,write mode bits5:4
+000b5530,MTC428_start_scan,write 14-bit scan count and busy-wait
+000b5614,MTC428_get_revision,rev_no nibbles
+000b630c,TrigCtrl_dump,MTR control bit meanings
+000b67dc,TrigCtrl_ctor,TC_ctrl A..E on 0x34414000
+000b689c,TrigCtrl_shift_out,80-bit serial write
+000b8448,acq_irq1_isr,IRQ level 1 handler: acquisition done -> b8bf0
+000b84c0,acq_arm,install level-1 ISR and start acquisition
+000b8bf0,acq_done_dispatch,end-of-acquisition processing by mode
+000b9ddc,NCO_calc_word,2^32*f/fclk
+000b9ec0,NCO_AD9850_ctor,0x3441BC00
+000ba070,NCO_AD9850_load,40-bit LSB-first load + FQ_UD
+000ba504,CalibratedWriteReg_ctor,write reg with float min/max/scale/offset
+000bb55c,AcqParallelMap_ctor,parallel base table 0x23xx/0x28xx (DAT_00305b24)
+000bb5dc,acq_bufmem_ch_addr,0x28000000+ch*0x800000
+000bb694,acqbus_mda430_addr,MDA430 per-channel base
+000bb700,acqbus_mnx427_addr,MNX427 per-channel base
+000bb76c,acq_mam_regaddr,0x23000000|0x8000>>ch|0x800>>hmm|mam<<5
+000bb818,acqbus_mam_wa_addr,MAM broadcast(wa) address
+000bb89c,hw_par_i2c_alt,returns 0x23410000 (I2C base for board type 0x0b)
+000bfec8,hw_ser_SDRPJ,0x34406000
+000bfed4,hw_ser_SDRPS,0x34405000
+000bfee0,hw_ser_SDRAD,0x34400000
+000bfee8,hw_ser_OVHAMOR,0x34401000
+000bfef4,hw_ser_OVFEOR,0x34400000
+000bfefc,hw_ser_SDROV,0x34404000
+000bff08,hw_ser_MSTVAL,0x34401000
+000bff14,hw_ser_MSTTR,0x34403000
+000bff20,hw_ser_TRFE_E,0x34414000
+000bff2c,hw_ser_TRTV_E,0x34415000
+000bff38,hw_ser_TRSY,0x34416000
+000bff44,hw_ser_TRPRG,0x34417000
+000bff50,hw_ser_WDOGINT,0x34402000
+000bff5c,hw_ser_TRAD,0x34418000
+000bff68,hw_ser_TRSY_2,0x34416000 (HSY425)
+000bff74,hw_ser_TRCAL,0x3441BC00 (NCO)
+000bff80,hw_ser_TRFE_ch,0x34410000+ch*0x1000
+000bffd0,hw_ser_TRAD_ch,0x34408000+ch*0x1000
+000c0024,hw_ser_TRAD_pair,ch0/1->0x34419000 ch2/3->0x3441A000
+000c0078,hw_ser_TRDAC,0/1->0x3441B000 2/3->0x3441B400 4->0x3441B800
+000c00e8,hw_ser_TRDAC_E,0x3441B800
+000c017c,InputSelHsy_ctor,input select with HSY425
+000c0258,InputSel_configure,mode->HSY path+digitizerInSel
+000c0624,InputSel_ctor,input select without HSY
+000c15f0,Timebase_StartAcquisition,MTB clear/start + MCG start
+000cad64,settle_time_max,settle=max(settle;t)
+000d6b60,probe_wd_poll,timer (30000) poll Ser_OVFEOR bit then Ser_SDROV
+000d6c20,probe_wd_irq_treat,decode Ser_SDROV bits (overload/I2C int)
+000d6cdc,Overload_channel_trip,per-channel overload handling
+000d7074,ser_SDROV_init,create Ser_SDROV 16-bit serial read reg at 0x34404000
+000f8404,NamedObj_ctor,base named object (String name at +0)
+000f862c,HwObj_ctor,base object with name (vtable 0xfb0ec)
+000f8c38,RegField_ctor,bit-field (pos;width;name) of a register
+000f8d80,RegField_get,extract field from register request
+000f8ddc,RegField_set,insert field into register request
+000f8e60,MC_REG_ctor,generic hardware register base: width/request/manual/loaded; global sorted list
+000f8f50,MC_REG_dtor,unlink from global register list
+000f9010,MC_REG_list_head,return DAT_0030ab80
+000f901c,MC_REG_find_by_name,search global register list by name
+000f90c0,MC_REG_list_insert,insert register into name-sorted list DAT_0030ab80
+000f9230,MC_REG_print_header,"Hardware register / request / manual / loaded / address"
+000f92d4,MC_REG_get_loaded,loaded >> shift
+000f92f4,MC_REG_set_request,request = (v << shift) & mask
+000f931c,MC_REG_set_manual_raw,manual = v & mask; manual flag = 1
+000f9334,MC_REG_set_manual,manual = v << shift
+000f9370,MC_REG_effective_to_loaded,loaded = effective value (no hw access)
+000f93ac,MC_REG_effective_ptr,&manual if manual flag else &request
+000f93e8,MC_REG_reload_all,iterate all registers: clear manual / refresh to hardware
+000f94dc,MC_REG_for_each,call a vtable slot for each register in global list
+000f96c0,WrReg_ctor,write-register base (vtable 0xfb1e4)
+000f97e8,WrReg_load,write to hardware if value changed or forced (calls vslot 0x44)
+000f988c,WrReg_needs_update,returns 1 if load would write
+000f98ec,WrReg_set_and_load,set request and force load
+000f9930,WrReg_print,debug print line of write register
+000f9a58,SerWrReg_ctor,serial write register (dev base at +0x34)
+000f9b18,SerWrReg_hw_write,ser_shift(base;1;0x3A;&loaded;(width+7)&~7)
+000f9b64,SerDac8x8_ctor,serial 8-bit value with 3-bit sub-address (16-bit frame)
+000f9c44,SerDac8x8_hw_write,frame [sub][value] 16 bits flags 0x3A
+000f9c8c,SerDac16x8_ctor,serial 8-bit value with 4-bit sub-address
+000f9d6c,SerDac16x8_hw_write,frame [sub][value] 16 bits flags 0x3A
+000f9db4,ParWrReg8_ctor,parallel 8-bit write register
+000f9e90,ParWrReg8_hw_write,stb loaded>>24
+000f9ea4,ParWrRegN8_ctor,parallel n-byte write register (1..4 bytes)
+000f9f78,ParWrRegN8_hw_write,n x stbu to consecutive addresses
+000f9fac,ParWrRegB_ctor,parallel 8-bit write register (variant)
+000fa06c,ParWrRegB_hw_write,stb
+000fa07c,ParWrRegN16_ctor,parallel n-halfword write register
+000fa150,ParWrRegN16_hw_write,n x sthu
+000fa184,ParWrReg16_ctor,parallel 16-bit write register
+000fa244,ParWrReg16_hw_write,sth
+000fa254,RdReg_ctor,read-only register base (vtable 0xfb46c)
+000fa3d8,RdReg_refresh,loaded = hw_read() << shift
+000fa43c,ParRdReg8_ctor,parallel 8-bit read register
+000fa514,ParRdReg8_hw_read,lbz
+000fa520,ParRdReg16_ctor,parallel 16-bit read register
+000fa5f8,ParRdReg16_hw_read,lhz
+000fa604,ParRdReg32_ctor,parallel 32-bit read register
+000fa6d8,ParRdReg32_hw_read,lwz
+000fa6e4,ParRdReg2x16_ctor,32-bit read as two halfwords
+000fa7e8,ParRdReg2x16_hw_read,lhz a<<16 + lhz a+2
+000fa804,SerRdReg_ctor,serial read register base (addr at +0x30)
+000fa8c8,SerRdBit_ctor,1-bit serial status (8 clocks; bit7)
+000fa9fc,SerRdBit_hw_read,ser_shift(base;0;0x39;buf;8)>>7
+000faa48,MuxRdBit_ctor,1-bit status read by single lbz of serial mux (no clock)
+000fab7c,MuxRdBit_hw_read,lbz base; bit 7
+000fab94,SerRdReg8_ctor,8-bit serial read register (Ser_*)
+000facc0,SerRdReg8_hw_read,ser_shift(base;0;0x39;buf;8)
+000fad00,SerRdReg16_ctor,16-bit serial read register
+000fae2c,SerRdReg16_hw_read,ser_shift(base;0;0x39;buf;16)
+000fae6c,I2cWrReg_ctor,register written through I2C (FUN_000e37e4)
+000faf3c,I2cWrReg_hw_write,FUN_000e37e4(bus;dev;value)
+000faf7c,I2cRdReg_ctor,8-bit register read through I2C (FUN_000e386c)
+000fb044,I2cRdReg_hw_read,FUN_000e386c(bus;dev)
+00105bf4,i2c_start_addr,send START + slave address
+00105cc0,i2c_wait_bus_free,poll S1 bit0
+00105d30,i2c_wait_pin,poll S1 bit7 (PIN)
+00105db0,i2c_read_byte,read data byte from S0
+00105e68,i2c_write_byte,write S0 and check ACK
+00105ef8,i2c_pcd8584_ctrl,write S1 control (0xC5 start;0xC4;0xC3 stop;0xC1;0xC0)
+00105f44,i2c_pcd8584_init,PCD8584 init: S1=0x80;S0=0x55;S1=0xA0;S0=0x18
+00106008,i2c_read,I2C read transaction
+00106158,i2c_write,I2C write transaction
+00106704,i2c_init,select I2C base and init controller
+0010f1cc,ser_TRPRG_exchange,8-bit exchange (dir 2) on 0x34417000
+0011e918,wdadc_read,watchdog ADC (ADC0858) serial read via 0x34417000
+0011e9f8,wdadc_write,watchdog ADC serial command write via 0x34417000
+0011eae0,wdadc_wait_eoc,poll 0x34402000 (Ser_WDOGINT) for ADC EOC; 400 tries
+0011ec20,wdadc_scan_all,read all ADC channels
+0011f028,wdadc_read_channel,convert one channel (cmd 0xA0|ch<<1)
+0011f12c,probus_power_monitor,ProBus probe power overload handling
+0012019c,fp_ser_read,front-panel uC serial read 0x3440E000 with 0x34700000 bit7 handshake
+00120338,fp_ser_write,front-panel uC serial write 0x3440E000
+00120890,bus_delay_a,delay loop of N watchdog writes (0x34800000)
+00121a04,bus_delay_b,delay loop of N watchdog writes (0x34800000)
+0018ea24,dbg_ser_shift,debug-port variant of the serial shifter (used by debug macro interpreter 0x18c440)
+00192b50,ser_shift,bit-serial engine: one bit per access at dev+0x100 (D7); strobes dev+0x200 / 0x3440F000; watchdog write 0x34800000 per bit
+001d3754,option_gal_read,read 8 bytes from option GAL at 0x3440D000+key
+001d37f0,option_key_check,decode option GAL response
+001dd1f0,rtc_read,68HC68T1 serial read at 0x3440C000 (cmd + data)
+001dd280,rtc_write,68HC68T1 serial write at 0x3440C000
+001dd3e0,rtc_periodic_isr,IRQ level 2 handler: read RTC status (0x30); call tick hook
+001f39c4,bitrev8,reverse bit order of a byte
+002ed47c,front_led_set,1-bit serial write to 0x3440D000 (front panel LED)
+002f7cd4,nvram_partition_base,0x34600000/0x34605000/0x34607000 NVRAM partitions
+002f7d18,nvram_partition_size,0x5000/0x2000/0x1000

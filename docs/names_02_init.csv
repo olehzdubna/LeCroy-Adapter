@@ -1,0 +1,210 @@
+00000040,boot_bus_probe,read addr with MC-flag; returns 0 if machine check (device absent); main calls it as 0x180
+00000110,boot_read_timebase,TBU/TBL
+00000418,boot_pic_write_mask,OCW1 to 0x34000001
+000014dc,boot_exception_common,MC probe return or fatal/debugger entry
+00001530,boot_reset_entry,BATs HID0 MSR DEC then init/load
+0000173c,boot_set_stack,r1=0x2fffc
+0000184c,boot_pic_init,uPD71059 init 0x34000000/1 (1B FF C4)
+0000189c,boot_pic_eoi,specific EOI 0x60|lvl
+000018d4,boot_irq_install,handler table 0x1b0a8[level] (main calls via 0x1a0)
+00001918,boot_irq_dispatch,read vector 0x34100000 kick WDT 0x34800000 call handler
+00001aa4,boot_irq_set_mask,returns old mask (main calls via 0x3a0)
+00002498,boot_gpib_isr,TNT4882 ISR level4 (debug only)
+000026f4,boot_delay_tb,timebase delay in us (main calls via 0x160)
+0000277c,boot_rtc_irq_ack,read 68HC68T1 status level2
+00002828,boot_rtc_init,68HC68T1 via serial dev 0x3440C000 ctrl=B0 int=05
+000029e4,boot_early_init,rtc_init pic_init enable EE
+00002af4,boot_dump_regs,register dump loop if boot_main returns
+00002bb0,boot_fatal_exception_print,vect/pc text to 0x34580000
+00002c74,boot_set_dram_map,0x34700001 MAP bits mask 0x44
+00002ca0,boot_dram_size,alias test; result to RAM 0x144
+00002dc0,boot_hw_init,NVRAM clear on 0x34700000 b6; DRAM size; IRQs
+0000399c,boot_remote_debug_agent,UART 0x34300080
+00003e30,boot_rfi_to_context,jump to main 0x40000 MSR 0xB030
+00005398,boot_main,BSS; debug check; load; jump
+0000976c,boot_floppy_probe,0x345C0000; driver ptrs
+00009b74,boot_open_lecroy_p_bin,FAT dir LECROY_P *.BIN
+0000ac30,boot_card_sector_addr,0x38000000+n*512
+0000ac44,boot_flash_sector_addr,0xFFF20000+n*512 wraps 0xFFE00000
+0000ac78,boot_pcmcia_check,0x34700000 status bits
+0000b568,boot_probe_devices,floppy/GPIB/UART presence
+0000b690,boot_load_main_program,floppy->card->flash
+0000b764,boot_try_source,0=card 1=floppy 3=flash
+0000b8c0,boot_flush_loaded_range,cache flush; RAM 0x10/0x14 = range
+0000b9e0,boot_crc32,result 0x1b9ac never checked
+0000ba50,boot_copy_records,{addr len data} records
+0000c254,boot_lzss_decode,to 0x200000
+0000ddb4,boot_serbus_transfer,bit-serial device driver (copy of main 0x192b50)
+000133a0,boot_hexdbg_command,dead code
+00015364,boot_hexdbg_memtest,counter+pattern RAM test
+00040000,_start,C entry: set r1/r2/r13 then crt_init and exit
+00044cc0,dda_options_enable,enable DDA software options if IS_DDA
+0007061c,Vga_InitDetectPanel,0x34200000 TFT bits; C&T 65545 init
+0008a144,Tester4963_ctor,HAD registers 0x34408000.. tester only
+0008ae50,HA_ctor,HA object logs and address map
+0008b198,HA_DetectBoard,probe MTC428 signature 0x96
+0008b30c,HA_ReadBoardOptions,I2C init EEPROM board id SDRPJ model flags
+0008b6b8,HA_SetMemoryIndex,memory size class 0x3a9f21
+0008b830,BoardId_FormatString,WO %4d-%04d; Tested: property 7
+0008b998,HA_CreateHardware,construct serial regs channels digitizer timebase trigger
+0008c458,ha_static_ctor,construct HA object 0x305b1c
+0008c8a0,HA_IdSwitches_ctor,reads SDRPS SDRPJ
+0008c9bc,HA_ReadStrapsSwitches,Ser_SDRPS bit5 tester bit6 5/10; Ser_SDRPJ byte
+0008cd68,BoardId_get,singleton board-id/EEPROM object
+0008ce04,BoardId_ctor,parse EEPROM records into cal objects
+0008d670,BoardIdHeader_ctor,WO/test-date header bytes 4..0x13
+0008e8bc,AcqEeprom_ParseType,9614/9615/9616 -> type 1/2/3
+0008ea20,AcqEeprom_Read,8x256B 24LC16 via PCD8584 bus 6
+0008f4c8,SvcPage_BoardTestResults,show EEPROM factory test record
+0008f6d0,BufferMem_ctor,buffer memory per channel
+0008f840,BufferMem_DetectChannels,0x28000000+ch*0x800000 write/readback 0000/5500/AA00/FF00
+0008fc58,CalOut_ctor,CAL out amplitude 0x3441b000
+0008ffb8,CalOscBeep_ctor,CALOSC_BEEP register 0x23460000
+000901fc,CalOscBeep_SetBuzzer,bit2 _BUZZ
+00090240,CalOscBeep_SetCalBnc,bits7-5 _CALBNC
+00090380,CalOscBeep_PowerShutdown,set _POWERSD bit0
+00090828,HwPresence_ctor,bus-probe chip else log No x detected on board
+0009e814,MAM_ctor,MAM chip object
+0009e9c8,MAM_PresenceTest,probe + BEEF/DEAD readback 12 bits
+0009eaf0,MAM_GetType,reg+8 bit3
+0009eb3c,HA_DetectMAMs,4x4x4 MAM probe type and count
+0009eed8,Model_RequiredMamPaths,4/2/1 by model flags
+0009ef88,HA_ChannelHasMAMs,channel populated
+000a474c,SvcPage_961xBoardDiag,4-page engineering menu (not a Ghidra function)
+000a513c,SvcMenu_RegisterHaDiag,registers 961x-3 diag pages and $$HA_ commands
+000a51f4,Remote_HaManualControl,$$HA_MANUAL_CONTROL set/dump named registers
+000a70d8,MDA430_ctor,MDA430 per channel (MTC rev>2.1)
+000a85a0,HA_Channels_ctor,channel container
+000a8730,HA_DetectChannels,probe MTC428 buffer MNX MDA MAM per channel
+000ab85c,MNX427_ctor,min/max chip per channel
+000abf08,Mnx427_Detect,write ff55aa00 readback
+000b4b84,MTC428_ctor,controller registers and revision
+000b7790,HA_AcqSequencer_ctor,mulseg
+000b8448,AcqSeq_Isr,IRQ level 1 handler
+000b84c0,AcqSeq_Arm,installs IRQ level1 acquisition handlers
+000bab58,TempMonitor_ctor,overheat thresholds
+000bac9c,TempMonitor_Poll,read T warn beep shutdown
+000baf4c,TempMonitor_BootCheck,last power-off by overheating message
+000bb55c,HA_AddrMap_ctor,acq parallel window map 0x23xxxxxx/0x28000000
+000bb5dc,HA_Addr_BufferMem,0x28000000+ch*0x800000
+000bb68c,HA_Addr_CalOscBeep,map+0x24 0x23460000
+000bb694,HA_Addr_MDA430,map+0x28 per channel
+000bb700,HA_Addr_MNX427,map+0x2c per channel
+000bb76c,HA_Addr_MAM,0x23000000|ch|path|chip
+000bb894,HA_Addr_MTC428,map+0x30 0x23490000
+000bb89c,HA_Addr_I2C,0x23410000
+000c0c90,HA_Timebase_ctor,MCG426 MTB411
+000c1dd0,HA_Trigger_ctor,MST429 TC TV ext
+000c44c8,HaTest_SetupMenu,histogram-to-waveform tool
+000c84e0,HA_Digitizer_ctor,digitizer DI/FE provec digitizerInSel
+000d7074,ser_sdrov_static_ctor,Ser_SDROV 0x34404000
+000e399c,i2c_prom_program_verify,write 8-byte pages and verify 256B
+000f9230,HwReg_FormatDumpLine,Hardware register request manual loaded address
+000fab94,SerReg_ctor,8-bit bit-serial register object
+000fac40,SerReg_Read,read and cache value
+000fbbdc,OverheatRecord_get,persistent overheat counter object
+000fc9a8,buzzer_set,CALOSC_BEEP _BUZZ bit
+000fca2c,beep_ms,buzzer on for n us via CALOSC_BEEP bit2
+00105bf4,i2c_start_addr,select bus and send address
+00105ef8,pcd8584_ctrl,write S1 control (start/stop/ack)
+00105f44,pcd8584_init,S1=80 S0=55 S1=A0 S2=18 S1=C1
+00106008,i2c_read,read n bytes
+00106158,i2c_write,write n bytes
+00106704,i2c_detect,PCD8584 init and presence
+00106900,Model_BuildName,LC58x/LC684/DDA name + mem config checks
+00107014,model_flags_struct,returns 0x30b630 model flag struct
+00107410,props_reset,clear 22 acquisition properties
+001076d0,Prop_SetInt,set integer property
+00107720,Prop_SetStr,set string property
+00107888,AcqPanel_ctor,vtable 0x1086e8
+001079ec,AcqPanel_Identify,detect acq board build HA tree set properties
+00107c80,AcqPanel_Init,calibration/DSP objects and service menus
+00107d44,AcqPanel_Start,start temperature monitor / overheat message
+0010843c,AcqPanel_Beep,beep if identified (calls fca2c)
+001085f4,acqpanel_static_ctor,construct property object 0x30b868
+0010ec60,wdog_adc_read,I2C watchdog ADC channel read
+0010ecc8,TempMon_Init,temperature monitors (I2C or ser 0x34417000)
+001200c4,Fp_SendInit,send 81 5A 0D
+001200f0,Fp_Restart,send 81 53 06; expect 5F reply
+0012019c,Fp_RecvBytes,68HC05 rx with 0x34700000 bit7 handshake
+00120338,Fp_SendBytes,68HC05 tx
+0012059c,gpib_present,bus-probe 0x343000c0
+00122af4,int_printer_present,probe 0x34540000 bit3
+00122b4c,centronics_present,probe 0x34580000 and 0x34500000 bit4
+0012407c,rs232_present,bus-probe 0x34300080
+00125e68,pcmcia_hdd_present,probe 0x34300200 write 0x34300240
+001845a8,ExtDbg_Enter,Extended Debugger for PowerPC on RS232
+001846c4,ExtDbg_CommandLoop,Extended Debugger parser
+00184d3c,ExtDbg_Dispatch,two-letter command dispatcher
+00185214,ExtDbg_ProbeAddress,EP bus probe
+00185e74,ExtDbg_MemTest32Acq,MT.x incl acq memory 0x22000000
+001865e8,ExtDbg_MemTestBWL,MT/MX byte/word/long test
+00187008,ExtDbg_MemTest16,M0-M4/MA 16-bit pattern test
+001874c4,ExtDbg_MemTestIndirect,MM address/data-port memory test
+001887fc,Flash_UpdateFromImage,28F008 erase/program with Vpp
+00188bb4,ExtDbg_NvlTestReport,MN command
+00188ea0,NvramTest_Run,Ramp/Random/AltBits/AltBytes/Sliding1 on 0x34600000
+00190130,SelfTest_RegisterCmd,$$DB_SELF_TEST
+001901a4,SelfTest_Menu,SELF TEST random-event soak menu
+001903e4,SelfTest_InjectRandomEvent,random front-panel events
+00191a1c,Fp_RemoteCfg,55 message: GPIB addr and RS232 cfg
+00192b50,SerBus_Transfer,bit-serial device xfer base+0x100 data base+0x200 select
+00194fb0,CommTest_CheckInput,$$COMM_TEST A-Z pattern check
+0019e9dc,main_loop,system_init then CADALOOPS scheduler loop
+0019ea24,system_init,ordered subsystem initialisation
+0019ecbc,cadaloops_step,acquisition/processing/display state machine
+001ba160,Fp_Poll,30 ms poll; buttons/rotary/heartbeat (5F 0C)
+001ba7b8,Fp_Init,front panel start-up from system_init
+001ba8ac,Fp_RestartReq,FP restart after watchdog
+001ba96c,FpTest_ShowKnobs,knob test
+001bab74,FpTest_ShowKeys,button test
+001c9e2c,SvcTable_Register,10-slot service page table 0x3696e8
+001d1fa8,Options_Init,build option masks (PAL keys probe slot)
+001d255c,ScopeId_Get,crc32(prop7)^7B3F99
+001d280c,Options_ApplyKeys,apply installed option keys
+001d33b0,Option_Set,set present flag in option table 0x31e30c
+001d33f8,Option_Clear,clear present flag
+001d3440,Option_Get,get present flag
+001d3754,OptPal_ReadRaw,read CLExxx PAL 8 bytes at 0x3440D0x0
+001d37f0,OptPal_DecodeMask,12 sig nibbles + bits -> option mask
+001d3978,Option_ApplyMask,apply bitmask to table
+001d3a74,Option_GroupMask,group bitmask
+001da3ec,display_init,VGA/TFT init and display objects
+001dd0c4,Rtc_Init,install RTC fn ptrs; ctrl B0 05; IRQ2 handler
+001dd1f0,Rtc_Read,68HC68T1 read at 0x3440C000
+001dd280,Rtc_Write,68HC68T1 write addr|0x80
+001dd3e0,Rtc_Isr,periodic IRQ; reads status 0x30
+001dd468,Rtc_SetClock,write regs 0x20-0x26
+001dd6a8,Rtc_ReadClock,read regs 0x20-0x26 BCD
+001e0028,log_boot_time,Boot on %d-%b-%Y from RTC
+001e0124,SysMsg_Error,system message with severity
+001e2280,Log_ctor,create named log
+001e246c,Log_Append,append line to named log
+001e271c,ErrMask_Or,OR bits into HA error mask
+001f58d4,FlpyTest_Menu,FLPY TEST page
+001f5e80,HddTest_Run,PCMCIA HDD test
+001faf2c,mass_storage_init_autoexec,floppy/PCMCIA init and AUTOEXEC.DSO
+002761c0,probe_serial_ports,bus-probe RS232 0x34300080 and GPIB 0x343000c0
+00276230,hw_option_probe,probe serial ports printers floppy HDD CPU
+00276258,probe_storage_printers,GP01 0x34540000 CENT 0x34580000 FD01 HD01 0x34300200
+002762c4,set_cpu_option,option CPUP if constant 0x603e
+00276494,Flash_EraseBlocks,0x50/0x20/0xD0/0x70
+002765dc,Flash_ProgramVerify,0x40 program 0x70 poll verify
+002767e8,Serial_ReadFromRtcRam,AAAA hi lo 5555; serial<=99999
+00278d70,Status_SystemPage,system status screen
+0027a5e0,sysparam_init,restore NVRAM block1 params; GPIB/RS232 driver init; 1s saver
+0027a680,sysparam_save_nvram,periodic write-back to 0x34605000
+0027a700,sysparam_restore_nvram,copy 0xF0 bytes from 0x34605000 if signature ok
+0027c4b8,Remote_TST,*TST? reinit only
+0027cdd0,Flash_CheckFamily,FLA signature vs prop 4 FIRMWARE_FAMILY
+002ed47c,FpLed_Set,0x3440D000 bit7
+002f7cd4,nvram_block_addr,0:0x34600000 1:0x34605000 2:0x34607000
+002f7d54,FlashKeys_Read,flash sector 0x1F
+002f7db0,FlashKeys_Write,erase+program sector 0x1F with Vpp
+002f7e40,early_hw_init,ack 0x34700000=0x40; DRAM size; debugger checks (jumper/DBENABLE/0x34200000 bit1)
+002f7f94,get_dram_size,RAM 0x144 from boot (default 8MB)
+002f81f4,main,early_hw_init then system_init then main_loop
+002f87f8,exit,run atexit list
+002f9940,crt_clear_bss_and_ctors,memset 0x341b6c..0x3b4cf0; calls static_ctors
+002f99f4,crt_init,clear BSS + static ctors then main
+00302f7c,static_ctors,125 module static initialisers

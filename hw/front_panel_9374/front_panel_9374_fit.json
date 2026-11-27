@@ -1,0 +1,618 @@
+{
+ "parameters": {
+  "drw_w": 365.0,
+  "drw_dx": -1.5,
+  "front_w": 367.0,
+  "front_h": 210.0,
+  "frame_depth": 31.0,
+  "inner_w": 355.0,
+  "inner_w_top": 350.0,
+  "inner_taper_h": 90.0,
+  "wall_tb": 6.0,
+  "corner_r": 6.0,
+  "groove_w": 2.5,
+  "groove_from_outside": 2.0,
+  "groove_depth": 2.0,
+  "face_t": 2.5,
+  "side_holes_below_top": [
+   27.0,
+   142.0
+  ],
+  "side_hole_from_back": 8.5,
+  "side_hole_d": 4.5,
+  "side_hole_head_d": 9.0,
+  "side_hole_head_depth": 1.0,
+  "bracket_wht": [
+   17.0,
+   15.0,
+   1.5
+  ],
+  "bracket_clear": [
+   0.3,
+   0.5,
+   0.2
+  ],
+  "crt_screen": [
+   27.1,
+   52.6,
+   204.3,
+   184.9
+  ],
+  "crt_bezel": [
+   21.3,
+   46.3,
+   210.1,
+   189.8
+  ],
+  "kbd_insert_drw": [
+   212.1,
+   39.0,
+   345.4,
+   192.4
+  ],
+  "kbd": [
+   211.75,
+   33.7,
+   341.75,
+   197.7
+  ],
+  "kbd_depth": 25.0,
+  "kbd_seat_from_front": 26.0,
+  "kbd_tunnel_wall": 2.0,
+  "kbd_holes_from": [
+   20.0,
+   4.0,
+   3.0,
+   3.0
+  ],
+  "kbd_boss_od": 8.0,
+  "kbd_boss_pilot": 3.5,
+  "kbd_back_fin_wt": [
+   10.0,
+   3.0
+  ],
+  "kbd_to_lcd_cavity": 2.0,
+  "kbd_align_top_to_lcd": true,
+  "kbd_dz": 5.4,
+  "knobs": [
+   [
+    "DELAY",
+    239.2,
+    174.7,
+    10
+   ],
+   [
+    "TIME/DIV",
+    240.0,
+    146.7,
+    14
+   ],
+   [
+    "LEVEL",
+    267.8,
+    146.7,
+    10
+   ],
+   [
+    "OFFSET",
+    326.5,
+    174.7,
+    10
+   ],
+   [
+    "VOLTS/DIV",
+    326.5,
+    146.7,
+    14
+   ],
+   [
+    "MENU KNOB 1",
+    240.0,
+    103.3,
+    10
+   ],
+   [
+    "MENU KNOB 2",
+    240.0,
+    77.2,
+    10
+   ],
+   [
+    "POSITION A",
+    292.6,
+    88.7,
+    10
+   ],
+   [
+    "POSITION B",
+    329.7,
+    88.7,
+    10
+   ],
+   [
+    "ZOOM A",
+    292.8,
+    60.2,
+    14
+   ],
+   [
+    "ZOOM B",
+    329.7,
+    59.5,
+    14
+   ]
+  ],
+  "bnc_strip_wh": [
+   351.0,
+   30.0
+  ],
+  "bnc_z0": 5.0,
+  "bnc_fin_w": 1.5,
+  "bnc_fin_t": 6.0,
+  "bnc_x": [
+   48.2,
+   97.9,
+   148.8,
+   199.7,
+   254.8,
+   333.8
+  ],
+  "bnc_z": 20.0,
+  "bnc_d": 9.7,
+  "bnc_len": 18.0,
+  "card_slot": [
+   348.5,
+   40.7,
+   359.5,
+   100.4
+  ],
+  "lcd_w": 209.4,
+  "lcd_h": 167.1,
+  "lcd_t": 3.5,
+  "lcd_active_w": 196.608,
+  "lcd_active_h": 147.456,
+  "lcd_active_dx": -0.24,
+  "lcd_active_dz": 1.4,
+  "lcd_ears": [
+   [
+    199.7,
+    167.1,
+    206.2,
+    171.8
+   ],
+   [
+    209.4,
+    3.8,
+    213.9,
+    10.2
+   ],
+   [
+    -3.0,
+    159.2,
+    0.0,
+    164.3
+   ],
+   [
+    -3.8,
+    2.1,
+    0.0,
+    10.0
+   ]
+  ],
+  "lcd_ear_clear": 0.5,
+  "lcd_ear_t": 0.5,
+  "lcd_x0": 10.4,
+  "lcd_gap_above_bnc": 1.0,
+  "lcd_front_y": -1.0,
+  "lcd_clear": 0.4,
+  "lcd_window_margin": 1.0,
+  "sup_plate_t": 2.0,
+  "sup_rib_t": 1.6,
+  "sup_rib_h": 6.0,
+  "sup_pitch": 36.0,
+  "sup_bump_d": [
+   6.0,
+   4.0
+  ],
+  "sup_bump_preload": 0.0,
+  "sup_bump_margin": 4.0,
+  "sup_window_inset": 6.0,
+  "sup_max_w": 217.0,
+  "sup_clear": 1.0,
+  "sup_post_w": 9.0,
+  "sup_post_clear": 0.4,
+  "sup_posts_on_frame": [],
+  "sup_posts": [
+   [
+    "left",
+    50.0
+   ],
+   [
+    "left",
+    185.0
+   ],
+   [
+    "right",
+    50.0
+   ],
+   [
+    "right",
+    185.0
+   ],
+   [
+    "top",
+    75.0
+   ],
+   [
+    "top",
+    150.0
+   ]
+  ],
+  "sup_screw": [
+   2.9,
+   2.2,
+   5.0
+  ],
+  "bed": [
+   220.0,
+   220.0,
+   250.0
+  ],
+  "split_x": 216.5,
+  "split_step": -1.0,
+  "split_comp": [
+   1.0,
+   2.0
+  ],
+  "bnc_strip": [
+   8.0,
+   5.0,
+   359.0,
+   35.0
+  ],
+  "lcd_z0": 36.0,
+  "kbd_dx": 15.05,
+  "_kbd_front_y": -2.5,
+  "_lcd_cavity_top_z": 208.3,
+  "_lcd_cavity_x": [
+   6.1,
+   224.8
+  ],
+  "_kbd_back_y": 22.5,
+  "_frame_back_y": 27.5,
+  "_boss_y": [
+   22.5,
+   27.5
+  ],
+  "_side_holes_yz": [
+   [
+    19.0,
+    62.0
+   ],
+   [
+    19.0,
+    177.0
+   ]
+  ],
+  "_sup": {
+   "plate_xz": [
+    7.0,
+    35.6,
+    223.8,
+    203.6
+   ],
+   "plate_y": [
+    9.5,
+    11.5
+   ],
+   "ribs_y": [
+    3.5,
+    9.5
+   ],
+   "grid": [
+    6,
+    5
+   ],
+   "bumps": 20,
+   "bump_h": 1.0,
+   "screws_xz": [
+    [
+     11.0,
+     50.0
+    ],
+    [
+     11.0,
+     185.0
+    ],
+    [
+     219.8,
+     50.0
+    ],
+    [
+     219.8,
+     185.0
+    ],
+    [
+     75.0,
+     199.0
+    ],
+    [
+     150.0,
+     199.0
+    ]
+   ]
+  },
+  "_kbd_holes_xz": [
+   [
+    246.8,
+    42.1
+   ],
+   [
+    246.8,
+    200.1
+   ],
+   [
+    352.8,
+    42.1
+   ],
+   [
+    352.8,
+    200.1
+   ]
+  ],
+  "_stairs_x": [
+   218.0,
+   217.0,
+   216.0,
+   215.0
+  ]
+ },
+ "fit": {
+  "lcd_vs_keyboard_mm3": 0.0,
+  "lcd_vs_frame_mm3": 0.0,
+  "keyboard_vs_frame_mm3": 0.0,
+  "bosses_in_keyboard_envelope_mm3": 0.0,
+  "bnc_vs_frame_mm3": 0.0,
+  "gap_lcd_to_keyboard_mm": 7.0,
+  "gap_lcd_to_keyboard_tunnel_mm": 5.0,
+  "keyboard_opening_xz": [
+   226.8,
+   39.1,
+   356.8,
+   203.1
+  ],
+  "keyboard_shift_dx_dz": [
+   15.05,
+   5.4
+  ],
+  "keyboard_to_bnc_strip_mm": 4.1,
+  "keyboard_to_top_wall_mm": 0.9,
+  "keyboard_holes_xz": [
+   [
+    246.8,
+    42.1
+   ],
+   [
+    246.8,
+    200.1
+   ],
+   [
+    352.8,
+    42.1
+   ],
+   [
+    352.8,
+    200.1
+   ]
+  ],
+  "boss_vs_lcd_mm3": 0.0,
+  "keyboard_back_beyond_frame_mm": -5.0,
+  "keyboard_front_behind_frame_front_mm": 1.0,
+  "boss_y": [
+   22.5,
+   27.5
+  ],
+  "top_boss_to_top_wall_mm": -0.1,
+  "top_wall_left_over_lcd_ear_pocket_mm": 1.7,
+  "lcd_top_ear_pocket_into_top_wall_mm": 4.3,
+  "lcd_top_into_top_wall_mm": -0.5,
+  "lcd_cavity_x": [
+   6.1,
+   224.8
+  ],
+  "side_holes_yz": [
+   [
+    19.0,
+    62.0
+   ],
+   [
+    19.0,
+    177.0
+   ]
+  ],
+  "side_hole_wall_under_head_mm": [
+   3.3,
+   3.3
+  ],
+  "keyboard_fin_to_right_wall_mm": {
+   "39.1": 2.2,
+   "203.1": -0.28,
+   "62.0": 2.2,
+   "177.0": 0.45
+  },
+  "inner_w_bottom_top": [
+   355.0,
+   350.0
+  ],
+  "outer_w_bottom_wall_top": [
+   367.0,
+   362.0,
+   361.67
+  ],
+  "keyboard_tunnel_to_top_wall_mm": -1.1,
+  "bottom_boss_to_bnc_window_mm": 3.1,
+  "gap_lcd_to_bnc_strip_mm": 1.0,
+  "side_wall_mm": 6.0,
+  "lcd_to_left_wall_mm": 4.4,
+  "lcd_ear_pocket_to_left_wall_mm": 0.1,
+  "lcd_left_ear_pockets_into_left_wall_mm": [
+   1.51,
+   -0.1
+  ],
+  "lcd_ear_pocket_to_keyboard_tunnel_mm": 0.0,
+  "groove_wall_left_mm": {
+   "outside": 2.0,
+   "inside": 1.5
+  },
+  "bnc_strip_inside_walls": true,
+  "bnc_strip_to_fins_mm": [
+   0.5,
+   0.5
+  ],
+  "keyboard_right_past_bnc_strip_mm": -2.2,
+  "lcd_left_margin_mm": 10.4,
+  "lcd_top_margin_mm": 6.9,
+  "keyboard_right_margin_mm": 10.2,
+  "keyboard_over_card_slot": true,
+  "active_area_xz": [
+   16.6,
+   47.2,
+   213.2,
+   194.7
+  ],
+  "lcd_window_right_x": 214.16,
+  "stairs_x": [
+   218.0,
+   217.0,
+   216.0,
+   215.0
+  ],
+  "left_part_face_beside_lcd_window_mm": [
+   3.84,
+   2.84
+  ],
+  "stairs_to_keyboard_tunnel_mm": 6.8,
+  "active_vs_crt_screen_mm": {
+   "w": 19.4,
+   "h": 15.2
+  },
+  "frame_volume_cm3": 196.9,
+  "support": {
+   "plate_xz": [
+    7.0,
+    35.6,
+    223.8,
+    203.6
+   ],
+   "plate_y": [
+    9.5,
+    11.5
+   ],
+   "ribs_y": [
+    3.5,
+    9.5
+   ],
+   "grid": [
+    6,
+    5
+   ],
+   "bumps": 20,
+   "bump_h": 1.0,
+   "screws_xz": [
+    [
+     11.0,
+     50.0
+    ],
+    [
+     11.0,
+     185.0
+    ],
+    [
+     219.8,
+     50.0
+    ],
+    [
+     219.8,
+     185.0
+    ],
+    [
+     75.0,
+     199.0
+    ],
+    [
+     150.0,
+     199.0
+    ]
+   ]
+  },
+  "support_vs_lcd_mm3": 0.0,
+  "support_vs_frame_mm3": 0.0,
+  "support_vs_keyboard_mm3": 0.0,
+  "loose_posts_vs_frame_mm3": 0.0,
+  "loose_posts_vs_support_mm3": 0.0,
+  "loose_posts_vs_lcd_mm3": 0.0,
+  "loose_posts_xyz_size": [
+   [
+    9.0,
+    5.9,
+    9.0
+   ],
+   [
+    9.0,
+    5.9,
+    9.0
+   ],
+   [
+    9.0,
+    5.9,
+    9.0
+   ],
+   [
+    9.0,
+    5.9,
+    9.0
+   ],
+   [
+    9.0,
+    5.9,
+    9.0
+   ],
+   [
+    9.0,
+    5.9,
+    9.0
+   ]
+  ],
+  "bracket_pocket_into_groove_mm": 0.2,
+  "brackets_vs_frame_mm3": 0.0,
+  "brackets_vs_support_mm3": 0.0,
+  "brackets_vs_keyboard_mm3": 0.0,
+  "support_back_to_side_hole_mm": 3.0,
+  "print_left_size_mm": [
+   219.0,
+   205.0,
+   31.0
+  ],
+  "print_left_fits_bed": true,
+  "print_left_volume_cm3": 90.5,
+  "print_right_size_mm": [
+   154.0,
+   205.0,
+   31.0
+  ],
+  "print_right_fits_bed": true,
+  "print_right_volume_cm3": 108.1,
+  "print_support_size_mm": [
+   216.8,
+   168.0,
+   9.0
+  ],
+  "print_support_fits_bed": true,
+  "print_support_volume_cm3": 64.4,
+  "split_parts_overlap_cm3": 1.746,
+  "split_parts_solids": [
+   1,
+   1
+  ]
+ }
+}

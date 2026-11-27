@@ -1,0 +1,121 @@
+address,proposed_name,short comment
+192b50,ser_bus_transfer,bit-serial bus driver: base/mode(0 rd 1 wr 2 xchg)/flags/buf/nbits
+f8e60,SerField_ctor,base class of serial register fields (width/shift/mask/value cache)
+f92f4,SerField_set,set new field value (left aligned)
+f92d4,SerField_getWritten,read back last written value
+f97e8,SerField_update,write-if-changed then vt+0x44 send
+f9b18,SerField_sendGeneric,generic field send mode1 flags 0x3a
+fab94,SerReg8_ctor,Ser_* 8-bit serial read register ctor
+fa8c8,SerBitMSB_ctor,1-bit status register ctor (bit7)
+faa48,SerBit_ctor,1-bit status register ctor (OVFEOR fe9615)
+facc0,SerReg8_read,read 8 bits from serial register
+fa9fc,SerBitMSB_read,read status bit7
+fae2c,SerReg16_read,read 16 bits (SDROV)
+fadac,SerReg_readUpdate,read register and cache value
+8b30c,AcqBoard_identify,board ID 9614/9615/9616 and revision letter
+8b998,AcqBoard_init,creates Ser_* regs channels trigger timebase
+c84e0,HaChannels_ctor,4 channel front-end objects + digitizer
+97fac,FeChannel_ctor,per-channel FE object (board type dependent)
+98344,FeChannel_apply,apply request (mode normal/cal) to FE state
+984c8,FeChannel_writeHw,compute gain/offset codes and call FE9615 setControls
+99b2c,FeRequest_ctor,build FE request from HA channel settings
+99c20,FeRequest_fill,V/div offset impedance coupling BWL mapping
+98c24,FeState_selectRange,gain-step table lookup and impedance setup
+98e24,FeState_normal,normal-mode FE state from request
+98d00,FeState_clamp1M,clamp HiZ amp and DC coupling
+968b8,Fe9615_gainTableLookup,V/div range table 0x97c1c(50R)/0x97bf4(1M)
+9693c,Fe9615_ctor,9615 front-end hw object (DACs serial chip OVFEOR)
+9648c,Fe9615Chip_ctor,serial chip at 0x3441x000 with 3 fields
+96604,Fe9615Chip_send,pack 40-bit frame ovl/ctl/out and shift out
+95c04,Fe9615_ovlField_ctor,TFE overload field 20 bit (MAX549 + latch bits)
+95fac,Fe9615_ctrlField_ctor,FE ctrl field 16 bit (relays gain BWL)
+96354,Fe9615_outField_ctor,FE output field 4 bit (routing trigger pickoff)
+95afc,Fe9615_setOverloadThresholds,MAX549 DAC A/B thermal overload thresholds
+95ad0,Fe9615_rearmOverload,set ovl16 after overload
+95e24,Fe9615_setBwl,ctl15..14 = bitrev2(bwl)
+95e48,Fe9615_setGainStep,ctl13..12 = bitrev2(step)
+95f98,Fe9615_setOffsetDiv,ctl4 offset divider
+970ec,Fe9615_setControls,relay bits + gain/offset DAC values from FE state
+97048,Fe9615_flush,settle then write DACs and serial fields
+97448,Fe9615_updateSettling,offset DAC settle time from relay state
+975b0,Fe9615_countRelays,relay actuation counters
+9773c,Fe9615_dumpRelayCounters,relay counter names
+96f28,Fe9615_setOutputRouting,out3/out1 routing mode 0..3
+96fd8,Fe9615_getOutputRouting,read routing mode
+96e8c,Fe9615_setTriggerPickoff,out2 trigger pickoff enable
+9a13c,FeGainModels_ctor,50Ohm/1MOhm gain models
+99d84,FeGainModel_ctor,x1/x2/x5 17-point gain curves
+9a6d4,FeModels_staticInit,nominal gain and offset curves
+9a574,FeOffsetModels_ctor,Voff2/Voff1 offset models
+9a218,FeOffsetModel_ctor,low/high 5-point offset curves
+96720,FeAttenTable_ctor,attenuator factor tables
+d6b60,Overload_poll,poll OVFEOR then SDROV every 30000 ticks
+d6cdc,Overload_handle,switch overloaded channel to DC1M / EXT overload msg
+d6c20,ProbeWatchdog_handle,SDROV high-byte probe/I2C events
+acb30,PrecDac_ctor,MP7610 14-bit DAC channel object
+accac,PrecDac_send,24-bit frame 4-bit addr + 14-bit code
+ba604,Dac_codeToVolts,nominal code to volts
+c0078,DacChipBase,0x3441B000/B400/B800 by index
+9230c,DacDesc_feGain,DAC descriptor FE gain X
+92388,DacDesc_feOffset,DAC descriptor FE offset X
+92404,DacDesc_tcTrigLevel,DAC descriptor TC trig level X
+92480,DacDesc_tcValiLevel,DAC descriptor TC vali level X
+92564,DacDesc_mstDelay,DAC descriptor mst429 delay
+b67dc,TcCtrlChain_ctor,5 HTR420 control words at 0x34414000
+b61d4,TcCtrlField_ctor,TC ctrl X 16-bit field
+b689c,TcCtrlChain_send,80-bit HTR420 chain A..E
+b630c,TcCtrl_dump,MTR CONTROL REG bit decoder
+b6958,TrigSource_ctor,per-source HTR420 + trig/vali DACs + threshold models
+b6a40,TrigSource_configure,HTR420 word and thresholds from TcSetup
+b6d34,TrigSource_setThreshold,level (div) to DAC code via model
+b5e38,TrigThresholdModels_ctor,16 threshold models per source
+b60c0,TrigThresholdModels_loadExtFactory,EXT factory threshold cal
+b721c,TrigSource_hysteresis,measured hysteresis (pos-neg model)
+b72c4,TrigSource_unusedCode,max DAC code for unused comparator
+b6ed0,TrigSource_flush,write TC ctrl and both DACs
+b6f48,TcCtrl_setLinOn,LINON bit
+c1dd0,HaTrigger_ctor,trigger system (sources TV MST429)
+c26b0,HaTrigger_apply,full trigger configuration sequence
+c2100,HaTrigger_setTvSource,LINON on TV source
+c25e8,HaTrigger_flush,flush sources TV MST
+c6cb8,TrigXlate_ctor,user trigger -> TcSetup/EXT/MST program
+c6fec,TrigXlate_fill,fill translation from user settings
+c55f4,TcSetup_fromUser,coupling slope levels per source
+c54bc,TcSetup_setUse,comparator use mode
+c594c,ExtSetup_fromUser,EXT/10 and 50 ohm flags
+c60e8,MstProgram_fromUser,user trigger type -> MST429 mode/stages
+c5a20,MstStage_ctor,stage with mode id and timers
+c5b64,MstStage_setTimer,timer slot type and value
+c5df4,TrigLimits_classify,none/lt/gt/window in/out
+c8240,TvExtReg_ctor,trig TV Ext 8-bit reg at 0x34415000
+c8374,TvExtReg_setExt,DIVDIS and T50EN
+c83d8,TvExtReg_setTv,MA/MB select and TVINV
+ad8e0,Mst429_ctor,MST429 units status DACs mode tables
+ae540,Mst429_buildModeTable,main trigger modes with presets
+af954,Mst429_buildQualTable,qualifier modes
+ad040,Mst429Unit_ctor,unit with pat_h pat_l lat time cond
+ad174,Mst429Unit_write,queue 5 register bytes (rev B address map)
+ace28,Mst429Reg_ctor,MST429 byte register
+b0ba0,Mst429_encodeStage,stage -> 4-unit register image
+b1720,Mst429_encodeTime,time/event register code
+ae470,Mst429_loadImage,write unit regs and casc/sync
+ae34c,Mst429_loadProgram,load first stage
+b05c4,Mst429_loadStage,load stage list
+b03b0,Mst429_loadFixedMode,load a fixed mode (cal)
+b0824,Mst429_flush,flush queued writes and delay DACs
+b072c,Mst429_rewriteAll,rewrite all regs and MCLR
+9d3d0,ByteWriteQueue_push,queue (addr byte) parallel write
+9d404,ByteWriteQueue_flush,perform queued byte stores
+bb55c,ParWindowTable_ctor,parallel acq chip-select bases 0x2300xxxx-0x234Bxxxx
+bb66c,ParWindow_mst429,returns MST429 base 0x23420000
+c7b88,Mst429DelayCal_ctor,Kst delay model per unit
+11e918,WdAdc_read,probe/temperature ADC read via 0x34417000
+11e9f8,WdAdc_write,probe/temperature ADC write via 0x34417000
+11eae0,WdAdc_waitEoc,poll Ser_WDOGINT 0x34402000
+11f028,WdAdc_readChannel,read PRG channel 8-bit
+11ef8c,ProbeSense_classify,PRG voltage -> probe code 0..15
+11ec20,WdAdc_init,init and read all channels
+11f12c,ProbeSense_event,probe arrival / ProBus power overload
+10f1cc,TempMonitor_read,exchange read on 0x34417000
+11a0dc,Channel_reportDisabled,Channel %s disabled message
+102fac,Channel_isDisabledByCombine,disabled by 2ch/1ch combine mode

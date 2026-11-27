@@ -1,0 +1,100 @@
+/*
+ * The scope screen and its controls (docs/20 §3), shared by the desktop mock-up (sw/scopepanel) and, later, the
+ * adapter's HDMI output. Portable C: the host feeds key and knob events by their panel names (panel/fp_map.c),
+ * hands in wave frames (wave_proto.h), and applies the settings through struct ui_host. The UI asks for the next
+ * frame with ui_next_request().
+ */
+#ifndef UI_UI_H
+#define UI_UI_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "ui_draw.h"
+#include "wave_proto.h"
+
+#define UI_CHANNELS	4
+#define UI_GRID_X	10	/* divisions */
+#define UI_GRID_Y	8
+#define UI_COUNTS_PER_DIV	25.0f	/* ADC counts per division on the 93xx (M93_COUNTS_PER_DIV) */
+
+/* the 93xx ranges, 2 mV .. 5 V/div (m93xx range M93_RANGE_MIN + index) */
+#define UI_RANGES	11
+extern const float ui_ranges[UI_RANGES];
+extern const char *const ui_range_names[UI_RANGES];	/* "2m" .. "5": the shell's vert names */
+
+enum ui_trig_mode { UI_TRIG_AUTO, UI_TRIG_NORM, UI_TRIG_SINGLE, UI_TRIG_STOP };
+enum ui_trig_cpl { UI_TCPL_DC, UI_TCPL_AC, UI_TCPL_LFREJ, UI_TCPL_HFREJ, UI_TCPL_HF };
+
+struct ui_channel {
+	bool on;
+	int range;			/* index into ui_ranges */
+	int coupling;			/* WAVE_CPL_DC1M or WAVE_CPL_AC1M */
+	int bwl;			/* WAVE_BWL_* */
+	float offset_div;		/* + moves the trace up */
+};
+
+struct ui_settings {
+	struct ui_channel ch[UI_CHANNELS];
+	int tdiv;			/* index into the time/div table */
+	int trig_src;			/* 0..3 */
+	int trig_slope;			/* 0 rising, 1 falling */
+	int trig_cpl;			/* UI_TCPL_* */
+	float trig_level_div;		/* on the source trace */
+	int trig_pct;			/* trigger position on the screen, 0..100 % from the left */
+	int trig_mode;			/* UI_TRIG_* */
+};
+
+/* The host applies settings (the desktop app sends shell commands, the firmware calls the model) */
+struct ui_host {
+	void *ctx;
+	void (*vert)(void *ctx, int ch, const struct ui_channel *c);
+	void (*timebase)(void *ctx, double sample_ns, uint32_t rec_points);
+	void (*trigger)(void *ctx, int src, int slope, int cpl, float level_div);
+};
+
+enum ui_menu { UI_MENU_NONE, UI_MENU_CHANNEL, UI_MENU_TRIGGER, UI_MENU_TIMEBASE, UI_MENU_DISPLAY };
+
+struct ui {
+	struct ui_settings s;
+	struct ui_host host;
+	int active_ch;			/* VOLTS/DIV and OFFSET act on it */
+	enum ui_menu menu;
+	char message[64];		/* bottom line notice, cleared by the next key */
+	unsigned message_ticks;
+	/* the last frame */
+	struct wave_hdr hdr;
+	int8_t data[UI_CHANNELS][WAVE_POINTS_MAX];
+	bool have_frame;
+	bool single_done;
+	uint32_t frames;		/* frames received */
+	float fps;			/* set by the host, shown in the status line (0: hidden) */
+	double sample_min_ns;		/* the fastest sample period: 4 on the 937x (ui_init), 10 on the 9304 */
+	/* the soft-key boxes beside the MENU 1..7 keys: box 1's centre and the pitch, in screen pixels; pitch 0
+	   (ui_init) spreads them evenly over the grid's height */
+	float menu_y0, menu_pitch;
+};
+
+void ui_init(struct ui *u, const struct ui_host *host);
+/* push every setting to the host (after a connection) */
+void ui_apply_all(struct ui *u);
+
+/* Panel events by fp_map name ("CHANNEL 1", "TIME/DIV", ...). Unknown names give a notice. */
+void ui_key(struct ui *u, const char *name);
+void ui_knob(struct ui *u, const char *name, int delta);	/* + = clockwise */
+/* A bottom-line notice, as for an unknown key (the host's errors) */
+void ui_notice(struct ui *u, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+
+/* The record the screen wants: sample period, points (a multiple of 16) */
+void ui_timebase(const struct ui *u, double *sample_ns, uint32_t *rec_points);
+double ui_tdiv_s(const struct ui *u);
+
+/* The next request for the wave port, or false while stopped */
+bool ui_next_request(struct ui *u, struct wave_req *req);
+/* A frame from the wave port (header, then the channels in hdr->ch_mask order). */
+void ui_frame(struct ui *u, const struct wave_hdr *hdr, const int8_t *data);
+
+/* Draw the whole screen. */
+void ui_render(struct ui *u, struct ui_canvas *c);
+
+#endif

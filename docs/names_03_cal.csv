@@ -1,0 +1,284 @@
+000787ec,CalMeasureDiDelay_ctor,digitizer measure delay
+00079308,CalMeasureDiDelay_Run,square-wave transition fit per ADC
+0007a420,CalMeasureDiDelay_Params,DiMeDe* parameters
+0007aaa8,CalMeasureDiGO_ctor,Digitizer measure G+O
+0007ac08,CalMeasureDiGO_Setup,FE mode 3; 2 ns; -50 us
+0007ad44,CalMeasureDiGO_AcquireLevels,level loop
+0007b170,CalMeasureFeGO_ctor,Front End measure G+O
+0007b374,CalMeasureFeGO_Setup,FE mode 2
+0007b490,CalMeasureFeGO_AcquireLevels,level loop
+0007bc74,SqWave_Period,period follows BWL
+0007c188,CalMeasureGO_base_ctor,G+O measurement base (levels; matrices)
+0007c644,CalMeasureGO_SetLevels,symmetric stimulus levels A*i/(n-1)-A/2
+0007c7c8,CalMeasureGO_Run,acquire levels; fit; log matrices
+0007c96c,CalMeasureGO_ZeroOffsetServo,servo channel offset until ADC means ~0
+0007cf20,CalMeasureGO_FitGainOffset,least squares gain/offset per item
+0007d730,CalCmds_Init,register $$CC_* commands and set $$ACAL On
+0007d7a0,Cmd_CC_Curve,$$CC_CURVE list/print/UPDATE cal curves
+0007e4e4,Cmd_CC_CalMeasure,$$CC_CAL_MEASURE run named cal measurement
+0007e6ac,Cmd_CC_CalDuration,$$CC_CAL_DURATION
+0007e7f0,Cmd_CC_Calibrate,$$CC_CALIBRATE forced cal + status
+0007ebd0,DbgAcalFlag_ctor,static ctor of $$ACAL flag object 0x305980
+0007efb0,TrigThreshMeasureBase_ctor,base of trigger threshold measurement objects
+0007f0f4,TrigThresh_prepareSetup,set acq mode 4 (cal) and load setup into front end
+0007f164,TrigThresh_enterCalMode,MST429 CAL_TRIG/CAL_VALI + refresh + get filter settle time
+0007f1f8,TrigThresh_updateStep,search step = |slope|*0.01 div
+0007f27c,TrigThresh_setInputLevel,set all channel offsets to level*8192 as stimulus
+0007f330,TrigThresh_writeCode,clamp and write threshold code to all CH trigger DACs
+0007f380,TrigThresh_findPolarity,probe code 0/max to get comparator polarity
+0007f490,TrigThresh_getStep,search step in codes
+0007f4e4,TrigThreshMeasure_ctor,"Trigger measure threshold" measurement object
+0007f544,TrigThresh_reportHysteresis,prints per-channel trigger/validate hysteresis
+0007f690,TrigThresh_findSwitchCodes,binary search + 0.01div stepping to find rising/falling switching DAC codes at given input level
+0007f8b4,TrigThreshCurveDiag_ctor,"man cal" 9-point trigger threshold diagnostic curves
+0007facc,TrigThreshCurveDiag_run,diagnostic threshold curve measurement entry
+0007fc28,TrigThreshCurveDiag_report,report text (not a Ghidra function)
+00080004,TrigThreshCurveDiag_sweep,sweep code per level and linear-regress pos/neg transitions
+0008043c,TrigPropDelayMeasure_ctor,measurement helper for TPD
+000805dc,TrigPropDelay_isApplicable,trigger type 0..3 and no special mode
+000806c8,TrigPropDelay_setup,square wave / edge trigger / 50ns/div calibration setup
+00080868,TrigPropDelay_measure,10 acquisitions even/odd path mean+sigma; limits 5ns / 50ps
+00080ea0,SquareWave_CheckAdjusted,lower/upper peak check
+00080f9c,TrigPropDelay_adjustSquareWave,check square wave peaks and fine timebase setup
+00081298,TrigPropDelay_logInit,register TrigPropDelay log channel
+00081a04,CalManager_ctor,creates all calibration objects (DiD DiG DiO FEGO TrT TPD)
+00081d1c,CalMgr_ArmKnobTimer,arms calmgr+0x70 0.5 s timer (variable gain knob)
+00081d40,CalManager_Run,auto-calibration manager; runs per acquisition start or forced
+00082188,CalManager_RunForAutoSetup,CalFEGO update only (AutoSetup / probe zero)
+000822fc,CalMgr_ManualUpdateAll,forced update of all cal objects with man cal setup ($$CC_CURVE UPDATE)
+00082ae8,CalMgr_DurationReport,build Calibration duration string
+00082b5c,CalMgr_StatusReport,build Calibration status string (update/tune state per object)
+00083c64,CalWorkpoint_ctor,damping 0.4 tol 1 code
+00083d20,CalWorkpoint_ServoStep,code += (desired-measured)*slope*damping; converged test
+00083e1c,CalWorkpoint_NeedsRetune,|T-Twp|>=threshold
+00083f1c,CalCurve_ctor_fromTable,curve from (code;effect) table
+00084074,CalCurve_ctor,curve from optional table
+0008440c,CalCurve_InitWorkpoint,workpoint at middle point
+00084678,CalCurve_EffectToCode,inverse interpolation with clamp and slope
+00084b00,CalCurve_CodeToEffect,linear interpolation
+00084ca0,CalCurve_localSlope,codes per effect unit
+00084dec,CalCurve_SetEffectAtIter,store measured effect at iterator point
+00084e78,CalCurve_SetCodeAtIter,store code at iterator point
+00084ef0,CalCurve_SetWorkpointEffect,desired effect -> code via inverse curve
+00085048,CalCurve_SetCalTemp,store temperature of last curve update
+00085058,CalCurve_NeedsRecal,|T-Tcal|>=threshold
+00085290,CalControl_ctor1,control with one curve (scaled nominal table)
+0008539c,CalControl_ctor2,control with effect curve + cross-effect curve
+00085784,CalControl_CommitWorkpoint,code=inverse(desired); cross effect
+000858a8,CalControl_IterNext,iterate curve points (both curves)
+00085cdc,CalControl_RefreshNearestPoint,replace nearest inner curve point with workpoint measurement
+00086768,CalObject_ctor,base calibration object (measurement + provec + duration stats)
+000869f4,CalDigitizerGO_base_ctor,base for CalDiG/CalDiO
+00086b1c,CalDigitizerGO_NeedsUpdate,temperature/mode/timebase change test
+00086b9c,CalDigitizerGO_WorkpointsChanged,compares stored DI workpoint vector
+00086d64,Cal_MeasureCurvePoints,iterate curve points: load code; measure; store effect
+0008700c,CalDiG_ctor,digitizer gain calibration object
+000870f4,CalDiG_UpdateCurves,vtbl+0x1c
+00087184,CalDiG_DoUpdate,measure DI gain curves and commit workpoints
+000873bc,CalDiO_ctor,digitizer offset calibration object
+00087490,CalDiO_UpdateCurves,vtbl+0x1c
+00087520,CalDiO_DoUpdate,measure DI offset curves and commit workpoints
+00087604,CalDiD_ctor,digitizer delay calibration object (C3C2SqwDelay)
+0008776c,CalDiD_UpdateCurves,measure 10-point DI delay curves with square wave
+00087b40,CalFEGO_ctor,front-end gain/offset calibration object
+00087c5c,CalFEGO_MeasureCurvePoints,17-point FE gain curve scan
+00087e04,CalFEGO_UpdateCurves,vtbl+0x1c
+0008801c,CalFEGO_TuneWorkpoints,servo FE gain workpoints (max 12 iterations)
+00088384,CalFEGO_SelectedCurvesChanged,per-channel selected FE gain curve changed
+00088514,CalTrT_ctor,trigger threshold auto-cal object ctor (name CalTrT)
+000885dc,CalTrT_checkHysteresisDiff,|hyst_trig-hyst_vali|>0.04 div on any channel -> out of limit
+000886e0,CalTrT_update,measure trig/vali threshold curves for used sources if forced or temperature changed; hysteresis check retry x3
+00088a38,CalTPD_ctor,trigger propagation delay cal object ctor
+00088c28,CalTPD_update,re-measure trigger propagation delay when needed and apply
+00089064,CalTPD_forceUpdate,forced CalTPD run
+000890cc,CalDiD_TuneWorkpoints,servo DI delay workpoints
+00089770,CalCurveBase_ctor,registers curve in global list
+0008994c,CalCurve_Print,code/effect/rnl dump
+00089b00,CalCurve_Export,copy points to table object
+00089c28,CalCurve_Nonlinearity,rnl figure
+00089ea8,CalCurveList_Insert,sorted insert into list head DAT_00305b14
+0008a144,Tester4963_ctor,4963-32 board tester HAD/HAM DACs and DVM select
+0008b30c,AcqBoard_identify,I2C init + board ID report
+0008cd28,BoardCal_get,acquisition-board EEPROM data singleton accessor
+0008cd68,BoardCal_instance,lazy singleton
+0008ce04,BoardCal_ctor,read 24C16 and parse tagged records
+0008d670,BoardId_parse,header LE fields rev ECO WO tested-date
+0008d8f8,BoardRec_unpackLE,format-string LE->BE unpack
+0008da70,BoardRec9614Ch_dump,dump front-end channel record
+0008dcb4,BoardRec9616Fu_dump,dump FU channel record
+0008df5c,BoardRec9614E_dump,dump ext trigger record
+0008e178,BoardRec9616FuE_dump,dump FU_E record
+0008e3c8,BoardRecSTd_dump,dump MST429 delay record
+0008e578,BoardRecOvl_dump,dump overload DAC record
+0008e674,BoardRecS23D_dump,dump ch3-ch2 square delay record
+0008e770,BoardRecFEX_dump,dump Fusion Extra record
+0008e8bc,BoardEeprom_parseType,board type 9614/9615/9616
+0008ea20,BoardEeprom_read,8x256 bytes i2c bus6 slave 0xA0..0xAE
+0008fc58,CalBnc_ctor,CAL BNC generator object (CAL out ampl DAC + CALOSC reg)
+0008fd38,CalBnc_setMode,set _CALBNC field
+0008fd74,CalBnc_setFreq,cal square freq select via MTB411 field
+0008fd9c,CalBnc_setVolts,volts->code via CAL BNC curve -> DAC
+0008fe28,CalBncVoltCurve_init,static curve code0=-1V 0x2000=0 0x3fff=+1V
+0008ffb8,CalOscBeepReg_ctor,CALOSC_BEEP 8-bit register (0x23460000)
+000903c8,CalOscBeepReg_dump,bit decode CALBNC/CALOSC/BUZZ/POWERSD
+0009230c,descFeGain,descriptor FE gain A..D (TRDAC ch1/5)
+00092388,descFeOffset,descriptor FE offset A..D (TRDAC ch2/6)
+00092404,descTrigLevel,descriptor TC trig level A..E (ch3/7)
+00092480,descValiLevel,descriptor TC vali level A..E (ch4/8)
+000924fc,descCalOutAmpl,descriptor CAL out ampl (TRDAC_E ch1)
+00092564,descMst429Delay,descriptor mst429 delay 0..3 (TRDAC_E ch5..8)
+000925e0,descDiCalSignal,descriptor DI cal signal (TRDAC_E ch2)
+00092824,DiCalSignal_ctor,DI cal signal DAC owner
+000929f8,DiDelayControl_ctor,8-bit; 10-point nominal curve
+00092b90,DiOffsetControl_ctor,10-bit; 2-point nominal curve
+00092d24,DiGainControl_ctor,10-bit; 2-point gain + gain->offset curves
+00092f38,DiGainControl_SetMeasured,stores 1/gain and cross offset
+00092ffc,DigitizerGroup_ctor,4 ADCs a..d per channel
+00093a8c,DigitizerAdc_ctor,one ADC: 3 delay controls (no/2c/4c) + gain + offset
+00093eb8,DigitizerAdc_SetWorkpoints,desired delay/gain/offset
+00094260,DiNominalCurves_StaticInit,nominal DI delay/offset/gain tables
+00094920,FeRangeTable9615_ctor,V/div -> range/attenuator table at 0x95964
+00095afc,FeOverloadDac_write,8-bit overload DAC A/B into FE serial register bits 19..12
+00097fac,FrontEnd_ctor,per-channel front end (relays; FE gain; Voff; cal modes)
+00098344,FrontEnd_SelectMode,0 normal 1 square wave 2 fixed V/div 3/4 fixed gain
+000984c8,FrontEnd_ApplyCodes,FE gain code + Voff code to hardware
+00098664,FrontEnd_Adc16ToVolts,stim/(gain*8192)
+000986e0,FrontEnd_SetStimulus,stimulus adc16 -> offset DAC code
+00098e24,FeNormal_Setup,sensitivity = range factor / Vdiv; offset
+00098f1c,FeNormal_Apply,set FE gain workpoint from required sensitivity
+0009904c,FeCalSetting_ctor,default 12.5 div/V offset -+0.14 V
+0009913c,FeCalMode2_Setup,fixed V/div offset 0
+000991d8,FeCalFixedGain_Setup,fixed sensitivity 20/101/204 div/V
+00099288,FeSquareWave_Adjust,auto adjust internal square wave to +-3 div
+00099d84,FeGainControls_ctor,x1/x2/x5 14-bit FE gain controls with 17-point curves
+0009a13c,FeGainSet_ctor,50Ohm and 1MOhm FE gain control sets
+0009a218,FeOffsetControl_ctor,14-bit offset DAC low/high curves from factory data
+0009a574,FeOffsetSet_ctor,Voff2 (50 Ohm) / Voff1 (1 MOhm)
+0009a6d4,FeNominalCurves_StaticInit,FE gain 17-pt and Voff 5-pt nominal tables
+0009af28,DiDelayRegs_ctor,8-bit regs at 0x34419000/0x3441A000
+0009b6cc,BoardCal_getAttenuation,EEPROM 9614-3 ch attenuation 50/10 1M/10 1M/100
+0009b7a4,FeOffsetCurve_LoadFactory,overwrite Voff curve points from board factory data
+0009b91c,BoardCal_getExtAttenuation,EEPROM 9614-3 E attenuation
+0009b990,BoardCal_getExtTrigPropDelay,EEPROM 9614-3 E trigger prop delay
+0009ba04,BoardCal_getChanPropDelays,EEPROM ch trig/vali prop delays
+0009bb18,BoardCal_buildExtTrigCurves,TC ext factory cal trig pos/neg curves
+0009bea4,DiGainOffsetRegs_ctor,8 x 10-bit regs at 0x34408000+ch*0x1000
+0009c078,DiGainOffsetRegs_Write,pack 8x10 bits and shift 80 bits serially
+000acb30,TrDac_ctorFromDesc,14-bit TRDAC channel from descriptor table entry
+000acbf4,TrDac_ctor,14-bit TRDAC channel (base chan name settle)
+000accac,TrDac_write,24-bit frame [25:22]=chan [21:8]=code via ser_bitbang_xfer flags 0x3a
+000acd38,TrDac_noteSettle,max-accumulate settle time
+000ae540,Mst429_buildTriggerTypes,trigger type table incl CAL_TRIG/CAL_VALI/CAL_TRUE
+000b03b0,Mst429_setCalMode,program MST429 type for source (0 CAL_TRIG 1 CAL_VALI)
+000b4010,Mtb411_setCalFreq,cal freq code table 0xb42d8
+000b5e38,ThreshCurveSet_ctor,16 curves tc trig/vali DC/HL/AC/LFR -/+ per source
+000b6024,ThreshCurveSet_get,curve by type/curveIdx/edge
+000b604c,ThreshCurveSet_getForCoupling,curve by type/coupling/edge
+000b60c0,ThreshCurveSet_loadExtFactory,EXT curves from factory record
+000b630c,MtrCtrlReg_dump,MTR CONTROL REG bit description
+000b6654,MtrCtrlReg_filterSettleTime,TcFilterHlrTime / TcFilterAcTime
+000b67dc,MtrCtrlRegs_ctor,TC ctrl registers for 5 sources at 0x34414000
+000b689c,MtrCtrlRegs_write,shift 80-bit MTR control word
+000b6958,TriggerSource_ctor,per-source: MTR ctrl reg + trig/vali level DACs + curve set
+000b6a40,TriggerSource_apply,program MTR ctrl bits and threshold DACs from levels
+000b6d34,TriggerSource_setLevel,level(div)->DAC code via calibration curves and write DAC
+000b7028,TriggerSource_nextCalPair,select comparator/curve pair for calibration
+000b721c,TriggerSource_getHysteresis,curve+(mid)-curve-(mid)
+000b72c4,TriggerSource_maxCode,2^bits-1 of trig DAC
+000b72f4,TriggerSource_writeCalCode,write code to DAC of type being calibrated
+000b7380,TriggerSource_writeDacSettle,DAC write + settle wait + refresh
+000b9ec0,Ad9850Nco_ctor,AD9850 DDS at 0x3441BC00 (_TRCAL)
+000ba070,Ad9850Nco_write,40-bit LSB-first DDS word write
+000ba128,Ad9850Nco_dump,NCO diagnostic dump
+000ba504,Dac_ctor,DAC(Vmin Vmax k c nbits name) vt 0xba9fc
+000ba578,Dac_maxCode,2^nbits-1
+000ba604,Dac_codeToVolt,V=code*(Vmax-Vmin)/maxcode+Vmin
+000ba688,Dac_effectiveVolt,V*k+c
+000ba6c4,Dac_voltToCode,inverse of codeToVolt
+000ba7b8,Dac_dump,diagnostic dump of DAC object
+000bb55c,SmallPeriphMap_ctor,0x23xx0000 peripheral address table
+000bbd00,CalProvecElem_ctor,{control; vtbl; register}
+000bbe1c,CalProvec_ctor,vector of up to 16 control elements
+000bbf10,CalProvec_AllIterNext,iterate all controls; true while points remain
+000bc310,CalProvec_CommitAll,commit workpoints of all controls
+000bc548,CalProvec_AnyNeedsRecal,any curve temperature-stale
+000bc728,CalProvec_ServoStepAll,servo all workpoints; true when all converged
+000bc90c,CalProvec_ApplyIterCodes,load current point code of each control
+000bcbcc,CalProvec_Print,effects/codes dump
+000bf894,Timebase_setOddPathDelayPs,DAT_00309a28 = delay*1e12 (ps)
+000c0078,getTrDacBase,0x3441B000/B400/B800 by channel index
+000c1dd0,TriggerSystem_ctor,trigger controller (sources/MTR/MST429) vtable 0xc2eac
+000c21e4,TriggerSystem_getTriggerDelay,total trigger delay = ps const + setup + factory - measured TPD
+000c22b0,TriggerSystem_setMeasuredTPD,store measured propagation delay at +0xc0
+000c22f8,TriggerSystem_nextCalPair,iterate (source;type) curve pairs to calibrate
+000c24e0,TriggerSystem_getHysteresis,hysteresis of source/type in div
+000c254c,TriggerSystem_readComparator,wait settle and read MST429 MSTVAL bit
+000c2590,TriggerSystem_canCalibrate,source exists and is internal (not EXT)
+000c25e8,TriggerSystem_refresh,refresh all trigger DACs and registers
+000c26b0,TriggerSystem_applySetup,program trigger hardware from acquisition setup
+000c29c8,TriggerSystem_enterCalMode,MST429 CAL mode for current source/type and apply
+000c2a60,TriggerSystem_loadFactoryDelays,load per-source trig/vali prop delays and EXT attenuation from factory records
+000c2c84,TriggerSystem_writeThreshCodeAll,write threshold code to CH1..4 sources
+000c526c,Temp_ctor,warm-up offset 100 removed after 20 min timer
+000c52f8,Temperature_Read,monitor channel 2 + warm-up offset
+000c5340,Temperature_Changed,cur!=prev
+000c71d8,TriggerTypeNames_init,trigger type name strings
+000c84e0,Digitizers_ctor,4-channel FE+DI container with DI delay/gain/offset and FE gain provecs
+000c94d4,Digitizers_SetStimulus,per-channel stimulus (adc16) -> FE offset
+000c95cc,Digitizers_StimulusToVolts,per channel conversion
+000c9820,Digitizers_BuildDiGainProvec,vtbl+0x24
+000c9944,Digitizers_BuildDiOffsetProvec,vtbl+0x28
+000c9a68,Digitizers_BuildDiDelayProvec,vtbl+0x2c
+000c9bbc,Digitizers_BuildFeGainProvec,vtbl+0x30
+000cd734,AcqFsm_Start,acquisition FSM start: calls CalMgr_RunAutoCal before every acquisition
+000cd898,AcqFsm_AutoSetupAcquire,AutoSetup acquisition with FEGO cal and timeout
+000cd9c8,AcqFsm_CalAcquireWait,FEGO cal + acquisition waiting for completion (probe zero)
+000cdd50,AcqFsm_StopForCal,stop/reset acquisition before manual calibration
+000cde20,AcqFsm_ForceCalibration,stop acquisition then forced full calibration; returns HW error count
+000cde6c,AcqFsm_ArmCalKnobTimer,forward to CalMgr_ArmKnobTimer
+000cde90,AcqFsm_CalStatusReport,forward to CalMgr_StatusReport
+000d28cc,Acq_MeasureItemMeans,per-item mean/sigma of acquired record
+000d9740,ProbeCalVdiv_ctor,V/div enum parameter for probe zero cal
+000d9808,ProbeZeroCal_ctor,probe zero-cal base: adc16 limit/ProbeCalTdiv/ProbeCalVdiv params
+000d9edc,ProbeZeroCal_Menu,menu Cal Tdiv/Cal Vdiv/AUTO ZERO
+000d9fcc,ProbeZeroCal_Start,check current/ADP probe present and run its zero cal
+000da3b4,ProbeZeroCal_SaveRestore,save/restore probe state around zero cal
+000da428,ProbeZeroCal_Servo,servo probe offset until adc16 error within limit (30 iter slow/fast)
+000daacc,ProbeZeroCal_Measure,set probe offset acquire return mean*256 (adc16)
+000dde0c,Menu_AutoBalance,AUTOBALANCE menu page for differential probes
+000de7cc,Menu_AutoBalance2,AUTOBALANCE menu page variant
+000e1d78,ProbeInputs_ctor,create probe input objects PR1..4/PRExt/PRCal
+000e3abc,ProbeEeprom_ReadRecord,read ProBus probe i2c EEPROM TLV record
+000e3c60,ProbeEeprom_WriteRecord,write ProBus probe i2c EEPROM record (32-byte pages)
+000f7400,AcalFlag_InitOn,init: ACAL flag = 1
+000f7488,Menu_AutoRecalibration,menu item Automatic Recalibration On/Off
+000f74cc,Menu_JitterCal,menu item Jitter Cal On/Off
+000f7550,Cmd_ACAL,remote ACAL/AUTO_CALIBRATE set/query DAT_003a9f20
+000f7614,Cmd_StarCAL_Query,remote *CAL? forced calibration returns error count
+000f7694,Cmd_CL_CAL_Query,remote $$CL_CAL? stub returns 0
+000f8e60,McReg_ctor,MC_REG register-field base ctor (nbits shift mask new/loaded values)
+000f92d4,McReg_getValue,loaded value = word@0x1c >> shift
+000f92f4,McReg_setValue,set new value field
+000f97e8,McReg_update,write if changed: settle + vt+0x44 hardware write
+000fa9fc,SerialStatusBit_read,8-bit serial read MSB (MST429 status)
+000fcc58,wa_cal_pulse,pulse CAL BNC (mode 5 then 4)
+000fd668,calBncUserModeToHw,map user CAL BNC mode to _CALBNC code
+000ff618,DbgFlags_ctor,creates CalTraces/WA_DbgReadMsg/FSM log debug flags
+00105bf4,i2c_start,start+address with retries
+00105ef8,i2c_setControl,S1 control codes C5 C4 C3 C1
+00105f44,i2c_init,PCD8584 init
+00106008,i2c_read,word address then repeated-start read
+00106158,i2c_write,address + data write
+00106704,i2c_open,choose base and init
+0010ec60,TempMon_get,averaged monitor reading
+0010ecc8,TempMon_init,create two temperature monitors + timer
+0010f1cc,TempSrc_serRead,ser 0x34417000 8-bit channel read
+0010f5f0,TempMon_average,moving average and convert
+0011eae0,wa_watchdog_adc_waitEOC,poll EOC at 0x34402000
+00149268,JTA_CalcCableDeskew,measure C-C skew via PACU SKEW and store into CO_Deskew_n
+00192b50,SerialShift,bit-serial read/write via base+0x100 with latch base+0x200
+0025aa88,Power_SendProbeCal,send Cn:PROBE_CAL? for power option autozero
+0026ba1c,CalcCableDeskew2,cable deskew calculation variant
+00280040,EventStamp_Next,global 64-bit monotonic event stamp counter
+00280150,EventStamp_IsOlder,a.stamp < b.stamp
+00280218,EventStamp_Touch,obj.stamp = new event stamp

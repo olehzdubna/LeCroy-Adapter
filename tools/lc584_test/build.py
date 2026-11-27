@@ -1,0 +1,203 @@
+#!/usr/bin/env python3
+"""Build an LC584 boot-loadable test program and a 1.44 MB floppy image.
+
+  build.py monitor.S             -> monitor.bin (LECROY_P format) + monitor.img
+  build.py pp_probe.S            -> pp_probe.bin + pp_probe.img
+  build.py blink.S               -> blink.bin + blink.img
+  build.py --code fw_memsrc.S    -> fw_memsrc.code: raw position-independent code to load with the monitor
+Each image is also converted to HxC HFE (<name>.hfe, HFE v1, IBM PC HD, 500 kbit/s) for a Gotek with the
+HxC firmware, when the hxcfe converter is found (HXCFE=path, on PATH, or the build in ../../GoTek).
+
+The LC584 boot monitor loads the first A:\\LECROY_P\\*.BIN, LZSS-decodes it to 0x200000, copies
+{u32 LE addr, u32 LE len, data} records into DRAM and jumps to 0x00040000 (docs/00, docs/02).
+The CRC-32 it computes is never compared. LZSS here is literal-only (flag byte 0xFF + 8 bytes),
+which the boot decoder (Okumura variant, tools/unlzss.py) accepts as is.
+"""
+import os, struct, subprocess, sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, '..'))
+from unlzss import unlzss  # noqa: E402
+
+LOAD = 0x00040000
+
+
+def text_section(obj):
+    """Return .text of a big-endian ELF32 object; refuse anything with relocations."""
+    b = open(obj, 'rb').read()
+    assert b[:4] == b'\x7fELF' and b[4] == 1 and b[5] == 2, 'need ELF32 big-endian'
+    shoff, = struct.unpack_from('>I', b, 0x20)
+    shentsize, shnum, shstrndx = struct.unpack_from('>HHH', b, 0x2E)
+    secs = [struct.unpack_from('>IIIIIIIIII', b, shoff + i * shentsize) for i in range(shnum)]
+    strtab = secs[shstrndx]
+    name = lambda s: b[strtab[4] + s[0]:].split(b'\0', 1)[0].decode()
+    bysec = {name(s): s for s in secs}
+    for n in bysec:
+        assert not n.startswith('.rel'), f'{n}: absolute relocations are not supported'
+    t = bysec['.text']
+    return b[t[4]:t[4] + t[5]]
+
+
+FW_IMAGE = os.path.join(HERE, '..', '..', 'extracted', 'main_ram_at_0x40000.bin')
+FONT = '/usr/share/consolefonts/Lat15-Terminus16.psf.gz'   # Terminus, SIL Open Font License
+
+
+def vga_writes():
+    """Replay list of the firmware's 640x480 C&T 65545 init (Vga_InitDetectPanel 0x7061c).
+
+    Tables are {u16 index port, u16 data port, u8 value written to the index port after each
+    entry, u32 entries}; entries are {u32 index, u8 value} on an 8-byte stride, ending at 999.
+    Returns (common_a, sharp, common_b) lists of (port, value); 'sharp' is only applied when
+    0x3420_0000 reports a SHARP TFT, as in the firmware (option 0x3B).
+    """
+    b = open(FW_IMAGE, 'rb').read()
+    rd = lambda a, n: b[a - 0x40000:a - 0x40000 + n]
+    u32 = lambda a: struct.unpack('>I', rd(a, 4))[0]
+    u16 = lambda a: struct.unpack('>H', rd(a, 2))[0]
+
+    def table(h):
+        port, data, post, p = u16(h), u16(h + 2), rd(h + 4, 1)[0], u32(h + 8)
+        out = []
+        while u32(p) != 999:
+            out += [(port, u32(p) & 0xff), (data, rd(p + 4, 1)[0]), (port, post)]
+            p += 8
+        return out
+
+    common_a = [(0x3c3, 0x01)] + table(0x3055a8)
+    sharp = table(0x3056e8)
+    common_b = [(0x3c2, 0xeb), (0x3da, 0x00), (0x3c6, 0xff)]
+    for h in (0x305018, 0x3051c4, 0x305220, 0x3052dc):     # SR, CRTC (640x480), GR, AR
+        common_b += table(h)
+    common_b += [(0x3d6, 0x51), (0x3d7, 0xc4), (0x3d6, 0x52), (0x3d7, 0x41)]
+    return common_a, sharp, common_b
+
+
+def font_ascii():
+    """8x16 glyphs for ASCII 0x20..0x7E from a PSF1/PSF2 console font (via its Unicode table)."""
+    import gzip
+    f = gzip.open(FONT).read()
+    if f[:2] == b'\x36\x04':
+        mode, size = f[2], f[3]
+        n, hdr, h, w = (512 if mode & 1 else 256), 4, size, 8
+        glyphs = [f[hdr + i * size:hdr + (i + 1) * size] for i in range(n)]
+        tab = f[hdr + n * size:]
+        uni, gi, i = {}, 0, 0
+        while gi < n and i + 1 < len(tab):
+            v = struct.unpack_from('<H', tab, i)[0]; i += 2
+            if v == 0xFFFF:
+                gi += 1
+            elif v != 0xFFFE:
+                uni.setdefault(v, gi)
+    else:
+        assert f[:4] == b'\x72\xb5\x4a\x86', 'not a PSF font'
+        _, hdr, flags, n, size, h, w = struct.unpack_from('<7I', f, 4)
+        glyphs = [f[hdr + i * size:hdr + (i + 1) * size] for i in range(n)]
+        uni, gi, i, tab = {}, 0, 0, f[hdr + n * size:]
+        while gi < n and i < len(tab):
+            if tab[i] == 0xFF:
+                gi += 1; i += 1; continue
+            j = i
+            while tab[j] not in (0xFF, 0xFE):
+                j += 1
+            for ch in tab[i:j].decode('utf-8', 'replace'):
+                uni.setdefault(ord(ch), gi)
+            i = j if tab[j] == 0xFF else tab.index(b'\xff', j)
+    assert (w, h) == (8, 16), f'need an 8x16 font, got {w}x{h}'
+    return b''.join(glyphs[uni.get(c, uni.get(0x3F))] for c in range(0x20, 0x7F))
+
+
+def write_gen_inc(path):
+    a, s, c = vga_writes()
+    lines = ['# Generated by build.py: C&T 65545 init from the LC584 firmware, and an 8x16 font.',
+             '# Do not edit. Write lists are (.short port, .short value), ending with 0xFFFF.']
+
+    def wl(label, lst):
+        lines.append(f'{label}:')
+        for k in range(0, len(lst), 6):
+            lines.append('        .short  ' + ', '.join(f'0x{p:03x}, 0x{v:02x}' for p, v in lst[k:k + 6]))
+        lines.append('        .short  0xFFFF, 0')
+    wl('vga_list_a', a)
+    wl('vga_list_sharp', s)
+    wl('vga_list_b', c)
+    font = font_ascii()
+    lines.append('        .balign 4')
+    lines.append('font8x16:                               # ASCII 0x20..0x7E, 16 bytes each, MSB = left')
+    for k in range(0, len(font), 16):
+        lines.append('        .byte   ' + ', '.join(f'0x{x:02x}' for x in font[k:k + 16]))
+    open(path, 'w').write('\n'.join(lines) + '\n')
+
+
+def write_build_inc(path, src):
+    """lc584_build.inc: PRINT_BUILD prints "build <local date time> src <sha1 of the sources, 8 hex>". The hash
+    covers the program and every .inc it can include (except this generated file), so equal code has an equal
+    hash; the time tells builds apart."""
+    import hashlib, time
+    h = hashlib.sha1()
+    for f in [src] + sorted(os.path.join(HERE, n) for n in os.listdir(HERE)
+                            if n.endswith('.inc') and n != 'lc584_build.inc'):
+        h.update(open(f, 'rb').read())
+    stamp = f'build {time.strftime("%Y-%m-%d %H:%M")} src {h.hexdigest()[:8]}'
+    open(path, 'w').write('# Generated by build.py: the build stamp. Do not edit.\n'
+                          '        .macro  PRINT_BUILD\n'
+                          f'        PRINT   "{stamp}"\n'
+                          '        .endm\n')
+    return stamp
+
+
+def lzss_literal(data):
+    out = bytearray()
+    for i in range(0, len(data), 8):
+        out.append(0xFF)
+        out += data[i:i + 8]
+    return bytes(out)
+
+
+def main():
+    args = sys.argv[1:]
+    raw = '--code' in args
+    args = [a for a in args if a != '--code']
+    src = args[0] if args else os.path.join(HERE, 'pp_probe.S')
+    base = os.path.splitext(src)[0]
+    write_gen_inc(os.path.join(HERE, 'lc584_gen.inc'))
+    stamp = write_build_inc(os.path.join(HERE, 'lc584_build.inc'), src)
+    subprocess.run(['clang', '-target', 'powerpc-unknown-eabi', '-mcpu=603e', '-c', src,
+                    '-I', HERE, '-o', base + '.o'], check=True)
+    code = text_section(base + '.o')
+    if raw:
+        open(base + '.code', 'wb').write(code)
+        print(f'{len(code)} bytes of code -> {base}.code ({stamp})')
+        return
+    records = struct.pack('<II', LOAD, len(code)) + code
+    blob = lzss_literal(records)
+    assert bytes(unlzss(blob))[:len(records)] == records, 'LZSS round trip failed'
+    binname = os.path.basename(base).upper()[:8] + '.BIN'
+    open(base + '.bin', 'wb').write(blob)
+    img = base + '.img'
+    if os.path.exists(img):
+        os.remove(img)
+    run = lambda *a: subprocess.run(list(a), check=True)
+    run('mformat', '-i', img, '-f', '1440', '-v', 'LECROY', '-C', '::')
+    run('mmd', '-i', img, '::LECROY_P')
+    run('mcopy', '-i', img, base + '.bin', '::LECROY_P/' + binname)
+    print(f'{len(code)} bytes of code at 0x{LOAD:08x}; {binname} = {len(blob)} bytes; image {img} ({stamp})')
+    write_hfe(img, base + '.hfe')
+
+
+def write_hfe(img, hfe):
+    import shutil
+    exe = os.environ.get('HXCFE') or shutil.which('hxcfe') or \
+        os.path.join(HERE, '..', '..', 'GoTek', 'HcX', 'HxCFloppyEmulator', 'build', 'hxcfe')
+    if not os.path.isfile(exe):
+        print('hxcfe not found: no .hfe written')
+        return
+    env = dict(os.environ, LD_LIBRARY_PATH=os.path.dirname(os.path.abspath(exe)))
+    if os.path.exists(hfe):
+        os.remove(hfe)
+    subprocess.run([exe, f'-finput:{img}', '-conv:HXC_HFE', f'-foutput:{hfe}'], env=env, check=True,
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    assert open(hfe, 'rb').read(8) == b'HXCPICFE', 'hxcfe did not write an HFE file'
+    print(f'HFE image {hfe}')
+
+
+if __name__ == '__main__':
+    main()

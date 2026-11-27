@@ -1,0 +1,223 @@
+# 20 — Scope screen, front-panel mock-up and the wave port
+
+The screen and the panel controls are written once, in portable C (`sw/ui/`), and run in two hosts:
+
+- **now:** the Qt6 desktop app `sw/scopepanel`, a mock-up of the 93xx front panel, live against the adapter or on
+  the built-in simulator;
+- **later:** the adapter firmware itself, drawing into the BBB's RGB565 HDMI framebuffer (`board/display.h`, tested
+  by `app/hdmitest`) with the real front panel (`sw/panel/fp.c`) feeding the same events.
+
+```
+ front panel ──key/knob names──▶  ui core (sw/ui/ui.c)  ──ui_render──▶ RGB565 framebuffer ──▶ Qt window / HDMI
+                                   │  ▲
+              settings (ui_host) ◀─┘  └── wave frames (wave_proto.h) ◀── adapter port 5001 / wave_sim
+```
+
+## 1. Pieces
+
+| File | What |
+|---|---|
+| `sw/ui/wave_proto.h` | the frame format, shared by the firmware, the app and `tools/wavecat.py` |
+| `sw/net/waveport.c` | the adapter's port 5001 (`net_tcp_server()` in `net/net.c`, shared with the script port) |
+| `sw/app/adaptertest/init.c` `wave_frame()` | builds one frame: arm, wait, TDC position, decimated read |
+| `sw/model/m93xx_acq.c` `m93xx_acq_read_decim()` | every n-th sample of the record (`bus_read16_stride()`) |
+| `sw/ui/ui.[ch]` | settings, key/knob handling, menus, the screen |
+| `sw/ui/ui_draw.[ch]`, `font_8x16.c`, `font_6x12.c` | RGB565 drawing, 4-bit antialiased DejaVu Sans Mono (`tools/font/mkfont.py`) |
+| `sw/ui/wave_sim.[ch]` | simulated scope with the frame function's contract |
+| `sw/scopepanel/` | the Qt6 app (screen, soft keys, panel, link) |
+| `tools/wavecat.py` | command-line client: headers, statistics, frame rate |
+
+## 2. Wave port (TCP 5001)
+
+The client sends a 16-byte request for every frame and gets one frame back, so frames never queue up. All fields
+are little-endian and naturally aligned; the structs have no padding (checked with `_Static_assert`).
+
+**Request, `struct wave_req` (16 bytes):**
+
+| Off | Field | Meaning |
+|---|---|---|
+| 0 | `magic` u32 | `"LCWR"` 0x5257434C |
+| 4 | `version` u16 | 1 |
+| 6 | `flags` u16 | bit 0 AUTO: untriggered frame after the timeout; bit 1 FORCE: untriggered at once |
+| 8 | `timeout_ms` u16 | trigger wait, 1..60000 |
+| 10 | `points` u16 | per channel, 16..4096, ≤ the record; 0 = 1024 |
+| 12 | `ch_mask` u8 | bit 0 = ch1 |
+| 13 | `trig_pct` u8 | trigger position in the record, % from the start; 0 = 50 |
+
+**Frame: `struct wave_hdr` (128 bytes), then for each channel in `ch_mask` (ch1 first) `points` int8 samples.**
+
+| Off | Field | Meaning |
+|---|---|---|
+| 0 | `magic` u32 | `"LCWF"` 0x4657434C |
+| 4 | `version`, `hdr_bytes` u16 | 1, 128 |
+| 8 | `seq` u32 | frame number per connection |
+| 12 | `status` u16 | 1 TRIGGERED, 2 AUTO (untriggered), 4 TIMEOUT (no data), 8 ERROR (no data), 16 RETRY (no data: another acquisition, or a new record or time base, came in between; ask again) |
+| 14 | `points` u16 | per channel |
+| 16 | `ch_mask`, `bits`, `trig_src`, `trig_slope` u8 | channels sent, 8, 0 none / 1..4 / 5 EXT, 0 rising / 1 falling |
+| 20 | `decim` u32 | record samples per point |
+| 24 | `rec_points` u32 | record length |
+| 32 | `sample_ns` f64 | record sample period |
+| 40 | `trig_pos` f32 | trigger in points from the first point, fractional (the TDC, docs/19 §2.26) |
+| 44 | `trig_level_div` f32 | the level in divisions on the source's trace, NaN if unknown |
+| 48 | `time_us` u64 | adapter uptime at the end |
+| 64 | `ch[4]` 16 bytes each | `volts_per_div` f32, `offset_div` f32 (the ground level), `counts_per_div` f32 (25), `coupling` u8 (DC1M, AC1M, GND, DC50), `bwl` u8 (full, 200 MHz, 25 MHz), `range` u8 (model index), `flags` u8 (1 = set by `vert`) |
+
+A sample `c` is at `c / counts_per_div` divisions from the screen centre: the offset is analog, so it is already in
+the samples.
+
+**Firmware (`wave_frame()`):**
+- 937x only; otherwise the frame is ERROR.
+- It arms with `post` = (100 − `trig_pct`) % of the record.
+- It waits for the pre-trigger fill, then for the trigger, with `acq_start()` / `wait_for()`, the same as `acq` and
+  `acqt`. Those waits let go of the adapter lock every millisecond, so shell commands, the overload watch and the
+  other acquisition users still run.
+- After a trigger it reads RT / DRT / IT (`m937x_acq_info()`). Without one it forces and stops (AUTO), or reports
+  TIMEOUT.
+- It reads every `decim`-th sample: `decim` = record / `points`.
+- A shell acquisition, or a new record or time base (`acq_gen`), during the waits gives RETRY. The same counter
+  voids the last `acqt` record for `recdump`.
+
+**Measured (2026-11-19, 9374, CAL 1 MHz on ch2):**
+
+| set-up | frames/s |
+|---|---|
+| 1024 points × 4 channels at 4 ns | ≈ 300 |
+| 1040 points, 4 channels, 5 ns (app) | ≈ 250 |
+| 288 points at 4 ns (app) | ≈ 890 |
+
+The frame's trigger position against the ch2 crossing in its own data:
+
+| set-up | mean | max |
+|---|---|---|
+| record 1024, trigger at 10 / 50 / 90 % | −0.05 … 0 points | 0.34 |
+| 64 K record → 1024 and 4096 points (decimation 64 / 16) | +0.19 / +0.09 points | 0.36 |
+
+Force and auto give AUTO frames, normal mode without a trigger gives TIMEOUT. `tools/wavecat.py [host] -n 20
+--auto` prints the headers and the rate.
+
+## 3. Screen core (`sw/ui/ui.c`)
+
+- **Screen.** Any size; the app uses 1024 × 768, and the HDMI modes are in `board/display.c`.
+  - Status line: state (TRIG'D / AUTO / WAITING / STOPPED / NO DATA / ERROR), time/div, sample rate, points,
+    frames/s.
+  - A 10 × 8 division grid.
+  - Ground markers on the left, the trigger level on the right, the trigger time on top.
+  - The menu column (title, up to 7 soft-key boxes).
+  - Channel, trigger and notice lines.
+- **Traces.** Colours: ch1 yellow, ch2 pink, ch3 cyan, ch4 green. Each point is drawn at
+  `x = trig_pct · width + (i − trig_pos) · decim · sample / (time/div)`, so the trigger stays at its sub-sample
+  position from frame to frame.
+- **Time base.** Time/div runs 20 ns … 10 s, 1-2-5. The sample period is max(4 ns, time/div / 100), and the record
+  is 10 divisions plus 64 points (the trigger lands on a 16-sample block, about 9 samples + 20 ns late), rounded
+  to 16. All 27 steps checked against `tb9374` and `rec`: the actual
+  periods are exact.
+- **Controls** (names from `panel/fp_map.c`):
+
+  | Control | Does |
+  |---|---|
+  | CHANNEL n | selects channel n (VOLTS/DIV, OFFSET act on it), turns it on, opens its menu: trace on/off, coupling DC/AC, BW limit full/200/25 MHz, offset zero |
+  | TRACE n | on/off |
+  | COUPLING, ZERO | coupling, offset 0 |
+  | FIND | centres the active trace on its mean |
+  | TRIGGER SETUP | source, slope, coupling (DC, AC, LF REJ, HF REJ, HF), mode, level 0 |
+  | TIMEBASE SETUP | sample period, record, trigger position 50 % |
+  | AUTO / NORM / SNGL / STOP | trigger modes; SINGLE stops after one triggered frame |
+  | MENU 1..7, RETURN | soft keys, close the menu |
+  | VOLTS/DIV | 2 mV … 5 V/div (clockwise = more sensitive) |
+  | OFFSET | 0.04 div (1 count) per step |
+  | TIME/DIV | the 1-2-5 steps (clockwise = faster) |
+  | DELAY | trigger position, 1 % per step |
+  | LEVEL | 0.04 div per step |
+
+  The other keys and knobs (zoom, math, cursors, store/recall, utilities, menu knobs) show "not implemented yet".
+- **Host interface** (`struct ui_host`):
+  - `vert(ch, settings)`, `timebase(sample_ns, rec)`, `trigger(src, slope, cpl, level_div)`;
+  - `ui_next_request()` says what to ask the wave port next (nothing while stopped), and `ui_frame()` takes the
+    answer.
+  - A RETRY frame changes nothing on the screen.
+- **Host tests** (`make -C sw/host`): requests, time base, a simulated trigger crossing at `trig_pos`, SINGLE,
+  NORM timeout, AUTO, knobs, notices, clipping. The test writes `sw/host/build/ui_test.ppm` to look at.
+
+## 4. Desktop app (`sw/scopepanel`)
+
+```
+cmake -S sw/scopepanel -B sw/scopepanel/build && cmake --build sw/scopepanel/build
+sw/scopepanel/build/scopepanel                 # simulator until Connect
+```
+
+- **Toolbar:** adapter address (remembered), Connect / Disconnect, Init 9374 (`ad init`, `init9374`, then all
+  settings).
+- **Commands sent to port 5000** when a setting changes. A newer command with the same key replaces a queued one:
+  - `vert <ch> <range> dc|ac <offset>`, and `bwl9374 <ch> …` when the limit changes (`vert` keeps it);
+  - `tb9374 <period>`, then `rec <points>`;
+  - `trig9374 <ch> pos|neg <level × 25>c <coupling>`.
+
+  A failing command shows in the status bar.
+- **Pacing.** One frame request and one render every 20 ms, so about 50 frames/s. Frames beyond the display rate
+  would never be seen, and every frame holds the bus for its acquisition and read.
+- **Layout.** The screen, then MENU 1..7 / RETURN / menu knobs, then the panel groups:
+  - set-up keys;
+  - ZOOM + MATH;
+  - TIMEBASE;
+  - TRIGGER;
+  - CHANNELS;
+  - TRACE ON/OFF.
+
+  The keys are grouped as on the 93xx, not placed to scale. Every name is checked against `fp_map_9304` at
+  start-up.
+- **Keyboard:** ←/→ TIME/DIV, ↑/↓ VOLTS/DIV, PgUp/PgDn OFFSET, +/− LEVEL, 1..4 CHANNEL, Space STOP/AUTO, Esc RETURN.
+- **Simulator:**
+  - ch1 a 1 MHz sine;
+  - ch2 a 1 MHz 0..0.5 V square like the CAL output;
+  - ch3 noise;
+  - ch4 a 100 kHz triangle.
+
+  It follows the settings and triggers like the scope (`wave_sim.c`).
+- **Scripted runs:**
+  `scopepanel --live --events "CHANNEL 2;TIME/DIV:2;VOLTS/DIV:1" --ms 5000 --shot out.png` applies keys and knob
+  turns at 1.5 s and saves the window. It also works with `QT_QPA_PLATFORM=offscreen`.
+- **Checked live (2026-11-19):** the CAL square on ch2, triggered at the centre:
+  - 500 ns/div, 200 MS/s, 250 frames/s;
+  - then 100 ns/div, 250 MS/s, 200 mV/div, ≈ 890 frames/s, with the edge on the trigger mark.
+
+  Those rates were measured before the 50 Hz pacing; `tools/wavecat.py` still asks back to back (≈ 290 frames/s).
+
+## 5. On the adapter (`scope`)
+
+The same ui core runs in `adaptertest` on the HDMI output, with the real front panel. First run on the 9314
+(Rev G, the "9304" of docs/18) in the printed frame with the iPad 2 panel, 2026-11-25: a 1 kHz square triggered
+on CH1, about 87 frames/s at 200 µs/div, knobs, keys and menus working.
+
+```
+ad init
+init9304                 # or init9374; loads the saved calibration
+disp rotate 180          # the panel is mounted upside down
+scope start              # 1024x768, panel init, then two tasks
+scope status             # frames/s, render and present times
+scope menu <y0> <pitch>  # the soft-key boxes against the MENU keys, live
+scope stop
+```
+
+- **Acquisition task:** `ui_next_request()`, `wave_frame()` (now 937x and 9304), `ui_frame()`.
+- **Screen task:** every 40 ms the queued panel messages (`fp_map_9304` names, key presses and knob deltas) go
+  to `ui_key()` / `ui_knob()`, then `ui_render()` into a back buffer and `display_present()`, which copies it into
+  the framebuffer, turned when `rot180` (the LCDC and the TDA19988 cannot turn it). Render about 4 ms, the turned
+  copy about 9 ms.
+- **Settings:** the ui_host calls go to the model (`m93xx_vert_set` / `m937x_vert_set` and `m937x_bwl_set`,
+  `m93xx_timebase` (10 ns × (FD + 1)) / `m937x_timebase`, `m93xx_record`, `m93xx_trig_edge` / `m937x_trig_edge`
+  through the tcal lines); their errors show as notices. `ui.sample_min_ns` is 10 on the 9304, 4 on the 937x.
+- **Locks:** the ui state under `scope.lock`, the hardware under `cmd_lock` (taken in that order), so shell
+  commands and the wave port still run beside it.
+- **Menu boxes:** `ui.menu_y0` / `menu_pitch` place the seven boxes beside the MENU keys: 163 + 71.5 px on the
+  9314's frame, measured from a photo (`SCOPE_MENU_Y0`, `SCOPE_MENU_PITCH`). Pitch 0 (the desktop app) spreads
+  them evenly.
+- The rotation and the scope are not started at boot yet.
+
+## 6. Open
+
+1. **Tuning on the adapter:** knob steps and directions as they feel on the panel, the menu box positions,
+   start at boot. The turned copy could be faster (32-bit stores).
+2. **Roll mode for slow time bases.** At 1 s/div a frame takes 10–20 s (fill plus record).
+3. Zoom, math, cursors and measurements, persistence, the menu knobs, VAR (fine gain), AUTO SETUP.
+4. **Faster than 4 ns per sample** (combined channels, docs/19 §3 item 2).
+5. **The 9304:** `wave_frame()` serves the 937x only.

@@ -1,0 +1,754 @@
+00000040,boot_bus_probe,read addr with MC-flag; returns 0 if machine check (device absent); main calls it as 0x180
+00000110,boot_read_timebase,TBU/TBL
+00000418,boot_pic_write_mask,OCW1 to 0x34000001
+000014dc,boot_exception_common,MC probe return or fatal/debugger entry
+00001530,boot_reset_entry,BATs HID0 MSR DEC then init/load
+0000173c,boot_set_stack,r1=0x2fffc
+0000184c,boot_pic_init,uPD71059 init 0x34000000/1 (1B FF C4)
+0000189c,boot_pic_eoi,specific EOI 0x60|lvl
+000018d4,boot_irq_install,handler table 0x1b0a8[level] (main calls via 0x1a0)
+00001918,boot_irq_dispatch,read vector 0x34100000 kick WDT 0x34800000 call handler
+00001aa4,boot_irq_set_mask,returns old mask (main calls via 0x3a0)
+00002498,boot_gpib_isr,TNT4882 ISR level4 (debug only)
+000026f4,boot_delay_tb,timebase delay in us (main calls via 0x160)
+0000277c,boot_rtc_irq_ack,read 68HC68T1 status level2
+00002828,boot_rtc_init,68HC68T1 via serial dev 0x3440C000 ctrl=B0 int=05
+000029e4,boot_early_init,rtc_init pic_init enable EE
+00002af4,boot_dump_regs,register dump loop if boot_main returns
+00002bb0,boot_fatal_exception_print,vect/pc text to 0x34580000
+00002c74,boot_set_dram_map,0x34700001 MAP bits mask 0x44
+00002ca0,boot_dram_size,alias test; result to RAM 0x144
+00002dc0,boot_hw_init,NVRAM clear on 0x34700000 b6; DRAM size; IRQs
+0000399c,boot_remote_debug_agent,UART 0x34300080
+00003e30,boot_rfi_to_context,jump to main 0x40000 MSR 0xB030
+00005398,boot_main,BSS; debug check; load; jump
+0000976c,boot_floppy_probe,0x345C0000; driver ptrs
+00009b74,boot_open_lecroy_p_bin,FAT dir LECROY_P *.BIN
+0000ac30,boot_card_sector_addr,0x38000000+n*512
+0000ac44,boot_flash_sector_addr,0xFFF20000+n*512 wraps 0xFFE00000
+0000ac78,boot_pcmcia_check,0x34700000 status bits
+0000b568,boot_probe_devices,floppy/GPIB/UART presence
+0000b690,boot_load_main_program,floppy->card->flash
+0000b764,boot_try_source,0=card 1=floppy 3=flash
+0000b8c0,boot_flush_loaded_range,cache flush; RAM 0x10/0x14 = range
+0000b9e0,boot_crc32,result 0x1b9ac never checked
+0000ba50,boot_copy_records,{addr len data} records
+0000c254,boot_lzss_decode,to 0x200000
+0000ddb4,boot_serbus_transfer,bit-serial device driver (copy of main 0x192b50)
+000133a0,boot_hexdbg_command,dead code
+00015364,boot_hexdbg_memtest,counter+pattern RAM test
+00040000,_start,C entry: set r1/r2/r13 then crt_init and exit
+00044cc0,dda_options_enable,enable DDA software options if IS_DDA
+0007061c,Vga_InitDetectPanel,0x34200000 TFT bits; C&T 65545 init
+000787ec,CalMeasureDiDelay_ctor,digitizer measure delay
+00079308,CalMeasureDiDelay_Run,square-wave transition fit per ADC
+0007a420,CalMeasureDiDelay_Params,DiMeDe* parameters
+0007aaa8,CalMeasureDiGO_ctor,Digitizer measure G+O
+0007ac08,CalMeasureDiGO_Setup,FE mode 3; 2 ns; -50 us
+0007ad44,CalMeasureDiGO_AcquireLevels,level loop
+0007b170,CalMeasureFeGO_ctor,Front End measure G+O
+0007b374,CalMeasureFeGO_Setup,FE mode 2
+0007b490,CalMeasureFeGO_AcquireLevels,level loop
+0007bc74,SqWave_Period,period follows BWL
+0007c188,CalMeasureGO_base_ctor,G+O measurement base (levels; matrices)
+0007c644,CalMeasureGO_SetLevels,symmetric stimulus levels A*i/(n-1)-A/2
+0007c7c8,CalMeasureGO_Run,acquire levels; fit; log matrices
+0007c96c,CalMeasureGO_ZeroOffsetServo,servo channel offset until ADC means ~0
+0007cf20,CalMeasureGO_FitGainOffset,least squares gain/offset per item
+0007d730,CalCmds_Init,register $$CC_* commands and set $$ACAL On
+0007d7a0,Cmd_CC_Curve,$$CC_CURVE list/print/UPDATE cal curves
+0007e4e4,Cmd_CC_CalMeasure,$$CC_CAL_MEASURE run named cal measurement
+0007e6ac,Cmd_CC_CalDuration,$$CC_CAL_DURATION
+0007e7f0,Cmd_CC_Calibrate,$$CC_CALIBRATE forced cal + status
+0007ebd0,DbgAcalFlag_ctor,static ctor of $$ACAL flag object 0x305980
+0007efb0,TrigThreshMeasureBase_ctor,base of trigger threshold measurement objects
+0007f0f4,TrigThresh_prepareSetup,set acq mode 4 (cal) and load setup into front end
+0007f164,TrigThresh_enterCalMode,MST429 CAL_TRIG/CAL_VALI + refresh + get filter settle time
+0007f1f8,TrigThresh_updateStep,search step = |slope|*0.01 div
+0007f27c,TrigThresh_setInputLevel,set all channel offsets to level*8192 as stimulus
+0007f330,TrigThresh_writeCode,clamp and write threshold code to all CH trigger DACs
+0007f380,TrigThresh_findPolarity,probe code 0/max to get comparator polarity
+0007f490,TrigThresh_getStep,search step in codes
+0007f4e4,TrigThreshMeasure_ctor,Trigger measure threshold measurement object
+0007f544,TrigThresh_reportHysteresis,prints per-channel trigger/validate hysteresis
+0007f690,TrigThresh_findSwitchCodes,binary search + 0.01div stepping to find rising/falling switching DAC codes at given input level
+0007f8b4,TrigThreshCurveDiag_ctor,man cal 9-point trigger threshold diagnostic curves
+0007facc,TrigThreshCurveDiag_run,diagnostic threshold curve measurement entry
+0007fc28,TrigThreshCurveDiag_report,report text (not a Ghidra function)
+00080004,TrigThreshCurveDiag_sweep,sweep code per level and linear-regress pos/neg transitions
+0008043c,TrigPropDelayMeasure_ctor,measurement helper for TPD
+000805dc,TrigPropDelay_isApplicable,trigger type 0..3 and no special mode
+000806c8,TrigPropDelay_setup,square wave / edge trigger / 50ns/div calibration setup
+00080868,TrigPropDelay_measure,10 acquisitions even/odd path mean+sigma; limits 5ns / 50ps
+00080ea0,SquareWave_CheckAdjusted,lower/upper peak check
+00080f9c,TrigPropDelay_adjustSquareWave,check square wave peaks and fine timebase setup
+00081298,TrigPropDelay_logInit,register TrigPropDelay log channel
+00081a04,CalManager_ctor,creates all calibration objects (DiD DiG DiO FEGO TrT TPD)
+00081d1c,CalMgr_ArmKnobTimer,arms calmgr+0x70 0.5 s timer (variable gain knob)
+00081d40,CalManager_Run,auto-calibration manager; runs per acquisition start or forced
+00082188,CalManager_RunForAutoSetup,CalFEGO update only (AutoSetup / probe zero)
+000822fc,CalMgr_ManualUpdateAll,forced update of all cal objects with man cal setup ($$CC_CURVE UPDATE)
+00082ae8,CalMgr_DurationReport,build Calibration duration string
+00082b5c,CalMgr_StatusReport,build Calibration status string (update/tune state per object)
+00083c64,CalWorkpoint_ctor,damping 0.4 tol 1 code
+00083d20,CalWorkpoint_ServoStep,code += (desired-measured)*slope*damping; converged test
+00083e1c,CalWorkpoint_NeedsRetune,|T-Twp|>=threshold
+00083f1c,CalCurve_ctor_fromTable,curve from (code;effect) table
+00084074,CalCurve_ctor,curve from optional table
+0008440c,CalCurve_InitWorkpoint,workpoint at middle point
+00084678,CalCurve_EffectToCode,inverse interpolation with clamp and slope
+00084b00,CalCurve_CodeToEffect,linear interpolation
+00084ca0,CalCurve_localSlope,codes per effect unit
+00084dec,CalCurve_SetEffectAtIter,store measured effect at iterator point
+00084e78,CalCurve_SetCodeAtIter,store code at iterator point
+00084ef0,CalCurve_SetWorkpointEffect,desired effect -> code via inverse curve
+00085048,CalCurve_SetCalTemp,store temperature of last curve update
+00085058,CalCurve_NeedsRecal,|T-Tcal|>=threshold
+00085290,CalControl_ctor1,control with one curve (scaled nominal table)
+0008539c,CalControl_ctor2,control with effect curve + cross-effect curve
+00085784,CalControl_CommitWorkpoint,code=inverse(desired); cross effect
+000858a8,CalControl_IterNext,iterate curve points (both curves)
+00085cdc,CalControl_RefreshNearestPoint,replace nearest inner curve point with workpoint measurement
+00086768,CalObject_ctor,base calibration object (measurement + provec + duration stats)
+000869f4,CalDigitizerGO_base_ctor,base for CalDiG/CalDiO
+00086b1c,CalDigitizerGO_NeedsUpdate,temperature/mode/timebase change test
+00086b9c,CalDigitizerGO_WorkpointsChanged,compares stored DI workpoint vector
+00086d64,Cal_MeasureCurvePoints,iterate curve points: load code; measure; store effect
+0008700c,CalDiG_ctor,digitizer gain calibration object
+000870f4,CalDiG_UpdateCurves,vtbl+0x1c
+00087184,CalDiG_DoUpdate,measure DI gain curves and commit workpoints
+000873bc,CalDiO_ctor,digitizer offset calibration object
+00087490,CalDiO_UpdateCurves,vtbl+0x1c
+00087520,CalDiO_DoUpdate,measure DI offset curves and commit workpoints
+00087604,CalDiD_ctor,digitizer delay calibration object (C3C2SqwDelay)
+0008776c,CalDiD_UpdateCurves,measure 10-point DI delay curves with square wave
+00087b40,CalFEGO_ctor,front-end gain/offset calibration object
+00087c5c,CalFEGO_MeasureCurvePoints,17-point FE gain curve scan
+00087e04,CalFEGO_UpdateCurves,vtbl+0x1c
+0008801c,CalFEGO_TuneWorkpoints,servo FE gain workpoints (max 12 iterations)
+00088384,CalFEGO_SelectedCurvesChanged,per-channel selected FE gain curve changed
+00088514,CalTrT_ctor,trigger threshold auto-cal object ctor (name CalTrT)
+000885dc,CalTrT_checkHysteresisDiff,|hyst_trig-hyst_vali|>0.04 div on any channel -> out of limit
+000886e0,CalTrT_update,measure trig/vali threshold curves for used sources if forced or temperature changed; hysteresis check retry x3
+00088a38,CalTPD_ctor,trigger propagation delay cal object ctor
+00088c28,CalTPD_update,re-measure trigger propagation delay when needed and apply
+00089064,CalTPD_forceUpdate,forced CalTPD run
+000890cc,CalDiD_TuneWorkpoints,servo DI delay workpoints
+00089770,CalCurveBase_ctor,registers curve in global list
+0008994c,CalCurve_Print,code/effect/rnl dump
+00089b00,CalCurve_Export,copy points to table object
+00089c28,CalCurve_Nonlinearity,rnl figure
+00089ea8,CalCurveList_Insert,sorted insert into list head DAT_00305b14
+0008a144,Tester4963_ctor,4963-32 tester registers | 4963-32 board tester HAD/HAM DACs and DVM select | HAD registers 0x34408000.. tester only
+0008accc,hw_ser_HAD_int,0x34408000
+0008acd8,hw_ser_HAD_ext,0x34408800
+0008ace4,hw_ser_DVM_sel,0x34409400
+0008acf0,hw_ser_HAM_dac,0x34408C00
+0008acfc,hw_ser_HAM_misc,0x34409000
+0008ad08,hw_ser_delay_CKDIV,0x34409C00
+0008ad14,hw_ser_delay_MCK,0x3440A000
+0008ae50,HA_ctor,HA object logs and address map
+0008b198,AcqBoard_detect,"MTC428 signature 0x96 / revision probe | MTC428 +7 must read 0x96 (9614-3 board) | probe MTC428 signature 0x96 [alt: AcqBoard_CheckSignature(04), HA_DetectBoard(02)]"
+0008b30c,AcqBoard_identify,board ID 9614/9615/9616 and revision letter | I2C init + board ID report | I2C init EEPROM board id SDRPJ model flags [alt: HA_ReadBoardOptions(02)]
+0008b6b8,HA_SetMemoryIndex,memory size class 0x3a9f21
+0008b830,BoardId_FormatString,WO %4d-%04d; Tested: property 7
+0008b998,AcqBoard_init,creates Ser_* regs channels trigger timebase | construct serial regs channels digitizer timebase trigger [alt: HA_CreateHardware(02)]
+0008c458,ha_static_ctor,construct HA object 0x305b1c
+0008c8a0,HA_IdSwitches_ctor,reads SDRPS SDRPJ
+0008c9bc,BoardConfig_read,Ser_SDRPS/SDRPJ | Ser_SDRPS bit5 tester bit6 5/10; Ser_SDRPJ byte [alt: HA_ReadStrapsSwitches(02)]
+0008cd28,BoardCal_get,acquisition-board EEPROM data singleton accessor
+0008cd68,BoardCal_instance,lazy singleton | singleton board-id/EEPROM object [alt: BoardId_get(02)]
+0008ce04,BoardCal_ctor,read 24C16 and parse tagged records | parse EEPROM records into cal objects [alt: BoardId_ctor(02)]
+0008d670,BoardId_parse,header LE fields rev ECO WO tested-date | WO/test-date header bytes 4..0x13 [alt: BoardIdHeader_ctor(02)]
+0008d8f8,BoardRec_unpackLE,format-string LE->BE unpack
+0008da70,BoardRec9614Ch_dump,dump front-end channel record
+0008dcb4,BoardRec9616Fu_dump,dump FU channel record
+0008df5c,BoardRec9614E_dump,dump ext trigger record
+0008e178,BoardRec9616FuE_dump,dump FU_E record
+0008e3c8,BoardRecSTd_dump,dump MST429 delay record
+0008e578,BoardRecOvl_dump,dump overload DAC record
+0008e674,BoardRecS23D_dump,dump ch3-ch2 square delay record
+0008e770,BoardRecFEX_dump,dump Fusion Extra record
+0008e8bc,BoardEeprom_parseType,board type 9614/9615/9616 | 9614/9615/9616 -> type 1/2/3 [alt: AcqEeprom_ParseType(02)]
+0008ea20,BoardEeprom_read,8x256 bytes i2c bus6 slave 0xA0..0xAE | 8x256B 24LC16 via PCD8584 bus 6 [alt: AcqEeprom_Read(02)]
+0008f4c8,SvcPage_BoardTestResults,show EEPROM factory test record
+0008f6d0,BufferMem_ctor,buffer memory 0x28000000 4MB/ch | BUFFER_MEM object | buffer memory per channel
+0008f840,BufferMem_probe,"probe+pattern test per channel | 0x5500/0xAA00/0xFF00 test | 0x28000000+ch*0x800000 write/readback 0000/5500/AA00/FF00 [alt: BufferMem_Detect(04), BufferMem_DetectChannels(02)]"
+0008fa40,BufferMem_ptr,sample pointer in buffer memory
+0008fc58,CalOut_ctor,CAL BNC amplitude object | CAL BNC generator object (CAL out ampl DAC + CALOSC reg) | CAL out amplitude 0x3441b000 [alt: CalBnc_ctor(03)]
+0008fd38,CalBnc_setMode,set _CALBNC field
+0008fd74,CalBnc_setFreq,cal square freq select via MTB411 field
+0008fd9c,CalBnc_setVolts,volts->code via CAL BNC curve -> DAC
+0008fe28,CalBncVoltCurve_init,static curve code0=-1V 0x2000=0 0x3fff=+1V
+0008ffb8,CalOscBeep_ctor,"0x23460000 CAL/beep/powerdown reg | cal/beep register at 0x23460000 | CALOSC_BEEP 8-bit register (0x23460000) | CALOSC_BEEP register 0x23460000 [alt: CalOscBeepReg_ctor(03), CcBeep_ctor(04)]"
+000901fc,CalOscBeep_SetBuzzer,bit2 _BUZZ
+00090240,CalOscBeep_SetCalBnc,bits7-5 _CALBNC
+00090380,CalOscBeep_PowerShutdown,set _POWERSD bit0
+000903c8,CalOscBeep_dump,bit description | bit decode CALBNC/CALOSC/BUZZ/POWERSD [alt: CalOscBeepReg_dump(03)]
+00090828,HwPresence_ctor,bus-probe chip else log No x detected on board
+0009230c,desc_FE_gain,"DAC descriptor FE gain ch | DAC descriptor FE gain X | descriptor FE gain A..D (TRDAC ch1/5) [alt: DacDesc_feGain(05), descFeGain(03)]"
+00092388,desc_FE_offset,"DAC descriptor FE offset ch | DAC descriptor FE offset X | descriptor FE offset A..D (TRDAC ch2/6) [alt: DacDesc_feOffset(05), descFeOffset(03)]"
+00092404,desc_TC_trig_level,"DAC descriptor trigger level | DAC descriptor TC trig level X | descriptor TC trig level A..E (ch3/7) [alt: DacDesc_tcTrigLevel(05), descTrigLevel(03)]"
+00092480,desc_TC_vali_level,"DAC descriptor validation level | DAC descriptor TC vali level X | descriptor TC vali level A..E (ch4/8) [alt: DacDesc_tcValiLevel(05), descValiLevel(03)]"
+000924fc,desc_CAL_out_ampl,DAC descriptor CAL out | descriptor CAL out ampl (TRDAC_E ch1) [alt: descCalOutAmpl(03)]
+00092564,desc_mst429_delay,"DAC descriptor mst429 delay | descriptor mst429 delay 0..3 (TRDAC_E ch5..8) [alt: DacDesc_mstDelay(05), descMst429Delay(03)]"
+000925e0,desc_DI_cal_signal,DAC descriptor DI cal | descriptor DI cal signal (TRDAC_E ch2) [alt: descDiCalSignal(03)]
+00092824,DiCalSignal_ctor,DI cal signal DAC | DI cal signal DAC owner
+000929f8,DiDelayControl_ctor,8-bit; 10-point nominal curve
+00092b90,DiOffsetControl_ctor,10-bit; 2-point nominal curve
+00092d24,DiGainControl_ctor,10-bit; 2-point gain + gain->offset curves
+00092f38,DiGainControl_SetMeasured,stores 1/gain and cross offset
+00092ffc,Digitizer_ctor,per-channel digitizer | 4 ADCs a..d per channel [alt: DigitizerGroup_ctor(03)]
+00093a8c,DigitizerAdc_ctor,one ADC: 3 delay controls (no/2c/4c) + gain + offset
+00093eb8,DigitizerAdc_SetWorkpoints,desired delay/gain/offset
+00094260,DiNominalCurves_StaticInit,nominal DI delay/offset/gain tables
+00094920,FeRangeTable9615_ctor,V/div -> range/attenuator table at 0x95964
+00094b34,FeChannelOld_ctor,older FE variant
+00094c5c,FeChainOld_write24,24-bit FE frame
+00095ad0,Fe9615_rearmOverload,set ovl16 after overload
+00095afc,TfeOverload_set_thresholds,"two 8-bit overload thresholds | MAX549 DAC A/B thermal overload thresholds | 8-bit overload DAC A/B into FE serial register bits 19..12 [alt: Fe9615_setOverloadThresholds(05), FeOverloadDac_write(03)]"
+00095c04,Fe9615_ovlField_ctor,TFE overload field 20 bit (MAX549 + latch bits)
+00095cfc,TfeOverload_hw_write,overload DAC write with load strobe bit
+00095e24,Fe9615_setBwl,ctl15..14 = bitrev2(bwl)
+00095e48,Fe9615_setGainStep,ctl13..12 = bitrev2(step)
+00095f98,Fe9615_setOffsetDiv,ctl4 offset divider
+00095fac,Fe9615_ctrlField_ctor,FE ctrl field 16 bit (relays gain BWL)
+00096354,Fe9615_outField_ctor,FE output field 4 bit (routing trigger pickoff)
+0009648c,FeSerialChain_ctor,per-channel 40-bit FE chain at 0x3441x000 | serial chip at 0x3441x000 with 3 fields [alt: Fe9615Chip_ctor(05)]
+00096604,FeChain_write40,builds and shifts 40-bit FE frame | pack 40-bit frame ovl/ctl/out and shift out [alt: Fe9615Chip_send(05)]
+00096720,FeAttenTable_ctor,attenuator factor tables
+000968b8,Fe9615_gainTableLookup,V/div range table 0x97c1c(50R)/0x97bf4(1M)
+0009693c,FeChannel9615_ctor,F9615 front-end channel | 9615 front-end hw object (DACs serial chip OVFEOR) [alt: Fe9615_ctor(05)]
+00096e8c,Fe9615_setTriggerPickoff,out2 trigger pickoff enable
+00096f28,Fe9615_setOutputRouting,out3/out1 routing mode 0..3
+00096fd8,Fe9615_getOutputRouting,read routing mode
+00097048,Fe9615_flush,settle then write DACs and serial fields
+000970ec,Fe9615_setControls,relay bits + gain/offset DAC values from FE state
+00097448,Fe9615_updateSettling,offset DAC settle time from relay state
+000975b0,Fe9615_countRelays,relay actuation counters
+0009773c,Fe9615_dumpRelayCounters,relay counter names
+00097fac,Channel_ctor,"selects FE variant by board type | per-channel FE object (board type dependent) | per-channel front end (relays; FE gain; Voff; cal modes) [alt: FeChannel_ctor(05), FrontEnd_ctor(03)]"
+00098344,FeChannel_apply,apply request (mode normal/cal) to FE state | 0 normal 1 square wave 2 fixed V/div 3/4 fixed gain [alt: FrontEnd_SelectMode(03)]
+000984c8,FeChannel_writeHw,compute gain/offset codes and call FE9615 setControls | FE gain code + Voff code to hardware [alt: FrontEnd_ApplyCodes(03)]
+00098664,FrontEnd_Adc16ToVolts,stim/(gain*8192)
+000986e0,FrontEnd_SetStimulus,stimulus adc16 -> offset DAC code
+00098c24,FeState_selectRange,gain-step table lookup and impedance setup
+00098d00,FeState_clamp1M,clamp HiZ amp and DC coupling
+00098e24,FeState_normal,normal-mode FE state from request | sensitivity = range factor / Vdiv; offset [alt: FeNormal_Setup(03)]
+00098f1c,FeNormal_Apply,set FE gain workpoint from required sensitivity
+0009904c,FeCalSetting_ctor,default 12.5 div/V offset -+0.14 V
+0009913c,FeCalMode2_Setup,fixed V/div offset 0
+000991d8,FeCalFixedGain_Setup,fixed sensitivity 20/101/204 div/V
+00099288,FeSquareWave_Adjust,auto adjust internal square wave to +-3 div
+00099b2c,FeRequest_ctor,build FE request from HA channel settings
+00099c20,FeRequest_fill,V/div offset impedance coupling BWL mapping
+00099d84,FeGainModel_ctor,x1/x2/x5 17-point gain curves | x1/x2/x5 14-bit FE gain controls with 17-point curves [alt: FeGainControls_ctor(03)]
+0009a13c,FeGainModels_ctor,50Ohm/1MOhm gain models | 50Ohm and 1MOhm FE gain control sets [alt: FeGainSet_ctor(03)]
+0009a218,FeOffsetModel_ctor,low/high 5-point offset curves | 14-bit offset DAC low/high curves from factory data [alt: FeOffsetControl_ctor(03)]
+0009a574,FeOffsetModels_ctor,Voff2/Voff1 offset models | Voff2 (50 Ohm) / Voff1 (1 MOhm) [alt: FeOffsetSet_ctor(03)]
+0009a6d4,FeModels_staticInit,nominal gain and offset curves | FE gain 17-pt and Voff 5-pt nominal tables [alt: FeNominalCurves_StaticInit(03)]
+0009acc4,PeriodGen_ctor,base period T0 and divider list
+0009af28,DiDelay_ctor,octal 8-bit delay DAC | 8-bit regs at 0x34419000/0x3441A000 [alt: DiDelayRegs_ctor(03)]
+0009b2a8,Hsy425_ctor,switchyard 32-bit serial reg 0x34416000
+0009b6cc,BoardCal_getAttenuation,EEPROM 9614-3 ch attenuation 50/10 1M/10 1M/100
+0009b7a4,FeOffsetCurve_LoadFactory,overwrite Voff curve points from board factory data
+0009b91c,BoardCal_getExtAttenuation,EEPROM 9614-3 E attenuation
+0009b990,BoardCal_getExtTrigPropDelay,EEPROM 9614-3 E trigger prop delay
+0009ba04,BoardCal_getChanPropDelays,EEPROM ch trig/vali prop delays
+0009bb18,BoardCal_buildExtTrigCurves,TC ext factory cal trig pos/neg curves
+0009bea4,DiGainOffset_ctor,8x10-bit DAC chain 0x34408000+ch*0x1000 | 8 x 10-bit regs at 0x34408000+ch*0x1000 [alt: DiGainOffsetRegs_ctor(03)]
+0009c078,DiGainOffset_write80,80-bit serial frame | pack 8x10 bits and shift 80 bits serially [alt: DiGainOffsetRegs_Write(03)]
+0009c3d8,Reg8_QueueWrite,append addr/value to register script
+0009c820,Reg_QueueRead,append read to register script
+0009ca84,Mst429StatusBit_ctor,MuxRdBit subclass (mst429_status_MSTTR)
+0009d0b8,RegScript_ExecReads,run queued reads (size in addr bits 31:30)
+0009d2c8,RegScript_ExecWrites,run queued byte writes
+0009d314,WriteList_ctor,deferred byte-write list (capacity 1000)
+0009d3d0,regq_enqueue,deferred byte write queue add | queue (addr byte) parallel write [alt: ByteWriteQueue_push(05)]
+0009d404,regq_flush,"flush deferred byte writes | execute deferred writes | perform queued byte stores [alt: ByteWriteQueue_flush(05), WriteList_Flush(04)]"
+0009d448,RegDualPath8_ctor,immediate or deferred byte register
+0009d638,RegDualPathN_ctor,MTB T1..T4 dual-path register
+0009de88,MAM424Regs_ctor,MAM write registers SA MD CS SR OA TC
+0009e7e8,MAM_SizeSamples,256K or 32K
+0009e814,MAM_ctor,MAM chip object
+0009e9c8,MAM_PresenceTest,probe + BEEF/DEAD readback 12 bits
+0009eaf0,MAM_GetType,reg+8 bit3
+0009eb3c,MAM_Detect,count MAMs per HMM path | 4x4x4 MAM probe type and count [alt: HA_DetectMAMs(02)]
+0009eed8,Model_RequiredMamPaths,4/2/1 by model flags
+0009ef88,HA_ChannelHasMAMs,channel populated
+0009f1b4,MAM424_ctor,MAM read registers
+0009ff48,MAMWriteAll_ctor,broadcast MAM registers
+000a1414,MCG426_DumpST,ST bit description
+000a16b8,MCG426_DumpCS,CS bit description
+000a19c0,MCG426_DumpFD,FD decode text (TBCK/TSCK)
+000a1f5c,Mcg426_ctor,MCG426 parallel regs 0x23440000 | clock generator regs at 0x23440000 [alt: MCG426_ctor(04)]
+000a2848,MCG426_start,SS=1 [alt: MCG426_Start(04)]
+000a2874,MCG426_IsTdcBusy,ST.RAMPSP
+000a28f4,MCG426_QueueStart,queued SS=1
+000a2944,MCG426_Stop,SS=0
+000a29cc,MCG426_mc_clear,MC=0 [alt: MCG426_MasterClear(04)]
+000a2a44,MCG426_set_clock_source,SEXTCK/SEXTREF [alt: MCG426_SetClockSource(04)]
+000a2b08,MCG426_set_interleave,ENPP | CS.ENPP [alt: MCG426_SetInterleave(04)]
+000a2b5c,MCG426_WriteFD,FD code (0xEE first) and ENMTB
+000a2d08,MCG426_SelectDivider,period ratio to FD index or MTB factor
+000a2e40,MCG426_IsBothEdges,ST.S2EDGE
+000a2e90,MCG426_GetBasePeriod,+0x58 = 500 ps
+000a31f8,MCG426_FdDivisorTable,data: 1 2 4 5 8 10 16 20 40 50 80 100 160
+000a3206,MCG426_FdCodeTable,data: 01 28 6a 6d 6c ef ee 30 72 75 74 f7 f6 7d
+000a3214,MCG426_LatencyTable,data: 3x8 ints per ENPP mode (guess digitizer latency)
+000a474c,SvcPage_961xBoardDiag,4-page engineering menu (not a Ghidra function)
+000a513c,SvcMenu_RegisterHaDiag,registers 961x-3 diag pages and $$HA_ commands
+000a51f4,Remote_HaManualControl,$$HA_MANUAL_CONTROL set/dump named registers
+000a6c98,MDA430Base_ctor,MDA430 register base
+000a70d8,MDA430_ctor,persistence/minmax hybrid regs | per-channel display accelerator | MDA430 per channel (MTC rev>2.1)
+000a85a0,HA_Channels_ctor,channel container
+000a8730,AcqBoard_CreateChips,creates MTC428 MDA430 MNX427 | probe MTC428 buffer MNX MDA MAM per channel [alt: HA_DetectChannels(02)]
+000a8e00,AcqMem_BlocksPerPath,model-scaled MAM blocks
+000a9170,AcqMem_transfer_segment,HMM->buffer transfer via MTC428 | MAM to buffer via MTC428 [alt: AcqReadout_TransferToBuffer(04)]
+000a9284,AcqMem_copy_buffer,16-bit buffer to buffer copy
+000a97fc,AcqMem_scan_transitions,16-bit sample readout loop | readout through MNX427 min/max [alt: AcqReadout_MinMaxTransfer(04)]
+000aa0a8,MinPeriod_ctor,fastest period per combine mode
+000aa648,MNX427_ctor,min/max regs | min/max chip
+000ab85c,MNX427Channel_ctor,per-channel MNX427 | min/max chip per channel [alt: MNX427_ctor(02)]
+000abf08,MNX427_Detect,pattern test at +4 | write ff55aa00 readback [alt: Mnx427_Detect(02)]
+000acb30,CalDac14_ctor_from_desc,"DAC from descriptor table 0x308b50 | MP7610 14-bit DAC channel object | 14-bit TRDAC channel from descriptor table entry [alt: PrecDac_ctor(05), TrDac_ctorFromDesc(03)]"
+000acbf4,CalDac14_ctor,14-bit DAC reg with 4-bit chan and settle time | 14-bit TRDAC channel (base chan name settle) [alt: TrDac_ctor(03)]
+000accac,CalDac14_hw_write,"24-bit serial frame chan<<14|value | 24-bit frame 4-bit addr + 14-bit code | 24-bit frame [25:22]=chan [21:8]=code via ser_bitbang_xfer flags 0x3a [alt: PrecDac_send(05), TrDac_write(03)]"
+000acd38,TrDac_noteSettle,max-accumulate settle time
+000ace28,Mst429Reg_ctor,MST429 byte register
+000ad040,MST429_qual_ctor,"5 qualifier byte regs | qualifier register group | unit with pat_h pat_l lat time cond [alt: MST429Qualifier_ctor(04), Mst429Unit_ctor(05)]"
+000ad174,MST429_qual_write,direct or queued byte stores | queue 5 register bytes (rev B address map) [alt: Mst429Unit_write(05)]
+000ad8e0,MST429_ctor,smart trigger regs 0x23420000 + status bits | smart trigger at 0x23420000 | MST429 units status DACs mode tables [alt: Mst429_ctor(05)]
+000ae34c,Mst429_loadProgram,load first stage
+000ae470,Mst429_loadImage,write unit regs and casc/sync
+000ae540,Mst429_buildModeTable,main trigger modes with presets | trigger type table incl CAL_TRIG/CAL_VALI/CAL_TRUE [alt: Mst429_buildTriggerTypes(03)]
+000af954,Mst429_buildQualTable,qualifier modes
+000b03b0,Mst429_loadFixedMode,load a fixed mode (cal) | program MST429 type for source (0 CAL_TRIG 1 CAL_VALI) [alt: Mst429_setCalMode(03)]
+000b05c4,Mst429_loadStage,load stage list
+000b072c,Mst429_rewriteAll,rewrite all regs and MCLR
+000b0824,Mst429_flush,flush queued writes and delay DACs
+000b0a14,MST429_write_preset,fixed register preset | hard-coded MST429 writes per segment [alt: MST429_CycleQualRegs(04)]
+000b0ba0,Mst429_encodeStage,stage -> 4-unit register image
+000b1720,Mst429_encodeTime,time/event register code
+000b27a4,MTB411_ctor,timebase regs at 0x23430000 | time base regs at 0x23430000
+000b3940,MTB411_LatchTimestamp,LTS then TShi/TSlo
+000b39b0,MTB411_SetPrePost,PE=pre-1 PO=post-2
+000b3bc0,MTB411_clear,CLR strobe | CLR=0 [alt: MTB411_Clear(04)]
+000b3ca4,MTB411_start,SS bit0=1 [alt: MTB411_Start(04)]
+000b3d04,MTB411_Stop,SS bit0=0
+000b3d60,MTB411_read_trigger_times,IT/RT/TShi/TSlo readback | TShi TSlo IT RT after RAMPSP=0 [alt: MTB411_ReadTriggerTime(04)]
+000b3e60,MTB411_SetFD,MTB divider M-1
+000b4010,MTB411_SetCalDivider,DV from table b42d8 | cal freq code table 0xb42d8 [alt: Mtb411_setCalFreq(03)]
+000b4088,MTB411_InitRegNames,static init of register names
+000b4284,MTB411_RegOffsetTable,data: register offsets
+000b42d8,MTB411_DvTable,data: 3e 3a 38 2e 2a 28 1e 1a 18 0e 0a 08
+000b45d4,MTC428_HmmAddrSelect,channel mask | MAM
+000b4b84,MTC428_ctor,transfer controller regs at 0x23490000 | transfer controller at 0x23490000 | controller registers and revision
+000b51cc,MTC428_reset,RST_cmd 0x0F then 0x00 | RST cmd bits pulsed [alt: MTC428_Reset(04)]
+000b52d8,MTC428_wait_not_busy,unbounded spin on 0x23490004 busy bit | wait scan cntr bit15 clear [alt: MTC428_WaitScanDone(04)]
+000b5394,MTC428_is_ready,mode_r bit3 with 100ms retry | mode bit3 [alt: MTC428_IsReady(04)]
+000b5428,MTC428_set_mode,write mode bits5:4 | mode bits 5:4 [alt: MTC428_SetTransferMode(04)]
+000b5530,MTC428_start_scan,write 14-bit scan count and busy-wait | scan cntr = word count [alt: MTC428_StartScan(04)]
+000b5614,MTC428_get_revision,rev_no nibbles
+000b5e38,TrigThresholdModels_ctor,16 threshold models per source | 16 curves tc trig/vali DC/HL/AC/LFR -/+ per source [alt: ThreshCurveSet_ctor(03)]
+000b6024,ThreshCurveSet_get,curve by type/curveIdx/edge
+000b604c,ThreshCurveSet_getForCoupling,curve by type/coupling/edge
+000b60c0,TrigThresholdModels_loadExtFactory,EXT factory threshold cal | EXT curves from factory record [alt: ThreshCurveSet_loadExtFactory(03)]
+000b61d4,TcCtrlField_ctor,TC ctrl X 16-bit field
+000b630c,TrigCtrl_dump,"MTR control bit meanings | MTR CONTROL REG bit decoder | MTR CONTROL REG bit description [alt: MtrCtrlReg_dump(03), TcCtrl_dump(05)]"
+000b6654,MtrCtrlReg_filterSettleTime,TcFilterHlrTime / TcFilterAcTime
+000b67dc,TrigCtrl_ctor,"TC_ctrl A..E on 0x34414000 | 5 HTR420 control words at 0x34414000 | TC ctrl registers for 5 sources at 0x34414000 [alt: MtrCtrlRegs_ctor(03), TcCtrlChain_ctor(05)]"
+000b689c,TrigCtrl_shift_out,"80-bit serial write | 80-bit HTR420 chain A..E | shift 80-bit MTR control word [alt: MtrCtrlRegs_write(03), TcCtrlChain_send(05)]"
+000b6958,TrigSource_ctor,per-source HTR420 + trig/vali DACs + threshold models | per-source: MTR ctrl reg + trig/vali level DACs + curve set [alt: TriggerSource_ctor(03)]
+000b6a40,TrigSource_configure,HTR420 word and thresholds from TcSetup | program MTR ctrl bits and threshold DACs from levels [alt: TriggerSource_apply(03)]
+000b6d34,TrigSource_setThreshold,level (div) to DAC code via model | level(div)->DAC code via calibration curves and write DAC [alt: TriggerSource_setLevel(03)]
+000b6ed0,TrigSource_flush,write TC ctrl and both DACs
+000b6f48,TcCtrl_setLinOn,LINON bit
+000b7028,TriggerSource_nextCalPair,select comparator/curve pair for calibration
+000b721c,TrigSource_hysteresis,measured hysteresis (pos-neg model) | curve+(mid)-curve-(mid) [alt: TriggerSource_getHysteresis(03)]
+000b72c4,TrigSource_unusedCode,max DAC code for unused comparator | 2^bits-1 of trig DAC [alt: TriggerSource_maxCode(03)]
+000b72f4,TriggerSource_writeCalCode,write code to DAC of type being calibrated
+000b7380,TriggerSource_writeDacSettle,DAC write + settle wait + refresh
+000b7790,HA_AcqSequencer_ctor,mulseg
+000b7980,MulSeg_IsDone,done flag poll
+000b7cac,MulSeg_CalcPrePostBlocks,ceil division into 64*C blocks
+000b7e14,MulSeg_SetupExtClock,external clock path
+000b8108,MulSeg_SetupAcquisition,pre/post blocks and timebase program
+000b8448,acq_irq1_isr,"IRQ level 1 handler: acquisition done -> b8bf0 | _ITMB interrupt handler | IRQ level 1 handler [alt: AcqSeq_Isr(02), ISR_Timebase_L6(04)]"
+000b8478,ISR_SeqFast_L6,assembly fast-sequence handler
+000b84c0,acq_arm,"install level-1 ISR and start acquisition | arm MAMs install L6 ISR | installs IRQ level1 acquisition handlers [alt: AcqSeq_Arm(02), MulSeg_StartAcquisition(04)]"
+000b88e8,MulSeg_StopAcquisition,HA_MULTI_SEGMENT::StopAcquisition
+000b8bf0,acq_done_dispatch,end-of-acquisition processing by mode | ISR dispatch by mode [alt: MulSeg_OnTrigger(04)]
+000b8d4c,MulSeg_SegmentDone,read trigger record step segment
+000b8e9c,MulSeg_BuildSeqScripts,precomputed register scripts
+000b8fcc,MulSeg_SeqFastNext,fast sequence next segment
+000b9190,MulSeg_Readout,readout dispatcher
+000b9ddc,NCO_calc_word,2^32*f/fclk
+000b9ec0,NCO_AD9850_ctor,0x3441BC00 | AD9850 DDS at 0x3441BC00 (_TRCAL) [alt: Ad9850Nco_ctor(03)]
+000ba070,NCO_AD9850_load,40-bit LSB-first load + FQ_UD | 40-bit LSB-first DDS word write [alt: Ad9850Nco_write(03)]
+000ba128,Ad9850Nco_dump,NCO diagnostic dump
+000ba504,CalibratedWriteReg_ctor,write reg with float min/max/scale/offset | DAC(Vmin Vmax k c nbits name) vt 0xba9fc [alt: Dac_ctor(03)]
+000ba578,Dac_maxCode,2^nbits-1
+000ba604,Dac_codeToVolts,nominal code to volts | V=code*(Vmax-Vmin)/maxcode+Vmin [alt: Dac_codeToVolt(03)]
+000ba688,Dac_effectiveVolt,V*k+c
+000ba6c4,Dac_voltToCode,inverse of codeToVolt
+000ba7b8,Dac_dump,diagnostic dump of DAC object
+000bab58,TempMonitor_ctor,overheat thresholds
+000bac9c,TempMonitor_Poll,read T warn beep shutdown
+000baf4c,TempMonitor_BootCheck,last power-off by overheating message
+000bb55c,AcqParallelMap_ctor,"parallel base table 0x23xx/0x28xx (DAT_00305b24) | board base table 0x28000000 BUFFER_MEM / 0x2300_0000-0x234B_0000 chips | parallel acq chip-select bases 0x2300xxxx-0x234Bxxxx | 0x23xx0000 peripheral address table | acq parallel window map 0x23xxxxxx/0x28000000 [alt: AcqBoardAddrs_ctor(04), HA_AddrMap_ctor(02), ParWindowTable_ctor(05), SmallPeriphMap_ctor(03)]"
+000bb5dc,acq_bufmem_ch_addr,"0x28000000+ch*0x800000 | 0x28000000 + ch*0x800000 [alt: AcqBoardAddrs_BufferMemCh(04), HA_Addr_BufferMem(02)]"
+000bb5f0,AcqBoardAddrs_BufferMemBase,returns 0x28000000
+000bb5f8,AcqBoardAddrs_BufferMemSize,returns 0x400000 (4 MB per channel)
+000bb66c,AcqBoardAddrs_MST429,0x23420000 | returns MST429 base 0x23420000 [alt: ParWindow_mst429(05)]
+000bb674,AcqBoardAddrs_MTB411,0x23430000
+000bb67c,AcqBoardAddrs_MCG426,0x23440000
+000bb68c,AcqBoardAddrs_CcBeep,0x23460000 cal/beep register | map+0x24 0x23460000 [alt: HA_Addr_CalOscBeep(02)]
+000bb694,acqbus_mda430_addr,"MDA430 per-channel base | 0x234a0000 | 0x8000>>ch | map+0x28 per channel [alt: AcqBoardAddrs_MDA430Ch(04), HA_Addr_MDA430(02)]"
+000bb6f4,AcqBoardAddrs_MDA430All,0x234a0000 | 0xF000 broadcast
+000bb700,acqbus_mnx427_addr,"MNX427 per-channel base | 0x23480000 | 0x8000>>ch | map+0x2c per channel [alt: AcqBoardAddrs_MNX427Ch(04), HA_Addr_MNX427(02)]"
+000bb760,AcqBoardAddrs_MNX427All,0x23480000 | 0xF000 broadcast
+000bb76c,acq_mam_regaddr,"0x23000000|0x8000>>ch|0x800>>hmm|mam<<5 | 0x23000000 | 0x8000>>ch | 0x800>>mam | sub<<5 | 0x23000000|ch|path|chip [alt: AcqBoardAddrs_MAM(04), HA_Addr_MAM(02)]"
+000bb818,acqbus_mam_wa_addr,MAM broadcast(wa) address | broadcast MAM register set (mam wa a..d) [alt: AcqBoardAddrs_MAMWriteAll(04)]
+000bb86c,AcqBoardAddrs_MAMAlt,MAM address | 0x30000
+000bb894,AcqBoardAddrs_MTC428,0x23490000 | map+0x30 0x23490000 [alt: HA_Addr_MTC428(02)]
+000bb89c,hw_par_i2c_alt,"returns 0x23410000 (I2C base for board type 0x0b) | 0x23410000 PCF8584-style I2C controllers | 0x23410000 [alt: AcqBoardAddrs_I2C(04), HA_Addr_I2C(02)]"
+000bbd00,CalProvecElem_ctor,{control; vtbl; register}
+000bbe1c,CalProvec_ctor,vector of up to 16 control elements
+000bbf10,CalProvec_AllIterNext,iterate all controls; true while points remain
+000bc310,CalProvec_CommitAll,commit workpoints of all controls
+000bc548,CalProvec_AnyNeedsRecal,any curve temperature-stale
+000bc728,CalProvec_ServoStepAll,servo all workpoints; true when all converged
+000bc90c,CalProvec_ApplyIterCodes,load current point code of each control
+000bcbcc,CalProvec_Print,effects/codes dump
+000bcdd0,Readout_Segments,segment readout
+000bd1e4,Readout_RIS,RIS readout and completeness check
+000be0c8,RIS_BinTrigger,assign sweep to RIS bin
+000be784,Roll_CopyData,roll mode CPU copy to ring buffers
+000bec98,Seg_ComputeStartAddr,segment start addresses in MAM
+000bf248,Seg_TriggerTimePs,trigger time to ps
+000bf894,Timebase_setOddPathDelayPs,DAT_00309a28 = delay*1e12 (ps)
+000bfec8,hw_ser_SDRPJ,0x34406000
+000bfed4,hw_ser_SDRPS,0x34405000
+000bfee0,hw_ser_SDRAD,0x34400000
+000bfee8,hw_ser_OVHAMOR,0x34401000
+000bfef4,hw_ser_OVFEOR,0x34400000
+000bfefc,hw_ser_SDROV,0x34404000
+000bff08,hw_ser_MSTVAL,0x34401000
+000bff14,hw_ser_MSTTR,0x34403000
+000bff20,hw_ser_TRFE_E,0x34414000
+000bff2c,hw_ser_TRTV_E,0x34415000
+000bff38,hw_ser_TRSY,0x34416000
+000bff44,hw_ser_TRPRG,0x34417000
+000bff50,hw_ser_WDOGINT,0x34402000
+000bff5c,hw_ser_TRAD,0x34418000
+000bff68,hw_ser_TRSY_2,0x34416000 (HSY425)
+000bff74,hw_ser_TRCAL,0x3441BC00 (NCO)
+000bff80,hw_ser_TRFE_ch,0x34410000+ch*0x1000
+000bffd0,hw_ser_TRAD_ch,0x34408000+ch*0x1000
+000c0024,hw_ser_TRAD_pair,ch0/1->0x34419000 ch2/3->0x3441A000
+000c0078,hw_ser_TRDAC,"0/1->0x3441B000 2/3->0x3441B400 4->0x3441B800 | 0x3441B000/B400/B800 by index | 0x3441B000/B400/B800 by channel index [alt: DacChipBase(05), getTrDacBase(03)]"
+000c00e8,hw_ser_TRDAC_E,0x3441B800
+000c017c,InputSelHsy_ctor,input select with HSY425 | alternate board variant digitizerInSel [alt: FDigitizerInSel_ctor(04)]
+000c0258,InputSel_configure,mode->HSY path+digitizerInSel
+000c0624,InputSel_ctor,input select without HSY | serial reg 0x34418000 (0x66/0xA5) [alt: DigitizerInSel_ctor(04)]
+000c0c90,Timebase_ctor,MCG426 + MTB411 wrapper | MCG426 MTB411 [alt: HA_Timebase_ctor(02)]
+000c1064,Timebase_BlockSize,64*C samples per MTB count
+000c10f8,Timebase_DigitizerLatency,table a3214
+000c112c,Timebase_QuantizePeriod,1-2-4 / 1-2-4-5 grid
+000c1270,Timebase_Program,full timebase setup (vtbl+0x34)
+000c13cc,Timebase_CheckPeriod,ratio ENPP ADC-speed checks
+000c15f0,Timebase_StartAcquisition,MTB clear/start + MCG start | CLR MC then MTB SS MCG SS
+000c16e4,Timebase_Rearm,MTB SS and MCG SS
+000c17a0,Timebase_StopAcquisition,MCG SS=0
+000c1908,Timebase_Clear,MTB CLR=0 MCG MC=0
+000c19b4,Timebase_QueueStart,start via register script
+000c1a14,Timebase_ReadTriggerTime,TDC readout
+000c1dd0,HaTrigger_ctor,"trigger system (sources TV MST429) | trigger controller (sources/MTR/MST429) vtable 0xc2eac | MST429 TC TV ext [alt: HA_Trigger_ctor(02), TriggerSystem_ctor(03)]"
+000c2100,HaTrigger_setTvSource,LINON on TV source
+000c21e4,TriggerSystem_getTriggerDelay,total trigger delay = ps const + setup + factory - measured TPD
+000c22b0,TriggerSystem_setMeasuredTPD,store measured propagation delay at +0xc0
+000c22f8,TriggerSystem_nextCalPair,iterate (source;type) curve pairs to calibrate
+000c24e0,TriggerSystem_getHysteresis,hysteresis of source/type in div
+000c254c,TriggerSystem_readComparator,wait settle and read MST429 MSTVAL bit
+000c2590,TriggerSystem_canCalibrate,source exists and is internal (not EXT)
+000c25e8,HaTrigger_flush,flush sources TV MST | refresh all trigger DACs and registers [alt: TriggerSystem_refresh(03)]
+000c26b0,HaTrigger_apply,full trigger configuration sequence | program trigger hardware from acquisition setup [alt: TriggerSystem_applySetup(03)]
+000c29c8,TriggerSystem_enterCalMode,MST429 CAL mode for current source/type and apply
+000c2a60,TriggerSystem_loadFactoryDelays,load per-source trig/vali prop delays and EXT attenuation from factory records
+000c2c84,TriggerSystem_writeThreshCodeAll,write threshold code to CH1..4 sources
+000c44c8,HaTest_SetupMenu,histogram-to-waveform tool
+000c526c,Temp_ctor,warm-up offset 100 removed after 20 min timer
+000c52f8,Temperature_Read,monitor channel 2 + warm-up offset
+000c5340,Temperature_Changed,cur!=prev
+000c54bc,TcSetup_setUse,comparator use mode
+000c55f4,TcSetup_fromUser,coupling slope levels per source
+000c594c,ExtSetup_fromUser,EXT/10 and 50 ohm flags
+000c5a20,MstStage_ctor,stage with mode id and timers
+000c5b64,MstStage_setTimer,timer slot type and value
+000c5df4,TrigLimits_classify,none/lt/gt/window in/out
+000c60e8,MstProgram_fromUser,user trigger type -> MST429 mode/stages
+000c6cb8,TrigXlate_ctor,user trigger -> TcSetup/EXT/MST program
+000c6fec,TrigXlate_fill,fill translation from user settings
+000c71d8,TriggerTypeNames_init,trigger type name strings
+000c7b88,Mst429DelayCal_ctor,Kst delay model per unit
+000c8240,TvExtReg_ctor,trig TV Ext 8-bit reg at 0x34415000
+000c8374,TvExtReg_setExt,DIVDIS and T50EN
+000c83d8,TvExtReg_setTv,MA/MB select and TVINV
+000c84e0,HaChannels_ctor,"4 channel front-end objects + digitizer | 4-channel FE+DI container with DI delay/gain/offset and FE gain provecs | digitizer DI/FE provec digitizerInSel [alt: Digitizers_ctor(03), HA_Digitizer_ctor(02)]"
+000c94d4,Digitizers_SetStimulus,per-channel stimulus (adc16) -> FE offset
+000c95cc,Digitizers_StimulusToVolts,per channel conversion
+000c9820,Digitizers_BuildDiGainProvec,vtbl+0x24
+000c9944,Digitizers_BuildDiOffsetProvec,vtbl+0x28
+000c9a68,Digitizers_BuildDiDelayProvec,vtbl+0x2c
+000c9bbc,Digitizers_BuildFeGainProvec,vtbl+0x30
+000cad64,settle_time_max,settle=max(settle;t)
+000ccea0,AcqFsm_Task,acquisition FSM (STOPPED AUTO NORMAL SINGLE)
+000cd5bc,AcqFsm_PublishWaveforms,readout then ACQ_WAVEFORMS_UPDATED
+000cd734,AcqFsm_Start,fsm start | acquisition FSM start: calls CalMgr_RunAutoCal before every acquisition
+000cd898,AcqFsm_AutoSetupAcquire,AutoSetup acquisition with FEGO cal and timeout
+000cd9c8,AcqFsm_CalAcquireWait,FEGO cal + acquisition waiting for completion (probe zero)
+000cdd50,AcqFsm_StopForCal,stop/reset acquisition before manual calibration
+000cde20,AcqFsm_ForceCalibration,stop acquisition then forced full calibration; returns HW error count
+000cde6c,AcqFsm_ArmCalKnobTimer,forward to CalMgr_ArmKnobTimer
+000cde90,AcqFsm_CalStatusReport,forward to CalMgr_StatusReport
+000ce140,Acq_AutoTimeout,AUTO timeout computation
+000d079c,WAHoriz_UpdateRollMode,roll if >=5 s record and >=10 us/pt
+000d0990,WAHoriz_ComputeSamplePeriod,10*tdiv/N quantised
+000d0b70,WAHoriz_FitTimeAndPoints,memory fit and RIS bins
+000d15cc,WA_ApplyHorizontal,calls MulSeg setup
+000d28cc,Acq_MeasureItemMeans,per-item mean/sigma of acquired record
+000d6b60,probe_wd_poll,timer (30000) poll Ser_OVFEOR bit then Ser_SDROV | poll OVFEOR then SDROV every 30000 ticks [alt: Overload_poll(05)]
+000d6c20,probe_wd_irq_treat,decode Ser_SDROV bits (overload/I2C int) | SDROV high-byte probe/I2C events [alt: ProbeWatchdog_handle(05)]
+000d6cdc,Overload_channel_trip,per-channel overload handling | switch overloaded channel to DC1M / EXT overload msg [alt: Overload_handle(05)]
+000d7074,ser_SDROV_init,create Ser_SDROV 16-bit serial read reg at 0x34404000 | Ser_SDROV 0x34404000 [alt: ser_sdrov_static_ctor(02)]
+000d9740,ProbeCalVdiv_ctor,V/div enum parameter for probe zero cal
+000d9808,ProbeZeroCal_ctor,probe zero-cal base: adc16 limit/ProbeCalTdiv/ProbeCalVdiv params
+000d9edc,ProbeZeroCal_Menu,menu Cal Tdiv/Cal Vdiv/AUTO ZERO
+000d9fcc,ProbeZeroCal_Start,check current/ADP probe present and run its zero cal
+000da3b4,ProbeZeroCal_SaveRestore,save/restore probe state around zero cal
+000da428,ProbeZeroCal_Servo,servo probe offset until adc16 error within limit (30 iter slow/fast)
+000daacc,ProbeZeroCal_Measure,set probe offset acquire return mean*256 (adc16)
+000dde0c,Menu_AutoBalance,AUTOBALANCE menu page for differential probes
+000de7cc,Menu_AutoBalance2,AUTOBALANCE menu page variant
+000e1d78,ProbeInputs_ctor,create probe input objects PR1..4/PRExt/PRCal
+000e399c,i2c_prom_program_verify,write 8-byte pages and verify 256B
+000e3abc,ProbeEeprom_ReadRecord,read ProBus probe i2c EEPROM TLV record
+000e3c60,ProbeEeprom_WriteRecord,write ProBus probe i2c EEPROM record (32-byte pages)
+000f7400,AcalFlag_InitOn,init: ACAL flag = 1
+000f7488,Menu_AutoRecalibration,menu item Automatic Recalibration On/Off
+000f74cc,Menu_JitterCal,menu item Jitter Cal On/Off
+000f7550,Cmd_ACAL,remote ACAL/AUTO_CALIBRATE set/query DAT_003a9f20
+000f7614,Cmd_StarCAL_Query,remote *CAL? forced calibration returns error count
+000f7694,Cmd_CL_CAL_Query,remote $$CL_CAL? stub returns 0
+000f8404,NamedObj_ctor,base named object (String name at +0)
+000f862c,HwObj_ctor,base object with name (vtable 0xfb0ec)
+000f87b8,Reg8Shadow_ctor,write-only byte register with shadow
+000f8870,Reg8_WriteDirect,stb value + update shadow
+000f88e8,Reg8_FlushShadow,stb shadow to hardware
+000f892c,Reg8Direct_ctor,direct byte R/W register
+000f8a30,Reg16Direct_ctor,direct 16-bit R/W register
+000f8b34,Reg32Direct_ctor,direct 32-bit register
+000f8c38,RegField_ctor,bit-field (pos;width;name) of a register | (reg shift width name) [alt: BitField_ctor(04)]
+000f8d80,RegField_get,extract field from register request | get bitfield from register [alt: BitField_Get(04)]
+000f8ddc,RegField_set,insert field into register request | set bitfield in shadow [alt: BitField_Set(04)]
+000f8e60,MC_REG_ctor,"generic hardware register base: width/request/manual/loaded; global sorted list | base class of serial register fields (width/shift/mask/value cache) | MC_REG register-field base ctor (nbits shift mask new/loaded values) [alt: McReg_ctor(03), SerField_ctor(05)]"
+000f8f50,MC_REG_dtor,unlink from global register list
+000f9010,MC_REG_list_head,return DAT_0030ab80
+000f901c,MC_REG_find_by_name,search global register list by name
+000f90c0,MC_REG_list_insert,insert register into name-sorted list DAT_0030ab80
+000f9230,MC_REG_print_header,Hardware register / request / manual / loaded / address | Hardware register request manual loaded address [alt: HwReg_FormatDumpLine(02)]
+000f92d4,MC_REG_get_loaded,"loaded >> shift | read back last written value | loaded value = word@0x1c >> shift [alt: McReg_getValue(03), SerField_getWritten(05)]"
+000f92f4,MC_REG_set_request,"request = (v << shift) & mask | set new field value (left aligned) | set new value field [alt: McReg_setValue(03), SerField_set(05)]"
+000f931c,MC_REG_set_manual_raw,manual = v & mask; manual flag = 1
+000f9334,MC_REG_set_manual,manual = v << shift
+000f9370,MC_REG_effective_to_loaded,loaded = effective value (no hw access)
+000f93ac,MC_REG_effective_ptr,&manual if manual flag else &request
+000f93e8,MC_REG_reload_all,iterate all registers: clear manual / refresh to hardware
+000f94dc,MC_REG_for_each,call a vtable slot for each register in global list
+000f96c0,WrReg_ctor,write-register base (vtable 0xfb1e4) | commit-on-change register base [alt: RegCommit_base_ctor(04)]
+000f97b0,RegCommit_Commit,vtable +0x38 commit
+000f97e8,WrReg_load,"write to hardware if value changed or forced (calls vslot 0x44) | write only if value changed or forced | write-if-changed then vt+0x44 send | write if changed: settle + vt+0x44 hardware write [alt: McReg_update(03), RegCommit_CommitIfChanged(04), SerField_update(05)]"
+000f988c,WrReg_needs_update,returns 1 if load would write
+000f98ec,WrReg_set_and_load,set request and force load
+000f9930,WrReg_print,debug print line of write register
+000f9a58,SerWrReg_ctor,serial write register (dev base at +0x34)
+000f9b18,SerWrReg_hw_write,ser_shift(base;1;0x3A;&loaded;(width+7)&~7) | generic field send mode1 flags 0x3a [alt: SerField_sendGeneric(05)]
+000f9b64,SerDac8x8_ctor,serial 8-bit value with 3-bit sub-address (16-bit frame)
+000f9c44,SerDac8x8_hw_write,frame [sub][value] 16 bits flags 0x3A
+000f9c8c,SerDac16x8_ctor,serial 8-bit value with 4-bit sub-address
+000f9d6c,SerDac16x8_hw_write,frame [sub][value] 16 bits flags 0x3A
+000f9db4,ParWrReg8_ctor,parallel 8-bit write register | 8-bit commit register [alt: RegCommit8_ctor(04)]
+000f9e90,ParWrReg8_hw_write,stb loaded>>24 | stb shadow byte [alt: RegCommit8_HwWrite(04)]
+000f9ea4,ParWrRegN8_ctor,parallel n-byte write register (1..4 bytes) | n-byte register written MSB first [alt: RegCommitNByte_ctor(04)]
+000f9f78,ParWrRegN8_hw_write,n x stbu to consecutive addresses | consecutive byte stores MSB first [alt: RegCommitNByte_HwWrite(04)]
+000f9fac,ParWrRegB_ctor,parallel 8-bit write register (variant)
+000fa06c,ParWrRegB_hw_write,stb
+000fa07c,ParWrRegN16_ctor,parallel n-halfword write register | n-halfword register [alt: RegCommitNHalf_ctor(04)]
+000fa150,ParWrRegN16_hw_write,n x sthu | sth loop [alt: RegCommitNHalf_HwWrite(04)]
+000fa184,ParWrReg16_ctor,parallel 16-bit write register
+000fa244,ParWrReg16_hw_write,sth
+000fa254,RdReg_ctor,read-only register base (vtable 0xfb46c)
+000fa3d8,RdReg_refresh,loaded = hw_read() << shift
+000fa43c,ParRdReg8_ctor,parallel 8-bit read register | lbz read register [alt: RegRead8_ctor(04)]
+000fa4f4,RegRead8_Read,read byte and latch
+000fa514,ParRdReg8_hw_read,lbz
+000fa520,ParRdReg16_ctor,parallel 16-bit read register | lhz read register [alt: RegRead16_ctor(04)]
+000fa5f8,ParRdReg16_hw_read,lhz
+000fa604,ParRdReg32_ctor,parallel 32-bit read register | lwz read register [alt: RegRead32_ctor(04)]
+000fa6d8,ParRdReg32_hw_read,lwz
+000fa6e4,ParRdReg2x16_ctor,32-bit read as two halfwords
+000fa7e8,ParRdReg2x16_hw_read,lhz a<<16 + lhz a+2
+000fa804,SerRdReg_ctor,serial read register base (addr at +0x30)
+000fa8c8,SerRdBit_ctor,1-bit serial status (8 clocks; bit7) | 1-bit status register ctor (bit7) [alt: SerBitMSB_ctor(05)]
+000fa9fc,SerRdBit_hw_read,"ser_shift(base;0;0x39;buf;8)>>7 | read status bit7 | 8-bit serial read MSB (MST429 status) [alt: SerBitMSB_read(05), SerialStatusBit_read(03)]"
+000faa48,MuxRdBit_ctor,1-bit status read by single lbz of serial mux (no clock) | 1-bit status register ctor (OVFEOR fe9615) [alt: SerBit_ctor(05)]
+000fab7c,MuxRdBit_hw_read,lbz base; bit 7
+000fab94,SerRdReg8_ctor,"8-bit serial read register (Ser_*) | Ser_* bit-serial 8-bit register | Ser_* 8-bit serial read register ctor | 8-bit bit-serial register object [alt: SerReg8_ctor(04), SerReg8_ctor(05), SerReg_ctor(02)]"
+000fac40,SerReg_Read,read and cache value
+000facc0,SerRdReg8_hw_read,ser_shift(base;0;0x39;buf;8) | read 8 bits from serial register [alt: SerReg8_read(05)]
+000fad00,SerRdReg16_ctor,16-bit serial read register
+000fadac,SerReg_readUpdate,read register and cache value
+000fae2c,SerRdReg16_hw_read,ser_shift(base;0;0x39;buf;16) | read 16 bits (SDROV) [alt: SerReg16_read(05)]
+000fae6c,I2cWrReg_ctor,register written through I2C (FUN_000e37e4)
+000faf3c,I2cWrReg_hw_write,FUN_000e37e4(bus;dev;value)
+000faf7c,I2cRdReg_ctor,8-bit register read through I2C (FUN_000e386c)
+000fb044,I2cRdReg_hw_read,FUN_000e386c(bus;dev)
+000fbbdc,OverheatRecord_get,persistent overheat counter object
+000fc9a8,buzzer_set,CALOSC_BEEP _BUZZ bit
+000fca2c,beep_ms,buzzer on for n us via CALOSC_BEEP bit2
+000fcc58,wa_cal_pulse,pulse CAL BNC (mode 5 then 4)
+000fd668,calBncUserModeToHw,map user CAL BNC mode to _CALBNC code
+000ff618,DbgFlags_ctor,creates CalTraces/WA_DbgReadMsg/FSM log debug flags
+00102fac,Channel_isDisabledByCombine,disabled by 2ch/1ch combine mode
+0010386c,HorizTdivParam_ctor,tdiv index into table 1055e8
+0010523c,MsizTable,data: record lengths 5..100M
+001055e8,TdivTable,data: doubles 1e-12..1e4 1-2-5
+00105bf4,i2c_start_addr,send START + slave address | start+address with retries | select bus and send address [alt: i2c_start(03)]
+00105cc0,i2c_wait_bus_free,poll S1 bit0
+00105d30,i2c_wait_pin,poll S1 bit7 (PIN)
+00105db0,i2c_read_byte,read data byte from S0
+00105e68,i2c_write_byte,write S0 and check ACK
+00105ef8,i2c_pcd8584_ctrl,"write S1 control (0xC5 start;0xC4;0xC3 stop;0xC1;0xC0) | S1 control codes C5 C4 C3 C1 | write S1 control (start/stop/ack) [alt: i2c_setControl(03), pcd8584_ctrl(02)]"
+00105f44,i2c_pcd8584_init,"PCD8584 init: S1=0x80;S0=0x55;S1=0xA0;S0=0x18 | PCD8584 init | S1=80 S0=55 S1=A0 S2=18 S1=C1 [alt: i2c_init(03), pcd8584_init(02)]"
+00106008,i2c_read,I2C read transaction | word address then repeated-start read | read n bytes
+00106158,i2c_write,I2C write transaction | address + data write | write n bytes
+00106704,i2c_init,"select I2C base and init controller | choose base and init | PCD8584 init and presence [alt: i2c_detect(02), i2c_open(03)]"
+00106900,Model_BuildName,LC58x/LC684/DDA name + mem config checks
+00107014,model_flags_struct,returns 0x30b630 model flag struct
+00107410,props_reset,clear 22 acquisition properties
+001076d0,Prop_SetInt,set integer property
+00107720,Prop_SetStr,set string property
+00107888,AcqPanel_ctor,vtable 0x1086e8
+001079ec,AcqPanel_Identify,detect acq board build HA tree set properties
+00107c80,AcqPanel_Init,calibration/DSP objects and service menus
+00107d44,AcqPanel_Start,start temperature monitor / overheat message
+0010843c,AcqPanel_Beep,beep if identified (calls fca2c)
+001085f4,acqpanel_static_ctor,construct property object 0x30b868
+0010ec60,TempMon_get,averaged monitor reading | I2C watchdog ADC channel read [alt: wdog_adc_read(02)]
+0010ecc8,TempMon_init,create two temperature monitors + timer | temperature monitors (I2C or ser 0x34417000) [alt: TempMon_Init(02)]
+0010f1cc,ser_TRPRG_exchange,"8-bit exchange (dir 2) on 0x34417000 | exchange read on 0x34417000 | ser 0x34417000 8-bit channel read [alt: TempMonitor_read(05), TempSrc_serRead(03)]"
+0010f5f0,TempMon_average,moving average and convert
+0011a0dc,Channel_reportDisabled,Channel %s disabled message
+0011e918,wdadc_read,watchdog ADC (ADC0858) serial read via 0x34417000 | probe/temperature ADC read via 0x34417000 [alt: WdAdc_read(05)]
+0011e9f8,wdadc_write,watchdog ADC serial command write via 0x34417000 | probe/temperature ADC write via 0x34417000 [alt: WdAdc_write(05)]
+0011eae0,wdadc_wait_eoc,"poll 0x34402000 (Ser_WDOGINT) for ADC EOC; 400 tries | poll Ser_WDOGINT 0x34402000 | poll EOC at 0x34402000 [alt: WdAdc_waitEoc(05), wa_watchdog_adc_waitEOC(03)]"
+0011ec20,wdadc_scan_all,read all ADC channels | init and read all channels [alt: WdAdc_init(05)]
+0011ef8c,ProbeSense_classify,PRG voltage -> probe code 0..15
+0011f028,wdadc_read_channel,convert one channel (cmd 0xA0|ch<<1) | read PRG channel 8-bit [alt: WdAdc_readChannel(05)]
+0011f12c,probus_power_monitor,ProBus probe power overload handling | probe arrival / ProBus power overload [alt: ProbeSense_event(05)]
+001200c4,Fp_SendInit,send 81 5A 0D
+001200f0,Fp_Restart,send 81 53 06; expect 5F reply
+0012019c,fp_ser_read,front-panel uC serial read 0x3440E000 with 0x34700000 bit7 handshake | 68HC05 rx with 0x34700000 bit7 handshake [alt: Fp_RecvBytes(02)]
+00120338,fp_ser_write,front-panel uC serial write 0x3440E000 | 68HC05 tx [alt: Fp_SendBytes(02)]
+0012059c,gpib_present,bus-probe 0x343000c0
+00120890,bus_delay_a,delay loop of N watchdog writes (0x34800000)
+00121a04,bus_delay_b,delay loop of N watchdog writes (0x34800000)
+00122af4,int_printer_present,probe 0x34540000 bit3
+00122b4c,centronics_present,probe 0x34580000 and 0x34500000 bit4
+0012407c,rs232_present,bus-probe 0x34300080
+00125e68,pcmcia_hdd_present,probe 0x34300200 write 0x34300240
+00149268,JTA_CalcCableDeskew,measure C-C skew via PACU SKEW and store into CO_Deskew_n
+001845a8,ExtDbg_Enter,Extended Debugger for PowerPC on RS232
+001846c4,ExtDbg_CommandLoop,Extended Debugger parser
+00184d3c,ExtDbg_Dispatch,two-letter command dispatcher
+00185214,ExtDbg_ProbeAddress,EP bus probe
+00185e74,ExtDbg_MemTest32Acq,MT.x incl acq memory 0x22000000
+001865e8,ExtDbg_MemTestBWL,MT/MX byte/word/long test
+00187008,ExtDbg_MemTest16,M0-M4/MA 16-bit pattern test
+001874c4,ExtDbg_MemTestIndirect,MM address/data-port memory test
+001887fc,Flash_UpdateFromImage,28F008 erase/program with Vpp
+00188bb4,ExtDbg_NvlTestReport,MN command
+00188ea0,NvramTest_Run,Ramp/Random/AltBits/AltBytes/Sliding1 on 0x34600000
+0018ea24,dbg_ser_shift,debug-port variant of the serial shifter (used by debug macro interpreter 0x18c440)
+00190130,SelfTest_RegisterCmd,$$DB_SELF_TEST
+001901a4,SelfTest_Menu,SELF TEST random-event soak menu
+001903e4,SelfTest_InjectRandomEvent,random front-panel events
+00191a1c,Fp_RemoteCfg,55 message: GPIB addr and RS232 cfg
+00192b50,ser_shift,"bit-serial engine: one bit per access at dev+0x100 (D7); strobes dev+0x200 / 0x3440F000; watchdog write 0x34800000 per bit | bit-serial access data addr+0x100 strobe addr+0x200 end 0x3440f000 | bit-serial bus driver: base/mode(0 rd 1 wr 2 xchg)/flags/buf/nbits | bit-serial read/write via base+0x100 with latch base+0x200 | bit-serial device xfer base+0x100 data base+0x200 select [alt: SerBus_Transfer(02), SerialBus_Transfer(04), SerialShift(03), ser_bus_transfer(05)]"
+00194fb0,CommTest_CheckInput,$$COMM_TEST A-Z pattern check
+0019e9dc,main_loop,system_init then CADALOOPS scheduler loop
+0019ea24,system_init,ordered subsystem initialisation
+0019ecbc,cadaloops_step,acquisition/processing/display state machine
+001ba160,Fp_Poll,30 ms poll; buttons/rotary/heartbeat (5F 0C)
+001ba7b8,Fp_Init,front panel start-up from system_init
+001ba8ac,Fp_RestartReq,FP restart after watchdog
+001ba96c,FpTest_ShowKnobs,knob test
+001bab74,FpTest_ShowKeys,button test
+001c9e2c,SvcTable_Register,10-slot service page table 0x3696e8
+001d1fa8,Options_Init,build option masks (PAL keys probe slot)
+001d255c,ScopeId_Get,crc32(prop7)^7B3F99
+001d280c,Options_ApplyKeys,apply installed option keys
+001d33b0,Option_Set,set present flag in option table 0x31e30c
+001d33f8,Option_Clear,clear present flag
+001d3440,Option_Get,get present flag
+001d3754,option_gal_read,read 8 bytes from option GAL at 0x3440D000+key | read CLExxx PAL 8 bytes at 0x3440D0x0 [alt: OptPal_ReadRaw(02)]
+001d37f0,option_key_check,decode option GAL response | 12 sig nibbles + bits -> option mask [alt: OptPal_DecodeMask(02)]
+001d3978,Option_ApplyMask,apply bitmask to table
+001d3a74,Option_GroupMask,group bitmask
+001da3ec,display_init,VGA/TFT init and display objects
+001dd0c4,Rtc_Init,install RTC fn ptrs; ctrl B0 05; IRQ2 handler
+001dd1f0,rtc_read,68HC68T1 serial read at 0x3440C000 (cmd + data) | 68HC68T1 read at 0x3440C000 [alt: Rtc_Read(02)]
+001dd280,rtc_write,68HC68T1 serial write at 0x3440C000 | 68HC68T1 write addr|0x80 [alt: Rtc_Write(02)]
+001dd3e0,rtc_periodic_isr,IRQ level 2 handler: read RTC status (0x30); call tick hook | periodic IRQ; reads status 0x30 [alt: Rtc_Isr(02)]
+001dd468,Rtc_SetClock,write regs 0x20-0x26
+001dd6a8,Rtc_ReadClock,read regs 0x20-0x26 BCD
+001e0028,log_boot_time,Boot on %d-%b-%Y from RTC
+001e0124,SysMsg_Error,system message with severity
+001e2280,Log_ctor,create named log
+001e246c,Log_Append,append line to named log
+001e271c,ErrMask_Or,OR bits into HA error mask
+001f39c4,bitrev8,reverse bit order of a byte
+001f58d4,FlpyTest_Menu,FLPY TEST page
+001f5e80,HddTest_Run,PCMCIA HDD test
+001faf2c,mass_storage_init_autoexec,floppy/PCMCIA init and AUTOEXEC.DSO
+0025aa88,Power_SendProbeCal,send Cn:PROBE_CAL? for power option autozero
+0026ba1c,CalcCableDeskew2,cable deskew calculation variant
+002761c0,probe_serial_ports,bus-probe RS232 0x34300080 and GPIB 0x343000c0
+00276230,hw_option_probe,probe serial ports printers floppy HDD CPU
+00276258,probe_storage_printers,GP01 0x34540000 CENT 0x34580000 FD01 HD01 0x34300200
+002762c4,set_cpu_option,option CPUP if constant 0x603e
+00276494,Flash_EraseBlocks,0x50/0x20/0xD0/0x70
+002765dc,Flash_ProgramVerify,0x40 program 0x70 poll verify
+002767e8,Serial_ReadFromRtcRam,AAAA hi lo 5555; serial<=99999
+00278d70,Status_SystemPage,system status screen
+0027a5e0,sysparam_init,restore NVRAM block1 params; GPIB/RS232 driver init; 1s saver
+0027a680,sysparam_save_nvram,periodic write-back to 0x34605000
+0027a700,sysparam_restore_nvram,copy 0xF0 bytes from 0x34605000 if signature ok
+0027c4b8,Remote_TST,*TST? reinit only
+0027cdd0,Flash_CheckFamily,FLA signature vs prop 4 FIRMWARE_FAMILY
+00280040,EventStamp_Next,global 64-bit monotonic event stamp counter
+00280150,EventStamp_IsOlder,a.stamp < b.stamp
+00280218,EventStamp_Touch,obj.stamp = new event stamp
+002ed47c,front_led_set,1-bit serial write to 0x3440D000 (front panel LED) | 0x3440D000 bit7 [alt: FpLed_Set(02)]
+002f7cd4,nvram_partition_base,0x34600000/0x34605000/0x34607000 NVRAM partitions | 0:0x34600000 1:0x34605000 2:0x34607000 [alt: nvram_block_addr(02)]
+002f7d18,nvram_partition_size,0x5000/0x2000/0x1000
+002f7d54,FlashKeys_Read,flash sector 0x1F
+002f7db0,FlashKeys_Write,erase+program sector 0x1F with Vpp
+002f7e40,early_hw_init,ack 0x34700000=0x40; DRAM size; debugger checks (jumper/DBENABLE/0x34200000 bit1)
+002f7f94,get_dram_size,RAM 0x144 from boot (default 8MB)
+002f81f4,main,early_hw_init then system_init then main_loop
+002f87f8,exit,run atexit list
+002f9940,crt_clear_bss_and_ctors,memset 0x341b6c..0x3b4cf0; calls static_ctors
+002f99f4,crt_init,clear BSS + static ctors then main
+00302f7c,static_ctors,125 module static initialisers

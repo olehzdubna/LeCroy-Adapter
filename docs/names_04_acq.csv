@@ -1,0 +1,153 @@
+000bb55c,AcqBoardAddrs_ctor,board base table 0x28000000 BUFFER_MEM / 0x2300_0000-0x234B_0000 chips
+000bb5dc,AcqBoardAddrs_BufferMemCh,0x28000000 + ch*0x800000
+000bb5f0,AcqBoardAddrs_BufferMemBase,returns 0x28000000
+000bb5f8,AcqBoardAddrs_BufferMemSize,returns 0x400000 (4 MB per channel)
+000bb66c,AcqBoardAddrs_MST429,0x23420000
+000bb674,AcqBoardAddrs_MTB411,0x23430000
+000bb67c,AcqBoardAddrs_MCG426,0x23440000
+000bb68c,AcqBoardAddrs_CcBeep,0x23460000 cal/beep register
+000bb694,AcqBoardAddrs_MDA430Ch,0x234a0000 | 0x8000>>ch
+000bb6f4,AcqBoardAddrs_MDA430All,0x234a0000 | 0xF000 broadcast
+000bb700,AcqBoardAddrs_MNX427Ch,0x23480000 | 0x8000>>ch
+000bb760,AcqBoardAddrs_MNX427All,0x23480000 | 0xF000 broadcast
+000bb76c,AcqBoardAddrs_MAM,0x23000000 | 0x8000>>ch | 0x800>>mam | sub<<5
+000bb818,AcqBoardAddrs_MAMWriteAll,broadcast MAM register set (mam wa a..d)
+000bb86c,AcqBoardAddrs_MAMAlt,MAM address | 0x30000
+000bb894,AcqBoardAddrs_MTC428,0x23490000
+000bb89c,AcqBoardAddrs_I2C,0x23410000 PCF8584-style I2C controllers
+0008b198,AcqBoard_CheckSignature,MTC428 +7 must read 0x96 (9614-3 board)
+000f87b8,Reg8Shadow_ctor,write-only byte register with shadow
+000f8870,Reg8_WriteDirect,stb value + update shadow
+000f88e8,Reg8_FlushShadow,stb shadow to hardware
+000f892c,Reg8Direct_ctor,direct byte R/W register
+000f8a30,Reg16Direct_ctor,direct 16-bit R/W register
+000f8b34,Reg32Direct_ctor,direct 32-bit register
+000f96c0,RegCommit_base_ctor,commit-on-change register base
+000f97b0,RegCommit_Commit,vtable +0x38 commit
+000f97e8,RegCommit_CommitIfChanged,write only if value changed or forced
+000f9db4,RegCommit8_ctor,8-bit commit register
+000f9e90,RegCommit8_HwWrite,stb shadow byte
+000f9ea4,RegCommitNByte_ctor,n-byte register written MSB first
+000f9f78,RegCommitNByte_HwWrite,consecutive byte stores MSB first
+000fa07c,RegCommitNHalf_ctor,n-halfword register
+000fa150,RegCommitNHalf_HwWrite,sth loop
+000fa43c,RegRead8_ctor,lbz read register
+000fa520,RegRead16_ctor,lhz read register
+000fa604,RegRead32_ctor,lwz read register
+000fa4f4,RegRead8_Read,read byte and latch
+000fab94,SerReg8_ctor,Ser_* bit-serial 8-bit register
+000f8c38,BitField_ctor,(reg shift width name)
+000f8ddc,BitField_Set,set bitfield in shadow
+000f8d80,BitField_Get,get bitfield from register
+0009c3d8,Reg8_QueueWrite,append addr/value to register script
+0009c820,Reg_QueueRead,append read to register script
+0009d314,WriteList_ctor,deferred byte-write list (capacity 1000)
+0009d404,WriteList_Flush,execute deferred writes
+0009d448,RegDualPath8_ctor,immediate or deferred byte register
+0009d638,RegDualPathN_ctor,MTB T1..T4 dual-path register
+0009d0b8,RegScript_ExecReads,run queued reads (size in addr bits 31:30)
+0009d2c8,RegScript_ExecWrites,run queued byte writes
+00192b50,SerialBus_Transfer,bit-serial access data addr+0x100 strobe addr+0x200 end 0x3440f000
+000a1f5c,MCG426_ctor,clock generator regs at 0x23440000
+000a1414,MCG426_DumpST,ST bit description
+000a16b8,MCG426_DumpCS,CS bit description
+000a19c0,MCG426_DumpFD,FD decode text (TBCK/TSCK)
+000a2848,MCG426_Start,SS=1
+000a2944,MCG426_Stop,SS=0
+000a28f4,MCG426_QueueStart,queued SS=1
+000a29cc,MCG426_MasterClear,MC=0
+000a2a44,MCG426_SetClockSource,SEXTCK/SEXTREF
+000a2b08,MCG426_SetInterleave,CS.ENPP
+000a2b5c,MCG426_WriteFD,FD code (0xEE first) and ENMTB
+000a2d08,MCG426_SelectDivider,period ratio to FD index or MTB factor
+000a2874,MCG426_IsTdcBusy,ST.RAMPSP
+000a2e40,MCG426_IsBothEdges,ST.S2EDGE
+000a2e90,MCG426_GetBasePeriod,+0x58 = 500 ps
+000a31f8,MCG426_FdDivisorTable,data: 1 2 4 5 8 10 16 20 40 50 80 100 160
+000a3206,MCG426_FdCodeTable,data: 01 28 6a 6d 6c ef ee 30 72 75 74 f7 f6 7d
+000a3214,MCG426_LatencyTable,data: 3x8 ints per ENPP mode (guess digitizer latency)
+000b27a4,MTB411_ctor,time base regs at 0x23430000
+000b39b0,MTB411_SetPrePost,PE=pre-1 PO=post-2
+000b3e60,MTB411_SetFD,MTB divider M-1
+000b3ca4,MTB411_Start,SS bit0=1
+000b3d04,MTB411_Stop,SS bit0=0
+000b3bc0,MTB411_Clear,CLR=0
+000b3940,MTB411_LatchTimestamp,LTS then TShi/TSlo
+000b3d60,MTB411_ReadTriggerTime,TShi TSlo IT RT after RAMPSP=0
+000b4010,MTB411_SetCalDivider,DV from table b42d8
+000b4088,MTB411_InitRegNames,static init of register names
+000b4284,MTB411_RegOffsetTable,data: register offsets
+000b42d8,MTB411_DvTable,data: 3e 3a 38 2e 2a 28 1e 1a 18 0e 0a 08
+000ad8e0,MST429_ctor,smart trigger at 0x23420000
+000ad040,MST429Qualifier_ctor,qualifier register group
+000b0a14,MST429_CycleQualRegs,hard-coded MST429 writes per segment
+000b4b84,MTC428_ctor,transfer controller at 0x23490000
+000b45d4,MTC428_HmmAddrSelect,channel mask | MAM
+000b51cc,MTC428_Reset,RST cmd bits pulsed
+000b52d8,MTC428_WaitScanDone,wait scan cntr bit15 clear
+000b5394,MTC428_IsReady,mode bit3
+000b5428,MTC428_SetTransferMode,mode bits 5:4
+000b5530,MTC428_StartScan,scan cntr = word count
+000a70d8,MDA430_ctor,per-channel display accelerator
+000a6c98,MDA430Base_ctor,MDA430 register base
+000aa648,MNX427_ctor,min/max chip
+000ab85c,MNX427Channel_ctor,per-channel MNX427
+000abf08,MNX427_Detect,pattern test at +4
+0009de88,MAM424Regs_ctor,MAM write registers SA MD CS SR OA TC
+0009f1b4,MAM424_ctor,MAM read registers
+0009ff48,MAMWriteAll_ctor,broadcast MAM registers
+0009eb3c,MAM_Detect,count MAMs per HMM path
+0009e7e8,MAM_SizeSamples,256K or 32K
+000a8e00,AcqMem_BlocksPerPath,model-scaled MAM blocks
+0008f6d0,BufferMem_ctor,BUFFER_MEM object
+0008f840,BufferMem_Detect,0x5500/0xAA00/0xFF00 test
+0008ffb8,CcBeep_ctor,cal/beep register at 0x23460000
+000a8730,AcqBoard_CreateChips,creates MTC428 MDA430 MNX427
+000a9170,AcqReadout_TransferToBuffer,MAM to buffer via MTC428
+000a97fc,AcqReadout_MinMaxTransfer,readout through MNX427 min/max
+0009acc4,PeriodGen_ctor,base period T0 and divider list
+000aa0a8,MinPeriod_ctor,fastest period per combine mode
+000c0624,DigitizerInSel_ctor,serial reg 0x34418000 (0x66/0xA5)
+000c017c,FDigitizerInSel_ctor,alternate board variant digitizerInSel
+000c0c90,Timebase_ctor,MCG426 + MTB411 wrapper
+000c1064,Timebase_BlockSize,64*C samples per MTB count
+000c10f8,Timebase_DigitizerLatency,table a3214
+000c112c,Timebase_QuantizePeriod,1-2-4 / 1-2-4-5 grid
+000c1270,Timebase_Program,full timebase setup (vtbl+0x34)
+000c13cc,Timebase_CheckPeriod,ratio ENPP ADC-speed checks
+000c15f0,Timebase_StartAcquisition,CLR MC then MTB SS MCG SS
+000c16e4,Timebase_Rearm,MTB SS and MCG SS
+000c17a0,Timebase_StopAcquisition,MCG SS=0
+000c1908,Timebase_Clear,MTB CLR=0 MCG MC=0
+000c19b4,Timebase_QueueStart,start via register script
+000c1a14,Timebase_ReadTriggerTime,TDC readout
+000b84c0,MulSeg_StartAcquisition,arm MAMs install L6 ISR
+000b88e8,MulSeg_StopAcquisition,HA_MULTI_SEGMENT::StopAcquisition
+000b8448,ISR_Timebase_L6,_ITMB interrupt handler
+000b8478,ISR_SeqFast_L6,assembly fast-sequence handler
+000b8bf0,MulSeg_OnTrigger,ISR dispatch by mode
+000b8d4c,MulSeg_SegmentDone,read trigger record step segment
+000b8e9c,MulSeg_BuildSeqScripts,precomputed register scripts
+000b8fcc,MulSeg_SeqFastNext,fast sequence next segment
+000b7980,MulSeg_IsDone,done flag poll
+000b7cac,MulSeg_CalcPrePostBlocks,ceil division into 64*C blocks
+000b7e14,MulSeg_SetupExtClock,external clock path
+000b8108,MulSeg_SetupAcquisition,pre/post blocks and timebase program
+000b9190,MulSeg_Readout,readout dispatcher
+000bcdd0,Readout_Segments,segment readout
+000bd1e4,Readout_RIS,RIS readout and completeness check
+000be0c8,RIS_BinTrigger,assign sweep to RIS bin
+000be784,Roll_CopyData,roll mode CPU copy to ring buffers
+000bec98,Seg_ComputeStartAddr,segment start addresses in MAM
+000bf248,Seg_TriggerTimePs,trigger time to ps
+000ccea0,AcqFsm_Task,acquisition FSM (STOPPED AUTO NORMAL SINGLE)
+000cd734,AcqFsm_Start,fsm start
+000cd5bc,AcqFsm_PublishWaveforms,readout then ACQ_WAVEFORMS_UPDATED
+000ce140,Acq_AutoTimeout,AUTO timeout computation
+000d0990,WAHoriz_ComputeSamplePeriod,10*tdiv/N quantised
+000d0b70,WAHoriz_FitTimeAndPoints,memory fit and RIS bins
+000d079c,WAHoriz_UpdateRollMode,roll if >=5 s record and >=10 us/pt
+000d15cc,WA_ApplyHorizontal,calls MulSeg setup
+0010386c,HorizTdivParam_ctor,tdiv index into table 1055e8
+001055e8,TdivTable,data: doubles 1e-12..1e4 1-2-5
+0010523c,MsizTable,data: record lengths 5..100M

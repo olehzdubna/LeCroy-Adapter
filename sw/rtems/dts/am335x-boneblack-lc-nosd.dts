@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Diagnostic variant: board DTS with the µSD controller (MMCHS0) disabled, so libbsd's mmcsd cannot
+ * stop the system while the CMD7 select failure on the µSD card is investigated. U-Boot still loads
+ * the image from the card; RTEMS does not need it for the network test.
+ */
+#include "am335x-boneblack-lc.dts"
+
+&mmc1 {
+	status = "disabled";
+};

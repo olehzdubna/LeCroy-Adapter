@@ -1,0 +1,10 @@
+# Let the LC584 9.3.0 firmware boot itself from _start, as after the boot loader: mon.py PORT script fw_boot.txt,
+# then mon.py PORT run "n 40000". Before: the monitor running and the firmware in RAM (mon.py PORT fwload).
+# "n" calls _start with MSR EE on, like the boot's rfi with MSR 0xB030: interrupts are live from the first
+# instruction (fw_sysinit.txt runs system_init with them off). _start never returns. The hook (h) gives the
+# monitor control anyway: any byte on RS-232 pauses the firmware's main loop at the prompt (mon.py does that when
+# it connects), interrupts stay on, and "q" resumes it. A crash also comes back (exc_catch).
+ww 1240b8 38600000 4e800020  # RS-232 chip probe -> "none": dummy serial driver, the port stays with the monitor
+ww 2f81cc 4e800020           # system_init would register the firmware's exception callback; keep exc_catch
+v 0                          # the firmware owns the screen
+h 1a7c9c                     # hook the main loop's user-event check: a key pauses the firmware, q resumes

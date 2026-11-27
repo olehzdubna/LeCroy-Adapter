@@ -1,0 +1,1443 @@
+> fp init
+-FPCP = 0 (0 = panel ready)
+81 5A 0D -> error -116
+[errors 1, ready timeouts 1, ack timeouts 0]
+> fp watch e10
+polling every 40 ms; press keys, turn knobs
+[4f 00] knob 15 (M76) +0
+[5e fe] alive fe
+[4d 0c] knob 13 (M32) +12
+[5e 07] alive 07
+[5e 07] alive 07
+[f7]   button 37 (G7) pressed
+[b7]   button 37 (G7) released
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[f6]   button 36 (G6) pressed
+[b6]   button 36 (G6) released
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[f6]   button 36 (G6) pressed
+[b6]   button 36 (G6) released
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[f5]   button 35 (G5) pressed
+[b5]   button 35 (G5) released
+[5e 07] alive 07
+[5e 07] alive 07
+[f4]   button 34 (G4) pressed
+[b4]   button 34 (G4) released
+[5e 07] alive 07
+[5e 07] alive 07
+[f3]   button 33 (G3) pressed
+[b3]   button 33 (G3) released
+[5e 07] alive 07
+[eb]   button 2b (F3) pressed
+[ab]   button 2b (F3) released
+[5e 07] alive 07
+[5e 07] alive 07
+[ea]   button 2a (F2) pressed
+[aa]   button 2a (F2) released
+[5e 07] alive 07
+[5e 07] alive 07
+[f2]   button 32 (G2) pressed
+[b2]   button 32 (G2) released
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[f1]   button 31 (G1) pressed
+[b1]   button 31 (G1) released
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[f0]   button 30 (G0) pressed
+[b0]   button 30 (G0) released
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[e8]   button 28 (F0) pressed
+[a8]   button 28 (F0) released
+[5e 07] alive 07
+[5e 07] alive 07
+[e1]   button 21 (E1) pressed
+[a1]   button 21 (E1) released
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[ed]   button 2d (F5) pressed
+[5e 07] alive 07
+[ad]   button 2d (F5) released
+[5e 07] alive 07
+[5e 07] alive 07
+[e6]   button 26 (E6) pressed
+[a6]   button 26 (E6) released
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[ec]   button 2c (F4) pressed
+[ac]   button 2c (F4) released
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[e5]   button 25 (E5) pressed
+[a5]   button 25 (E5) released
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[e9]   button 29 (F1) pressed
+[a9]   button 29 (F1) released
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[e3]   button 23 (E3) pressed
+[a3]   button 23 (E3) released
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[df]   button 1f (D7) pressed
+[9f]   button 1f (D7) released
+[5e 07] alive 07
+[5e 07] alive 07
+[dc]   button 1c (D4) pressed
+[9c]   button 1c (D4) released
+[5e 07] alive 07
+[5e 07] alive 07
+[dd]   button 1d (D5) pressed
+[9d]   button 1d (D5) released
+[5e 07] alive 07
+[5e 07] alive 07
+[40 00] knob  0 (J10) +0
+[de]   button 1e (D6) pressed
+[9e]   button 1e (D6) released
+[5e 07] alive 07
+[5e 07] alive 07
+[ef]   button 2f (F7) pressed
+[af]   button 2f (F7) released
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[e7]   button 27 (E7) pressed
+[a7]   button 27 (E7) released
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[ca]   button 0a (B2) pressed
+[5e 07] alive 07
+[8a]   button 0a (B2) released
+[c9]   button 09 (B1) pressed
+[89]   button 09 (B1) released
+[5e 07] alive 07
+[5e 07] alive 07
+[c8]   button 08 (B0) pressed
+[88]   button 08 (B0) released
+[5e 07] alive 07
+[d8]   button 18 (D0) pressed
+[98]   button 18 (D0) released
+[5e 07] alive 07
+[5e 07] alive 07
+[da]   button 1a (D2) pressed
+[9a]   button 1a (D2) released
+[5e 07] alive 07
+[5e 07] alive 07
+[db]   button 1b (D3) pressed
+[9b]   button 1b (D3) released
+[5e 07] alive 07
+[5e 07] alive 07
+[d5]   button 15 (C5) pressed
+[95]   button 15 (C5) released
+[5e 07] alive 07
+[d7]   button 17 (C7) pressed
+[5e 07] alive 07
+[97]   button 17 (C7) released
+[5e 07] alive 07
+[5e 07] alive 07
+[d9]   button 19 (D1) pressed
+[99]   button 19 (D1) released
+[5e 07] alive 07
+[5e 07] alive 07
+[d1]   button 11 (C1) pressed
+[91]   button 11 (C1) released
+[5e 07] alive 07
+[5e 07] alive 07
+[d2]   button 12 (C2) pressed
+[92]   button 12 (C2) released
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[d6]   button 16 (C6) pressed
+[96]   button 16 (C6) released
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[d3]   button 13 (C3) pressed
+[5e 07] alive 07
+[93]   button 13 (C3) released
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[e4]   button 24 (E4) pressed
+[a4]   button 24 (E4) released
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[e2]   button 22 (E2) pressed
+[a2]   button 22 (E2) released
+[5e 07] alive 07
+[5e 07] alive 07
+[e0]   button 20 (E0) pressed
+[a0]   button 20 (E0) released
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[43 ff] knob  3 (J76) -1
+[43 fe] knob  3 (J76) -2
+[43 fc] knob  3 (J76) -4
+[43 fc] knob  3 (J76) -4
+[43 fa] knob  3 (J76) -6
+[43 fc] knob  3 (J76) -4
+[43 fb] knob  3 (J76) -5
+[43 fb] knob  3 (J76) -5
+[43 fc] knob  3 (J76) -4
+[43 f9] knob  3 (J76) -7
+[43 fd] knob  3 (J76) -3
+[43 fe] knob  3 (J76) -2
+[43 fc] knob  3 (J76) -4
+[43 fd] knob  3 (J76) -3
+[43 ff] knob  3 (J76) -1
+[43 fd] knob  3 (J76) -3
+[43 ff] knob  3 (J76) -1
+[43 01] knob  3 (J76) +1
+[43 02] knob  3 (J76) +2
+[43 03] knob  3 (J76) +3
+[43 01] knob  3 (J76) +1
+[43 03] knob  3 (J76) +3
+[43 01] knob  3 (J76) +1
+[43 04] knob  3 (J76) +4
+[43 06] knob  3 (J76) +6
+[43 06] knob  3 (J76) +6
+[43 06] knob  3 (J76) +6
+[43 05] knob  3 (J76) +5
+[43 05] knob  3 (J76) +5
+[43 04] knob  3 (J76) +4
+[43 04] knob  3 (J76) +4
+[43 04] knob  3 (J76) +4
+[43 05] knob  3 (J76) +5
+[43 04] knob  3 (J76) +4
+[43 03] knob  3 (J76) +3
+[43 04] knob  3 (J76) +4
+[43 04] knob  3 (J76) +4
+[43 03] knob  3 (J76) +3
+[43 01] knob  3 (J76) +1
+[43 04] knob  3 (J76) +4
+[43 04] knob  3 (J76) +4
+[43 01] knob  3 (J76) +1
+[43 02] knob  3 (J76) +2
+[43 01] knob  3 (J76) +1
+[43 03] knob  3 (J76) +3
+[43 01] knob  3 (J76) +1
+[43 f8] knob  3 (J76) -8
+[43 f9] knob  3 (J76) -7
+[43 f7] knob  3 (J76) -9
+[43 f9] knob  3 (J76) -7
+[43 f8] knob  3 (J76) -8
+[43 fb] knob  3 (J76) -5
+[43 fa] knob  3 (J76) -6
+[43 fd] knob  3 (J76) -3
+[43 ff] knob  3 (J76) -1
+[43 ff] knob  3 (J76) -1
+[43 fe] knob  3 (J76) -2
+[43 fd] knob  3 (J76) -3
+[43 f9] knob  3 (J76) -7
+[5e 07] alive 07
+[43 f6] knob  3 (J76) -10
+[43 ff] knob  3 (J76) -1
+[43 ff] knob  3 (J76) -1
+[43 ff] knob  3 (J76) -1
+[43 fd] knob  3 (J76) -3
+[43 fc] knob  3 (J76) -4
+[43 fc] knob  3 (J76) -4
+[43 fc] knob  3 (J76) -4
+[43 ff] knob  3 (J76) -1
+[43 ff] knob  3 (J76) -1
+[43 ff] knob  3 (J76) -1
+[43 ff] knob  3 (J76) -1
+[43 03] knob  3 (J76) +3
+[43 01] knob  3 (J76) +1
+[43 03] knob  3 (J76) +3
+[43 07] knob  3 (J76) +7
+[43 09] knob  3 (J76) +9
+[43 08] knob  3 (J76) +8
+[43 09] knob  3 (J76) +9
+[43 0b] knob  3 (J76) +11
+[43 03] knob  3 (J76) +3
+[43 05] knob  3 (J76) +5
+[43 0a] knob  3 (J76) +10
+[43 09] knob  3 (J76) +9
+[43 05] knob  3 (J76) +5
+[43 04] knob  3 (J76) +4
+[43 03] knob  3 (J76) +3
+[43 04] knob  3 (J76) +4
+[43 09] knob  3 (J76) +9
+[43 07] knob  3 (J76) +7
+[43 05] knob  3 (J76) +5
+[43 0b] knob  3 (J76) +11
+[43 0a] knob  3 (J76) +10
+[43 03] knob  3 (J76) +3
+[43 01] knob  3 (J76) +1
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[47 f8] knob  7 (K76) -8
+[47 fc] knob  7 (K76) -4
+[47 fd] knob  7 (K76) -3
+[47 ff] knob  7 (K76) -1
+[47 fc] knob  7 (K76) -4
+[47 fe] knob  7 (K76) -2
+[47 fe] knob  7 (K76) -2
+[47 fc] knob  7 (K76) -4
+[47 fe] knob  7 (K76) -2
+[47 fe] knob  7 (K76) -2
+[47 fb] knob  7 (K76) -5
+[47 f9] knob  7 (K76) -7
+[47 fc] knob  7 (K76) -4
+[47 08] knob  7 (K76) +8
+[47 07] knob  7 (K76) +7
+[47 08] knob  7 (K76) +8
+[47 05] knob  7 (K76) +5
+[47 07] knob  7 (K76) +7
+[47 08] knob  7 (K76) +8
+[47 0a] knob  7 (K76) +10
+[47 0b] knob  7 (K76) +11
+[47 07] knob  7 (K76) +7
+[47 04] knob  7 (K76) +4
+[47 05] knob  7 (K76) +5
+[47 03] knob  7 (K76) +3
+[47 fd] knob  7 (K76) -3
+[47 f8] knob  7 (K76) -8
+[47 f8] knob  7 (K76) -8
+[47 f8] knob  7 (K76) -8
+[47 fc] knob  7 (K76) -4
+[47 fa] knob  7 (K76) -6
+[47 fa] knob  7 (K76) -6
+[47 f8] knob  7 (K76) -8
+[47 fc] knob  7 (K76) -4
+[47 fc] knob  7 (K76) -4
+[47 fb] knob  7 (K76) -5
+[47 f9] knob  7 (K76) -7
+[47 fc] knob  7 (K76) -4
+[47 07] knob  7 (K76) +7
+[47 08] knob  7 (K76) +8
+[47 05] knob  7 (K76) +5
+[47 0b] knob  7 (K76) +11
+[47 06] knob  7 (K76) +6
+[47 08] knob  7 (K76) +8
+[47 0e] knob  7 (K76) +14
+[47 04] knob  7 (K76) +4
+[5e 07] alive 07
+[5e 07] alive 07
+[40 fe] knob  0 (J10) -2
+[40 fb] knob  0 (J10) -5
+[40 f7] knob  0 (J10) -9
+[40 f9] knob  0 (J10) -7
+[40 fc] knob  0 (J10) -4
+[40 f8] knob  0 (J10) -8
+[40 fd] knob  0 (J10) -3
+[40 fb] knob  0 (J10) -5
+[40 f8] knob  0 (J10) -8
+[40 fc] knob  0 (J10) -4
+[40 fc] knob  0 (J10) -4
+[40 fb] knob  0 (J10) -5
+[40 fd] knob  0 (J10) -3
+[40 fd] knob  0 (J10) -3
+[40 fe] knob  0 (J10) -2
+[40 fd] knob  0 (J10) -3
+[5e 07] alive 07
+[40 03] knob  0 (J10) +3
+[40 0a] knob  0 (J10) +10
+[40 0e] knob  0 (J10) +14
+[40 09] knob  0 (J10) +9
+[40 0a] knob  0 (J10) +10
+[40 07] knob  0 (J10) +7
+[40 08] knob  0 (J10) +8
+[40 0a] knob  0 (J10) +10
+[40 0c] knob  0 (J10) +12
+[40 0c] knob  0 (J10) +12
+[40 05] knob  0 (J10) +5
+[40 07] knob  0 (J10) +7
+[40 06] knob  0 (J10) +6
+[40 02] knob  0 (J10) +2
+[40 01] knob  0 (J10) +1
+[40 ff] knob  0 (J10) -1
+[40 fa] knob  0 (J10) -6
+[40 ff] knob  0 (J10) -1
+[40 fa] knob  0 (J10) -6
+[40 f2] knob  0 (J10) -14
+[40 f8] knob  0 (J10) -8
+[40 f8] knob  0 (J10) -8
+[40 f9] knob  0 (J10) -7
+[40 f8] knob  0 (J10) -8
+[40 f7] knob  0 (J10) -9
+[40 fb] knob  0 (J10) -5
+[40 fd] knob  0 (J10) -3
+[5e 07] alive 07
+[5e 07] alive 07
+[4b ff] knob 11 (L76) -1
+[4b fe] knob 11 (L76) -2
+[4b fd] knob 11 (L76) -3
+[4b fe] knob 11 (L76) -2
+[4b fa] knob 11 (L76) -6
+[4b f9] knob 11 (L76) -7
+[4b fa] knob 11 (L76) -6
+[4b fa] knob 11 (L76) -6
+[4b fa] knob 11 (L76) -6
+[4b f9] knob 11 (L76) -7
+[4b fb] knob 11 (L76) -5
+[4b fc] knob 11 (L76) -4
+[4b fc] knob 11 (L76) -4
+[4b fd] knob 11 (L76) -3
+[4b ff] knob 11 (L76) -1
+[4b 03] knob 11 (L76) +3
+[4b 0c] knob 11 (L76) +12
+[4b 04] knob 11 (L76) +4
+[4b 04] knob 11 (L76) +4
+[4b 04] knob 11 (L76) +4
+[4b 08] knob 11 (L76) +8
+[4b 05] knob 11 (L76) +5
+[4b 03] knob 11 (L76) +3
+[4b 06] knob 11 (L76) +6
+[4b 06] knob 11 (L76) +6
+[4b 02] knob 11 (L76) +2
+[4b 02] knob 11 (L76) +2
+[4b 03] knob 11 (L76) +3
+[4b 03] knob 11 (L76) +3
+[4b 02] knob 11 (L76) +2
+[4b 02] knob 11 (L76) +2
+[4b 03] knob 11 (L76) +3
+[4b 03] knob 11 (L76) +3
+[4b 03] knob 11 (L76) +3
+[4b 01] knob 11 (L76) +1
+[5e 07] alive 07
+[5e 07] alive 07
+[4f fb] knob 15 (M76) -5
+[4f f7] knob 15 (M76) -9
+[4f fa] knob 15 (M76) -6
+[4f f8] knob 15 (M76) -8
+[4f fc] knob 15 (M76) -4
+[4f f9] knob 15 (M76) -7
+[4f f9] knob 15 (M76) -7
+[4f fc] knob 15 (M76) -4
+[4f fd] knob 15 (M76) -3
+[4f fd] knob 15 (M76) -3
+[4f ff] knob 15 (M76) -1
+[4f 01] knob 15 (M76) +1
+[4f 0b] knob 15 (M76) +11
+[4f 0c] knob 15 (M76) +12
+[4f 02] knob 15 (M76) +2
+[4f 09] knob 15 (M76) +9
+[4f 0d] knob 15 (M76) +13
+[4f 04] knob 15 (M76) +4
+[4f 03] knob 15 (M76) +3
+[4f 09] knob 15 (M76) +9
+[4f 09] knob 15 (M76) +9
+[4f 03] knob 15 (M76) +3
+[4f fe] knob 15 (M76) -2
+[4f f4] knob 15 (M76) -12
+[4f f3] knob 15 (M76) -13
+[4f f8] knob 15 (M76) -8
+[4f fa] knob 15 (M76) -6
+[4f f8] knob 15 (M76) -8
+[4f f6] knob 15 (M76) -10
+[4f fb] knob 15 (M76) -5
+[4f fc] knob 15 (M76) -4
+[4f fd] knob 15 (M76) -3
+[4f fe] knob 15 (M76) -2
+[4f ff] knob 15 (M76) -1
+[4f 06] knob 15 (M76) +6
+[4f 08] knob 15 (M76) +8
+[4f 0a] knob 15 (M76) +10
+[4f 0b] knob 15 (M76) +11
+[4f 07] knob 15 (M76) +7
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[51 fe] knob 17 (N32) -2
+[51 fa] knob 17 (N32) -6
+[51 f7] knob 17 (N32) -9
+[51 f9] knob 17 (N32) -7
+[51 f8] knob 17 (N32) -8
+[51 f8] knob 17 (N32) -8
+[51 fb] knob 17 (N32) -5
+[51 fd] knob 17 (N32) -3
+[51 ff] knob 17 (N32) -1
+[51 ff] knob 17 (N32) -1
+[51 01] knob 17 (N32) +1
+[51 07] knob 17 (N32) +7
+[51 09] knob 17 (N32) +9
+[51 08] knob 17 (N32) +8
+[51 08] knob 17 (N32) +8
+[51 0c] knob 17 (N32) +12
+[51 08] knob 17 (N32) +8
+[51 06] knob 17 (N32) +6
+[51 09] knob 17 (N32) +9
+[51 05] knob 17 (N32) +5
+[51 03] knob 17 (N32) +3
+[51 01] knob 17 (N32) +1
+[51 fb] knob 17 (N32) -5
+[51 f7] knob 17 (N32) -9
+[51 f7] knob 17 (N32) -9
+[51 fc] knob 17 (N32) -4
+[51 fa] knob 17 (N32) -6
+[51 fa] knob 17 (N32) -6
+[51 fb] knob 17 (N32) -5
+[51 fc] knob 17 (N32) -4
+[51 fd] knob 17 (N32) -3
+[51 ff] knob 17 (N32) -1
+[51 fe] knob 17 (N32) -2
+[51 ff] knob 17 (N32) -1
+[5e 07] alive 07
+[51 06] knob 17 (N32) +6
+[51 09] knob 17 (N32) +9
+[51 0b] knob 17 (N32) +11
+[51 08] knob 17 (N32) +8
+[51 05] knob 17 (N32) +5
+[51 04] knob 17 (N32) +4
+[51 04] knob 17 (N32) +4
+[51 01] knob 17 (N32) +1
+[51 02] knob 17 (N32) +2
+[51 01] knob 17 (N32) +1
+[51 02] knob 17 (N32) +2
+[5e 07] alive 07
+[50 fc] knob 16 (N10) -4
+[50 fd] knob 16 (N10) -3
+[50 fb] knob 16 (N10) -5
+[50 f8] knob 16 (N10) -8
+[50 fb] knob 16 (N10) -5
+[50 fd] knob 16 (N10) -3
+[50 fc] knob 16 (N10) -4
+[50 03] knob 16 (N10) +3
+[5e 07] alive 07
+[50 07] knob 16 (N10) +7
+[50 09] knob 16 (N10) +9
+[50 06] knob 16 (N10) +6
+[50 04] knob 16 (N10) +4
+[50 06] knob 16 (N10) +6
+[50 08] knob 16 (N10) +8
+[50 04] knob 16 (N10) +4
+[50 fd] knob 16 (N10) -3
+[50 f6] knob 16 (N10) -10
+[50 fa] knob 16 (N10) -6
+[50 fc] knob 16 (N10) -4
+[50 fb] knob 16 (N10) -5
+[50 f9] knob 16 (N10) -7
+[50 fc] knob 16 (N10) -4
+[50 fc] knob 16 (N10) -4
+[50 02] knob 16 (N10) +2
+[50 07] knob 16 (N10) +7
+[50 07] knob 16 (N10) +7
+[50 07] knob 16 (N10) +7
+[50 08] knob 16 (N10) +8
+[50 08] knob 16 (N10) +8
+[50 04] knob 16 (N10) +4
+[50 f6] knob 16 (N10) -10
+[50 f7] knob 16 (N10) -9
+[50 fc] knob 16 (N10) -4
+[50 fb] knob 16 (N10) -5
+[50 fa] knob 16 (N10) -6
+[50 fe] knob 16 (N10) -2
+[50 fd] knob 16 (N10) -3
+[50 fc] knob 16 (N10) -4
+[50 0c] knob 16 (N10) +12
+[50 08] knob 16 (N10) +8
+[50 05] knob 16 (N10) +5
+[50 06] knob 16 (N10) +6
+[50 05] knob 16 (N10) +5
+[50 03] knob 16 (N10) +3
+[50 f9] knob 16 (N10) -7
+[50 f8] knob 16 (N10) -8
+[50 fc] knob 16 (N10) -4
+[50 fb] knob 16 (N10) -5
+[50 f9] knob 16 (N10) -7
+[50 fc] knob 16 (N10) -4
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[4c fe] knob 12 (M10) -2
+[4c f7] knob 12 (M10) -9
+[4c f5] knob 12 (M10) -11
+[4c fc] knob 12 (M10) -4
+[4c 07] knob 12 (M10) +7
+[4c 0b] knob 12 (M10) +11
+[4c 0f] knob 12 (M10) +15
+[4c 0c] knob 12 (M10) +12
+[4c 08] knob 12 (M10) +8
+[4c 04] knob 12 (M10) +4
+[4c f4] knob 12 (M10) -12
+[4c f0] knob 12 (M10) -16
+[4c f7] knob 12 (M10) -9
+[4c f9] knob 12 (M10) -7
+[4c fc] knob 12 (M10) -4
+[4c ff] knob 12 (M10) -1
+[4c ff] knob 12 (M10) -1
+[4c 03] knob 12 (M10) +3
+[4c 0d] knob 12 (M10) +13
+[4c 0a] knob 12 (M10) +10
+[4c 0c] knob 12 (M10) +12
+[4c 06] knob 12 (M10) +6
+[4c 04] knob 12 (M10) +4
+[4c f9] knob 12 (M10) -7
+[4c f0] knob 12 (M10) -16
+[4c f8] knob 12 (M10) -8
+[4c fd] knob 12 (M10) -3
+[4c ff] knob 12 (M10) -1
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[48 01] knob  8 (L10) +1
+[48 01] knob  8 (L10) +1
+[48 04] knob  8 (L10) +4
+[5e 07] alive 07
+[48 0c] knob  8 (L10) +12
+[48 03] knob  8 (L10) +3
+[48 02] knob  8 (L10) +2
+[48 01] knob  8 (L10) +1
+[48 fb] knob  8 (L10) -5
+[48 f8] knob  8 (L10) -8
+[48 f8] knob  8 (L10) -8
+[48 fc] knob  8 (L10) -4
+[48 fc] knob  8 (L10) -4
+[48 06] knob  8 (L10) +6
+[48 06] knob  8 (L10) +6
+[48 09] knob  8 (L10) +9
+[48 06] knob  8 (L10) +6
+[48 04] knob  8 (L10) +4
+[48 01] knob  8 (L10) +1
+[48 03] knob  8 (L10) +3
+[48 fd] knob  8 (L10) -3
+[48 f4] knob  8 (L10) -12
+[48 f9] knob  8 (L10) -7
+[48 fa] knob  8 (L10) -6
+[48 f7] knob  8 (L10) -9
+[48 fc] knob  8 (L10) -4
+[48 fe] knob  8 (L10) -2
+[48 02] knob  8 (L10) +2
+[48 09] knob  8 (L10) +9
+[48 09] knob  8 (L10) +9
+[48 09] knob  8 (L10) +9
+[48 06] knob  8 (L10) +6
+[48 01] knob  8 (L10) +1
+[48 01] knob  8 (L10) +1
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[4d 04] knob 13 (M32) +4
+[4d 04] knob 13 (M32) +4
+[4d 05] knob 13 (M32) +5
+[4d 04] knob 13 (M32) +4
+[4d 03] knob 13 (M32) +3
+[4d 04] knob 13 (M32) +4
+[4d f9] knob 13 (M32) -7
+[4d f8] knob 13 (M32) -8
+[4d fb] knob 13 (M32) -5
+[4d f9] knob 13 (M32) -7
+[4d fc] knob 13 (M32) -4
+[4d fc] knob 13 (M32) -4
+[4d 0b] knob 13 (M32) +11
+[4d 09] knob 13 (M32) +9
+[4d 0b] knob 13 (M32) +11
+[4d 08] knob 13 (M32) +8
+[4d 04] knob 13 (M32) +4
+[4d 05] knob 13 (M32) +5
+[4d 03] knob 13 (M32) +3
+[4d f5] knob 13 (M32) -11
+[4d f0] knob 13 (M32) -16
+[4d fb] knob 13 (M32) -5
+[4d f9] knob 13 (M32) -7
+[4d fc] knob 13 (M32) -4
+[4d fc] knob 13 (M32) -4
+[4d fc] knob 13 (M32) -4
+[4d 09] knob 13 (M32) +9
+[4d 0b] knob 13 (M32) +11
+[4d 0b] knob 13 (M32) +11
+[4d 08] knob 13 (M32) +8
+[4d 05] knob 13 (M32) +5
+[4d 03] knob 13 (M32) +3
+[4d f6] knob 13 (M32) -10
+[4d f3] knob 13 (M32) -13
+[4d fc] knob 13 (M32) -4
+[4d fc] knob 13 (M32) -4
+[4d fc] knob 13 (M32) -4
+[4d fc] knob 13 (M32) -4
+[5e 07] alive 07
+[49 fc] knob  9 (L32) -4
+[49 ff] knob  9 (L32) -1
+[49 06] knob  9 (L32) +6
+[49 06] knob  9 (L32) +6
+[49 06] knob  9 (L32) +6
+[49 04] knob  9 (L32) +4
+[49 03] knob  9 (L32) +3
+[49 06] knob  9 (L32) +6
+[49 05] knob  9 (L32) +5
+[49 fb] knob  9 (L32) -5
+[49 f5] knob  9 (L32) -11
+[49 f8] knob  9 (L32) -8
+[5e 07] alive 07
+[49 f6] knob  9 (L32) -10
+[49 ff] knob  9 (L32) -1
+[49 ff] knob  9 (L32) -1
+[49 ff] knob  9 (L32) -1
+[49 04] knob  9 (L32) +4
+[49 09] knob  9 (L32) +9
+[49 0a] knob  9 (L32) +10
+[49 07] knob  9 (L32) +7
+[49 07] knob  9 (L32) +7
+[49 04] knob  9 (L32) +4
+[49 f9] knob  9 (L32) -7
+[49 f6] knob  9 (L32) -10
+[49 f9] knob  9 (L32) -7
+[49 fc] knob  9 (L32) -4
+[49 fd] knob  9 (L32) -3
+[49 fd] knob  9 (L32) -3
+[49 ff] knob  9 (L32) -1
+[49 02] knob  9 (L32) +2
+[49 08] knob  9 (L32) +8
+[49 06] knob  9 (L32) +6
+[49 09] knob  9 (L32) +9
+[49 06] knob  9 (L32) +6
+[49 04] knob  9 (L32) +4
+[49 fd] knob  9 (L32) -3
+[49 f6] knob  9 (L32) -10
+[49 f7] knob  9 (L32) -9
+[49 fe] knob  9 (L32) -2
+[49 fd] knob  9 (L32) -3
+[49 ff] knob  9 (L32) -1
+[49 fd] knob  9 (L32) -3
+[49 01] knob  9 (L32) +1
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[e7]   button 27 (E7) pressed
+[a7]   button 27 (E7) released
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[d3]   button 13 (C3) pressed
+[93]   button 13 (C3) released
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[e0]   button 20 (E0) pressed
+[a0]   button 20 (E0) released
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[d4]   button 14 (C4) pressed
+[94]   button 14 (C4) released
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[47 f1] knob  7 (K76) -15
+[47 f4] knob  7 (K76) -12
+[47 f4] knob  7 (K76) -12
+[47 f8] knob  7 (K76) -8
+[47 f8] knob  7 (K76) -8
+[47 ff] knob  7 (K76) -1
+[47 04] knob  7 (K76) +4
+[43 0f] knob  3 (J76) +15
+[43 0c] knob  3 (J76) +12
+[43 09] knob  3 (J76) +9
+[43 09] knob  3 (J76) +9
+[43 08] knob  3 (J76) +8
+[43 0c] knob  3 (J76) +12
+[43 16] knob  3 (J76) +22
+[43 08] knob  3 (J76) +8
+[43 04] knob  3 (J76) +4
+[43 08] knob  3 (J76) +8
+[43 f5] knob  3 (J76) -11
+[43 dc] knob  3 (J76) -36
+[43 f0] knob  3 (J76) -16
+[43 f7] knob  3 (J76) -9
+[43 ed] knob  3 (J76) -19
+[43 f3] knob  3 (J76) -13
+[43 f9] knob  3 (J76) -7
+[43 fe] knob  3 (J76) -2
+[43 09] knob  3 (J76) +9
+[43 11] knob  3 (J76) +17
+[43 13] knob  3 (J76) +19
+[43 08] knob  3 (J76) +8
+[43 03] knob  3 (J76) +3
+[43 0e] knob  3 (J76) +14
+[43 12] knob  3 (J76) +18
+[43 04] knob  3 (J76) +4
+[43 02] knob  3 (J76) +2
+[43 01] knob  3 (J76) +1
+[43 fa] knob  3 (J76) -6
+[43 db] knob  3 (J76) -37
+[43 ea] knob  3 (J76) -22
+[43 f7] knob  3 (J76) -9
+[43 f7] knob  3 (J76) -9
+[43 fc] knob  3 (J76) -4
+[43 fd] knob  3 (J76) -3
+[43 0b] knob  3 (J76) +11
+[43 13] knob  3 (J76) +19
+[43 0c] knob  3 (J76) +12
+[43 0d] knob  3 (J76) +13
+[43 08] knob  3 (J76) +8
+[43 08] knob  3 (J76) +8
+[43 10] knob  3 (J76) +16
+[43 07] knob  3 (J76) +7
+[43 01] knob  3 (J76) +1
+[43 05] knob  3 (J76) +5
+[43 04] knob  3 (J76) +4
+[43 01] knob  3 (J76) +1
+[5e 07] alive 07
+[43 c7] knob  3 (J76) -57
+[43 f2] knob  3 (J76) -14
+[43 f7] knob  3 (J76) -9
+[43 f5] knob  3 (J76) -11
+[43 f8] knob  3 (J76) -8
+[43 fb] knob  3 (J76) -5
+[43 06] knob  3 (J76) +6
+[43 11] knob  3 (J76) +17
+[43 17] knob  3 (J76) +23
+[43 0d] knob  3 (J76) +13
+[43 08] knob  3 (J76) +8
+[43 12] knob  3 (J76) +18
+[43 0b] knob  3 (J76) +11
+[43 07] knob  3 (J76) +7
+[43 03] knob  3 (J76) +3
+[43 03] knob  3 (J76) +3
+[43 04] knob  3 (J76) +4
+[43 05] knob  3 (J76) +5
+[43 01] knob  3 (J76) +1
+[43 fa] knob  3 (J76) -6
+[43 eb] knob  3 (J76) -21
+[43 f1] knob  3 (J76) -15
+[43 f4] knob  3 (J76) -12
+[43 ee] knob  3 (J76) -18
+[43 ed] knob  3 (J76) -19
+[43 f1] knob  3 (J76) -15
+[43 f6] knob  3 (J76) -10
+[43 fa] knob  3 (J76) -6
+[43 fd] knob  3 (J76) -3
+[43 fd] knob  3 (J76) -3
+[43 01] knob  3 (J76) +1
+[43 10] knob  3 (J76) +16
+[43 0f] knob  3 (J76) +15
+[43 13] knob  3 (J76) +19
+[43 09] knob  3 (J76) +9
+[43 07] knob  3 (J76) +7
+[43 0a] knob  3 (J76) +10
+[43 0a] knob  3 (J76) +10
+[43 0b] knob  3 (J76) +11
+[43 0d] knob  3 (J76) +13
+[43 08] knob  3 (J76) +8
+[43 08] knob  3 (J76) +8
+[43 04] knob  3 (J76) +4
+[43 01] knob  3 (J76) +1
+[43 f8] knob  3 (J76) -8
+[43 e3] knob  3 (J76) -29
+[43 ec] knob  3 (J76) -20
+[43 f0] knob  3 (J76) -16
+[43 ec] knob  3 (J76) -20
+[43 ee] knob  3 (J76) -18
+[43 f6] knob  3 (J76) -10
+[43 fa] knob  3 (J76) -6
+[43 fd] knob  3 (J76) -3
+[43 ff] knob  3 (J76) -1
+[43 0c] knob  3 (J76) +12
+[43 12] knob  3 (J76) +18
+[43 0d] knob  3 (J76) +13
+[43 0d] knob  3 (J76) +13
+[43 0a] knob  3 (J76) +10
+[43 0b] knob  3 (J76) +11
+[43 17] knob  3 (J76) +23
+[43 07] knob  3 (J76) +7
+[43 05] knob  3 (J76) +5
+[43 06] knob  3 (J76) +6
+[43 06] knob  3 (J76) +6
+[43 04] knob  3 (J76) +4
+[43 02] knob  3 (J76) +2
+[43 03] knob  3 (J76) +3
+[43 fe] knob  3 (J76) -2
+[43 ec] knob  3 (J76) -20
+[43 f1] knob  3 (J76) -15
+[43 f5] knob  3 (J76) -11
+[43 f5] knob  3 (J76) -11
+[43 ec] knob  3 (J76) -20
+[43 ee] knob  3 (J76) -18
+[43 f3] knob  3 (J76) -13
+[43 f8] knob  3 (J76) -8
+[43 f8] knob  3 (J76) -8
+[43 fc] knob  3 (J76) -4
+[43 fe] knob  3 (J76) -2
+[43 01] knob  3 (J76) +1
+[43 0a] knob  3 (J76) +10
+[43 14] knob  3 (J76) +20
+[43 0e] knob  3 (J76) +14
+[43 0c] knob  3 (J76) +12
+[43 0e] knob  3 (J76) +14
+[43 11] knob  3 (J76) +17
+[43 10] knob  3 (J76) +16
+[43 05] knob  3 (J76) +5
+[43 07] knob  3 (J76) +7
+[5e 07] alive 07
+[43 08] knob  3 (J76) +8
+[43 05] knob  3 (J76) +5
+[43 fd] knob  3 (J76) -3
+[43 f0] knob  3 (J76) -16
+[43 ec] knob  3 (J76) -20
+[43 ed] knob  3 (J76) -19
+[43 ef] knob  3 (J76) -17
+[43 f3] knob  3 (J76) -13
+[43 f1] knob  3 (J76) -15
+[43 f8] knob  3 (J76) -8
+[43 f9] knob  3 (J76) -7
+[43 fb] knob  3 (J76) -5
+[43 fe] knob  3 (J76) -2
+[43 ff] knob  3 (J76) -1
+[43 0a] knob  3 (J76) +10
+[43 19] knob  3 (J76) +25
+[43 10] knob  3 (J76) +16
+[43 0f] knob  3 (J76) +15
+[43 13] knob  3 (J76) +19
+[43 0c] knob  3 (J76) +12
+[43 05] knob  3 (J76) +5
+[43 06] knob  3 (J76) +6
+[43 06] knob  3 (J76) +6
+[43 04] knob  3 (J76) +4
+[43 03] knob  3 (J76) +3
+[43 01] knob  3 (J76) +1
+[43 f9] knob  3 (J76) -7
+[43 ec] knob  3 (J76) -20
+[43 f7] knob  3 (J76) -9
+[43 fd] knob  3 (J76) -3
+[43 fe] knob  3 (J76) -2
+[43 ff] knob  3 (J76) -1
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[51 fd] knob 17 (N32) -3
+[51 fa] knob 17 (N32) -6
+[51 fb] knob 17 (N32) -5
+[51 fc] knob 17 (N32) -4
+[51 fd] knob 17 (N32) -3
+[51 fb] knob 17 (N32) -5
+[51 fd] knob 17 (N32) -3
+[51 07] knob 17 (N32) +7
+[51 0a] knob 17 (N32) +10
+[51 0a] knob 17 (N32) +10
+[51 10] knob 17 (N32) +16
+[51 0b] knob 17 (N32) +11
+[51 01] knob 17 (N32) +1
+[51 fe] knob 17 (N32) -2
+[51 f7] knob 17 (N32) -9
+[51 fa] knob 17 (N32) -6
+[51 fc] knob 17 (N32) -4
+[51 fc] knob 17 (N32) -4
+[51 fe] knob 17 (N32) -2
+[5e 07] alive 07
+[51 fd] knob 17 (N32) -3
+[51 fd] knob 17 (N32) -3
+[51 fc] knob 17 (N32) -4
+[51 fb] knob 17 (N32) -5
+[51 ff] knob 17 (N32) -1
+[51 ff] knob 17 (N32) -1
+[51 fb] knob 17 (N32) -5
+[51 f3] knob 17 (N32) -13
+[51 f5] knob 17 (N32) -11
+[51 fa] knob 17 (N32) -6
+[51 f2] knob 17 (N32) -14
+[51 f1] knob 17 (N32) -15
+[51 01] knob 17 (N32) +1
+[51 05] knob 17 (N32) +5
+[51 0e] knob 17 (N32) +14
+[51 10] knob 17 (N32) +16
+[51 11] knob 17 (N32) +17
+[51 0d] knob 17 (N32) +13
+[51 0b] knob 17 (N32) +11
+[51 04] knob 17 (N32) +4
+[51 03] knob 17 (N32) +3
+[51 04] knob 17 (N32) +4
+[51 fd] knob 17 (N32) -3
+[51 e4] knob 17 (N32) -28
+[51 e9] knob 17 (N32) -23
+[51 fb] knob 17 (N32) -5
+[51 f8] knob 17 (N32) -8
+[51 fa] knob 17 (N32) -6
+[51 ff] knob 17 (N32) -1
+[51 0a] knob 17 (N32) +10
+[51 12] knob 17 (N32) +18
+[51 12] knob 17 (N32) +18
+[51 10] knob 17 (N32) +16
+[51 05] knob 17 (N32) +5
+[51 f4] knob 17 (N32) -12
+[51 e1] knob 17 (N32) -31
+[51 f7] knob 17 (N32) -9
+[51 fc] knob 17 (N32) -4
+[51 fe] knob 17 (N32) -2
+[51 fe] knob 17 (N32) -2
+[51 07] knob 17 (N32) +7
+[51 10] knob 17 (N32) +16
+[51 0f] knob 17 (N32) +15
+[51 0c] knob 17 (N32) +12
+[51 07] knob 17 (N32) +7
+[51 02] knob 17 (N32) +2
+[51 f7] knob 17 (N32) -9
+[51 ec] knob 17 (N32) -20
+[51 f4] knob 17 (N32) -12
+[51 fb] knob 17 (N32) -5
+[51 02] knob 17 (N32) +2
+[51 0d] knob 17 (N32) +13
+[51 0c] knob 17 (N32) +12
+[51 09] knob 17 (N32) +9
+[51 06] knob 17 (N32) +6
+[51 03] knob 17 (N32) +3
+[51 fe] knob 17 (N32) -2
+[51 ed] knob 17 (N32) -19
+[51 f5] knob 17 (N32) -11
+[51 fe] knob 17 (N32) -2
+[51 fd] knob 17 (N32) -3
+[51 ff] knob 17 (N32) -1
+[51 07] knob 17 (N32) +7
+[51 08] knob 17 (N32) +8
+[51 08] knob 17 (N32) +8
+[51 06] knob 17 (N32) +6
+[51 06] knob 17 (N32) +6
+[51 f9] knob 17 (N32) -7
+[51 ef] knob 17 (N32) -17
+[51 f5] knob 17 (N32) -11
+[51 fb] knob 17 (N32) -5
+[51 f9] knob 17 (N32) -7
+[5e 07] alive 07
+[51 fc] knob 17 (N32) -4
+[51 ff] knob 17 (N32) -1
+[51 02] knob 17 (N32) +2
+[51 0c] knob 17 (N32) +12
+[51 0f] knob 17 (N32) +15
+[51 10] knob 17 (N32) +16
+[51 09] knob 17 (N32) +9
+[51 03] knob 17 (N32) +3
+[51 03] knob 17 (N32) +3
+[51 04] knob 17 (N32) +4
+[51 fc] knob 17 (N32) -4
+[51 ef] knob 17 (N32) -17
+[51 f4] knob 17 (N32) -12
+[51 f9] knob 17 (N32) -7
+[51 f9] knob 17 (N32) -7
+[51 f9] knob 17 (N32) -7
+[51 fd] knob 17 (N32) -3
+[51 0a] knob 17 (N32) +10
+[51 0f] knob 17 (N32) +15
+[51 10] knob 17 (N32) +16
+[51 10] knob 17 (N32) +16
+[51 08] knob 17 (N32) +8
+[51 01] knob 17 (N32) +1
+[51 fd] knob 17 (N32) -3
+[51 ef] knob 17 (N32) -17
+[51 ee] knob 17 (N32) -18
+[51 f7] knob 17 (N32) -9
+[51 fb] knob 17 (N32) -5
+[51 fa] knob 17 (N32) -6
+[51 fe] knob 17 (N32) -2
+[51 ff] knob 17 (N32) -1
+[51 ff] knob 17 (N32) -1
+[51 05] knob 17 (N32) +5
+[51 0e] knob 17 (N32) +14
+[51 09] knob 17 (N32) +9
+[51 0f] knob 17 (N32) +15
+[51 0a] knob 17 (N32) +10
+[51 03] knob 17 (N32) +3
+[51 02] knob 17 (N32) +2
+[51 05] knob 17 (N32) +5
+[51 f5] knob 17 (N32) -11
+[51 f3] knob 17 (N32) -13
+[51 f5] knob 17 (N32) -11
+[51 f8] knob 17 (N32) -8
+[51 fa] knob 17 (N32) -6
+[51 ff] knob 17 (N32) -1
+[51 02] knob 17 (N32) +2
+[51 0f] knob 17 (N32) +15
+[51 0b] knob 17 (N32) +11
+[51 07] knob 17 (N32) +7
+[51 02] knob 17 (N32) +2
+[51 01] knob 17 (N32) +1
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[e2]   button 22 (E2) pressed
+[a2]   button 22 (E2) released
+[e2]   button 22 (E2) pressed
+[a2]   button 22 (E2) released
+[e2]   button 22 (E2) pressed
+[a2]   button 22 (E2) released
+[5e 07] alive 07
+[e2]   button 22 (E2) pressed
+[a2]   button 22 (E2) released
+[e2]   button 22 (E2) pressed
+[a2]   button 22 (E2) released
+[e2]   button 22 (E2) pressed
+[a2]   button 22 (E2) released
+[e2]   button 22 (E2) pressed
+[a2]   button 22 (E2) released
+[a2]   button 22 (E2) released
+[5e 07] alive 07
+[e2]   button 22 (E2) pressed
+[a2]   button 22 (E2) released
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[e7]   button 27 (E7) pressed
+[a7]   button 27 (E7) released
+[e7]   button 27 (E7) pressed
+[a7]   button 27 (E7) released
+[e7]   button 27 (E7) pressed
+[a7]   button 27 (E7) released
+[5e 07] alive 07
+[e7]   button 27 (E7) pressed
+[a7]   button 27 (E7) released
+[e7]   button 27 (E7) pressed
+[a7]   button 27 (E7) released
+[e7]   button 27 (E7) pressed
+[a7]   button 27 (E7) released
+[e7]   button 27 (E7) pressed
+[a7]   button 27 (E7) released
+[e7]   button 27 (E7) pressed
+[a7]   button 27 (E7) released
+[e7]   button 27 (E7) pressed
+[a7]   button 27 (E7) released
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[ee]   button 2e (F6) pressed
+[ae]   button 2e (F6) released
+[ee]   button 2e (F6) pressed
+[ae]   button 2e (F6) released
+[ee]   button 2e (F6) pressed
+[ae]   button 2e (F6) released
+[5e 07] alive 07
+[ee]   button 2e (F6) pressed
+[ae]   button 2e (F6) released
+[ee]   button 2e (F6) pressed
+[ae]   button 2e (F6) released
+[ee]   button 2e (F6) pressed
+[ae]   button 2e (F6) released
+[5e 07] alive 07
+[ee]   button 2e (F6) pressed
+[ae]   button 2e (F6) released
+[ae]   button 2e (F6) released
+[ee]   button 2e (F6) pressed
+[ae]   button 2e (F6) released
+[ee]   button 2e (F6) pressed
+[ae]   button 2e (F6) released
+[ee]   button 2e (F6) pressed
+[ae]   button 2e (F6) released
+[ee]   button 2e (F6) pressed
+[ae]   button 2e (F6) released
+[5e 07] alive 07
+[ee]   button 2e (F6) pressed
+[ae]   button 2e (F6) released
+[ee]   button 2e (F6) pressed
+[ae]   button 2e (F6) released
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[d0]   button 10 (C0) pressed
+[90]   button 10 (C0) released
+[d0]   button 10 (C0) pressed
+[90]   button 10 (C0) released
+[5e 07] alive 07
+[d0]   button 10 (C0) pressed
+[90]   button 10 (C0) released
+[d0]   button 10 (C0) pressed
+[90]   button 10 (C0) released
+[d0]   button 10 (C0) pressed
+[90]   button 10 (C0) released
+[d0]   button 10 (C0) pressed
+[90]   button 10 (C0) released
+[d0]   button 10 (C0) pressed
+[5e 07] alive 07
+[90]   button 10 (C0) released
+[d0]   button 10 (C0) pressed
+[90]   button 10 (C0) released
+[d0]   button 10 (C0) pressed
+[90]   button 10 (C0) released
+[d0]   button 10 (C0) pressed
+[90]   button 10 (C0) released
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[e4]   button 24 (E4) pressed
+[a4]   button 24 (E4) released
+[e4]   button 24 (E4) pressed
+[a4]   button 24 (E4) released
+[5e 07] alive 07
+[e4]   button 24 (E4) pressed
+[a4]   button 24 (E4) released
+[e4]   button 24 (E4) pressed
+[a4]   button 24 (E4) released
+[e4]   button 24 (E4) pressed
+[a4]   button 24 (E4) released
+[e4]   button 24 (E4) pressed
+[a4]   button 24 (E4) released
+[e4]   button 24 (E4) pressed
+[5e 07] alive 07
+[a4]   button 24 (E4) released
+[e4]   button 24 (E4) pressed
+[a4]   button 24 (E4) released
+[e4]   button 24 (E4) pressed
+[a4]   button 24 (E4) released
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
+[5e 07] alive 07
