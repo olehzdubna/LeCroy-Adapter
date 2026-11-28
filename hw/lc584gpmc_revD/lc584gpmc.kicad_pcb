@@ -892,7 +892,7 @@
 				)
 			)
 		)
-		(property "MPN" "TI SN74LVC245APW"
+		(property "MPN" "TI SN74LVC245APWR"
 			(at 0 0 270)
 			(layer "F.Fab")
 			(hide yes)
@@ -904,7 +904,7 @@
 				)
 			)
 		)
-		(property "Digikey" "296-26610-5-ND"
+		(property "Digikey" "296-1233-1-ND"
 			(at 0 0 270)
 			(layer "F.Fab")
 			(hide yes)
@@ -1331,7 +1331,7 @@
 				)
 			)
 		)
-		(property "MPN" "TI SN74AHCT541PWR"
+		(property "MPN" "Nexperia 74AHCT541PW-Q100J"
 			(at 0 0 270)
 			(layer "F.Fab")
 			(hide yes)
@@ -1343,7 +1343,7 @@
 				)
 			)
 		)
-		(property "Digikey" "296-1120-1-ND"
+		(property "Digikey" "1727-74AHCT541PW-Q100JCT-ND"
 			(at 0 0 270)
 			(layer "F.Fab")
 			(hide yes)
@@ -5750,7 +5750,7 @@
 				)
 			)
 		)
-		(property "MPN" "TI SN74LVC245APW"
+		(property "MPN" "TI SN74LVC245APWR"
 			(at 0 0 270)
 			(layer "F.Fab")
 			(hide yes)
@@ -5762,7 +5762,7 @@
 				)
 			)
 		)
-		(property "Digikey" "296-26610-5-ND"
+		(property "Digikey" "296-1233-1-ND"
 			(at 0 0 270)
 			(layer "F.Fab")
 			(hide yes)
@@ -9866,7 +9866,7 @@
 				(justify mirror)
 			)
 		)
-		(property "MPN" "TI SN74AHCT574PWR"
+		(property "MPN" "Toshiba 74VHCT574AFT"
 			(at 0 0 90)
 			(layer "B.Fab")
 			(hide yes)
@@ -9879,7 +9879,7 @@
 				(justify mirror)
 			)
 		)
-		(property "Digikey" "296-4764-1-ND"
+		(property "Digikey" "74VHCT574AFTCT-ND"
 			(at 0 0 90)
 			(layer "B.Fab")
 			(hide yes)
@@ -12554,7 +12554,7 @@
 				(justify mirror)
 			)
 		)
-		(property "MPN" "TI SN74AHCT574PWR"
+		(property "MPN" "Toshiba 74VHCT574AFT"
 			(at 0 0 180)
 			(layer "B.Fab")
 			(hide yes)
@@ -12567,7 +12567,7 @@
 				(justify mirror)
 			)
 		)
-		(property "Digikey" "296-4764-1-ND"
+		(property "Digikey" "74VHCT574AFTCT-ND"
 			(at 0 0 180)
 			(layer "B.Fab")
 			(hide yes)
@@ -14433,7 +14433,7 @@
 				(justify mirror)
 			)
 		)
-		(property "MPN" "Murata GRM21BR61E106MA73K"
+		(property "MPN" "Murata GRM21BR61E106KA73L"
 			(at 0 0 270)
 			(layer "B.Fab")
 			(hide yes)
@@ -14446,7 +14446,7 @@
 				(justify mirror)
 			)
 		)
-		(property "Digikey" "490-GRM21BR61E106MA73KCT-ND"
+		(property "Digikey" "490-5523-1-ND"
 			(at 0 0 270)
 			(layer "B.Fab")
 			(hide yes)
@@ -17685,7 +17685,7 @@
 				(justify mirror)
 			)
 		)
-		(property "MPN" "TI SN74AHCT541PWR"
+		(property "MPN" "Nexperia 74AHCT541PW-Q100J"
 			(at 0 0 0)
 			(layer "B.Fab")
 			(hide yes)
@@ -17698,7 +17698,7 @@
 				(justify mirror)
 			)
 		)
-		(property "Digikey" "296-1120-1-ND"
+		(property "Digikey" "1727-74AHCT541PW-Q100JCT-ND"
 			(at 0 0 0)
 			(layer "B.Fab")
 			(hide yes)
@@ -18310,7 +18310,7 @@
 				(justify mirror)
 			)
 		)
-		(property "MPN" "TI SN74LVC245APW"
+		(property "MPN" "TI SN74LVC245APWR"
 			(at 0 0 0)
 			(layer "B.Fab")
 			(hide yes)
@@ -18323,7 +18323,7 @@
 				(justify mirror)
 			)
 		)
-		(property "Digikey" "296-26610-5-ND"
+		(property "Digikey" "296-1233-1-ND"
 			(at 0 0 0)
 			(layer "B.Fab")
 			(hide yes)
@@ -20933,7 +20933,7 @@
 				(justify mirror)
 			)
 		)
-		(property "MPN" "TI SN74AHCT574PWR"
+		(property "MPN" "Toshiba 74VHCT574AFT"
 			(at 0 0 270)
 			(layer "B.Fab")
 			(hide yes)
@@ -20946,7 +20946,7 @@
 				(justify mirror)
 			)
 		)
-		(property "Digikey" "296-4764-1-ND"
+		(property "Digikey" "74VHCT574AFTCT-ND"
 			(at 0 0 270)
 			(layer "B.Fab")
 			(hide yes)
@@ -22879,7 +22879,7 @@
 				(justify mirror)
 			)
 		)
-		(property "MPN" "Murata GRM21BR61E106MA73K"
+		(property "MPN" "Murata GRM21BR61E106KA73L"
 			(at 0 0 180)
 			(layer "B.Fab")
 			(hide yes)
@@ -22892,7 +22892,7 @@
 				(justify mirror)
 			)
 		)
-		(property "Digikey" "490-GRM21BR61E106MA73KCT-ND"
+		(property "Digikey" "490-5523-1-ND"
 			(at 0 0 180)
 			(layer "B.Fab")
 			(hide yes)
@@ -23060,7 +23060,7 @@
 				(justify mirror)
 			)
 		)
-		(property "MPN" "TI SN74AHCT574PWR"
+		(property "MPN" "Toshiba 74VHCT574AFT"
 			(at 0 0 90)
 			(layer "B.Fab")
 			(hide yes)
@@ -23073,7 +23073,7 @@
 				(justify mirror)
 			)
 		)
-		(property "Digikey" "296-4764-1-ND"
+		(property "Digikey" "74VHCT574AFTCT-ND"
 			(at 0 0 90)
 			(layer "B.Fab")
 			(hide yes)
@@ -26667,7 +26667,7 @@
 				(justify mirror)
 			)
 		)
-		(property "Digikey" "F3470CT-ND"
+		(property "Digikey" "F2112CT-ND"
 			(at 0 0 270)
 			(layer "B.Fab")
 			(hide yes)

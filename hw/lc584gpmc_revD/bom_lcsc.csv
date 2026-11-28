@@ -21,9 +21,9 @@ BATT_JST_PH,J8,JST_PH_B2B-PH-K_1x02_P2.00mm_Vertical,C131337,1,JST B2B-PH-K-S(LF
 4x10k,"RN3,RN4,RN5,RN6,RN9,RN12,RN13,RN14",R_Array_Convex_4x0603,C784821,8,Bourns CAY16-103J4LF,,,
 4x1k,RN8,R_Array_Convex_4x0603,C784824,1,Bourns CAY16-102J4LF,,,
 74AHCT573,"U1,U2",TSSOP-20_4.4x6.5mm_P0.65mm,C141311,2,TI SN74AHCT573PWR,,,
-74AHCT574,"U3,U4,U5,U6",TSSOP-20_4.4x6.5mm_P0.65mm,C2677834,4,Toshiba 74VHCT574AFT,,,"substitute: TI part 0 stock; VHCT = same TTL inputs and speed as AHCT, TSSOP-20 4.4 mm, same pinout"
-74LVC245A,"U7,U8,U9",TSSOP-20_4.4x6.5mm_P0.65mm,C7848,3,TI SN74LVC245APWR,,,reel version of the same part
-74AHCT541,"U10,U21",TSSOP-20_4.4x6.5mm_P0.65mm,C50989,2,TI SN74AHCT541PWR,,,
+74AHCT574,"U3,U4,U5,U6",TSSOP-20_4.4x6.5mm_P0.65mm,C2677834,4,Toshiba 74VHCT574AFT,,,
+74LVC245A,"U7,U8,U9",TSSOP-20_4.4x6.5mm_P0.65mm,C7848,3,TI SN74LVC245APWR,,,
+74AHCT541,"U10,U21",TSSOP-20_4.4x6.5mm_P0.65mm,C50989,2,TI SN74AHCT541PWR,,,"substitute: same AHCT part, TI"
 74HC175,U11,TSSOP-16_4.4x5mm_P0.65mm,C546669,1,"Nexperia 74HC175PW,118",,,substitute: TI part only 20 in stock; same HC part
 74HC4040,U12,TSSOP-16_4.4x5mm_P0.65mm,C2682105,1,TI SN74HC4040PWR,,,
 74AHCT74,U13,TSSOP-14_4.4x5mm_P0.65mm,C554714,1,"Nexperia 74AHCT74PW,118",,,substitute: TI part only 2 in stock; same AHCT part
@@ -40,4 +40,4 @@ DS3231SN#,U22,SOIC-16W_7.5x10.3mm_P1.27mm,C722469,1,Analog Devices DS3231SN#,,,
 74AC153,U26,TSSOP-16_4.4x5mm_P0.65mm,C49259341,1,TI CD74AC153PWR,,,
 16MHz,X1,Oscillator_SMD_Abracon_ASE-4Pin_3.2x2.5mm,C2451111,1,ECS ECS-2333-160-BN-TR,,,"substitute: ECS-3225MV 0 stock; 3.3 V HCMOS 3.2x2.5 mm, pin 1 tri-state (high/open = run), 2 GND, 3 out, 4 VDD as before"
 JST PH housing 2p,,,C157955,1,JST PHR-2,,,mates J8
-JST PH crimp contact,,,C111515,2,JST SPH-002T-P0.5S,,,"24-30 AWG, cut tape of 455-1127TR-ND"
+JST PH crimp contact,,,C111515,2,JST SPH-002T-P0.5S,,,"24-30 AWG; sold as a strip of 100 (order 1 strip). No crimp tool: 455-3082-ND (ASPHSPH24K152), a 6 in lead crimped at both ends, cut in half"

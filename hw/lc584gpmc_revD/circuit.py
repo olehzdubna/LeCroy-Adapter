@@ -51,7 +51,7 @@ def part(prefix, value, sym, fp, pins, sheet, mpn='', dnp=False, desc='', ref=No
 
 MPN = {   # Digi-Key check: see bom.csv / docs/12 §8
     '100nF': ('Yageo CC0603KRX7R9BB104', '311-1344-1-ND'),
-    '10uF': ('Murata GRM21BR61E106MA73K', '490-GRM21BR61E106MA73KCT-ND'),
+    '10uF': ('Murata GRM21BR61E106KA73L', '490-5523-1-ND'),          # MA73K: 0 at Digi-Key 2026-11-27
     '100uF': ('KEMET T520V107M010ATE050', '399-4071-1-ND'),
     'RA33': ('Bourns CAY16-330J4LF', 'CAY16-330J4LFCT-ND'),
     'RA10k': ('Bourns CAY16-103J4LF', 'CAY16-103J4LFCT-ND'),
@@ -85,11 +85,12 @@ def chunks(lst, n=4): return [lst[i:i + n] for i in range(0, len(lst), n)]
 
 # 74-series MPNs: Digi-Key (digikey.com.mx) check 2026-10-24, all TI, TSSOP (PW) unless noted, cut-tape numbers.
 # 5 V side: AHCT (TTL inputs take the BBB's 3.3 V, full 5 V CMOS outputs).  U11/U12 are HC: every input of
-# theirs comes from 5 V logic.  3.3 V side: LVC (5 V tolerant inputs).  The PWR reels of LVC245A/244A are out of
-# stock; the PW tubes are stocked (alternative: onsemi 74LCX245MTC, 74LCX245MTC-ND).
+# theirs comes from 5 V logic.  3.3 V side: LVC (5 V tolerant inputs).  Digi-Key 2026-11-27: SN74AHCT574PWR and
+# SN74AHCT541PWR 0 (restock 2027) -> Toshiba 74VHCT574AFT (VHCT = AHCT) and Nexperia 74AHCT541PW-Q100J; the LVC245A
+# tube is 0 again and the PWR reel is stocked, the LVC244A tube is stocked (118) and its reel is 0.
 LOGIC_MPN = {
-    '74AHCT573': ('TI SN74AHCT573PWR', '296-1121-1-ND'), '74AHCT574': ('TI SN74AHCT574PWR', '296-4764-1-ND'),
-    '74AHCT541': ('TI SN74AHCT541PWR', '296-1120-1-ND'), '74LVC245A': ('TI SN74LVC245APW', '296-26610-5-ND'),
+    '74AHCT573': ('TI SN74AHCT573PWR', '296-1121-1-ND'), '74AHCT574': ('Toshiba 74VHCT574AFT', '74VHCT574AFTCT-ND'),
+    '74AHCT541': ('Nexperia 74AHCT541PW-Q100J', '1727-74AHCT541PW-Q100JCT-ND'), '74LVC245A': ('TI SN74LVC245APWR', '296-1233-1-ND'),
     '74LVC244A': ('TI SN74LVC244APW', '296-26609-5-ND'), '74HC175': ('TI SN74HC175PWR', '296-8258-1-ND'),
     '74HC4040': ('TI SN74HC4040PWR', '296-8325-1-ND'), '74AHCT74': ('TI SN74AHCT74PWR', '296-4773-1-ND'),
     '74AHCT139': ('TI SN74AHCT139PWR', '296-4671-1-ND'), '74AHCT08': ('TI SN74AHCT08PWR', '296-1107-1-ND'),
@@ -306,7 +307,7 @@ part('J', 'FRONT_PANEL', 'Connector_Generic:Conn_02x10_Odd_Even', 'Connector_IDC
      desc='to front panel (original CPU-board J2 pinout, docs/07 §7.1); rev D: right angle, opening toward the left edge; '
           'check keying vs. the ribbon')
 part('F', '0.5A', 'Device:Polyfuse', 'Fuse:Fuse_1206_3216Metric', {'1': '+5V', '2': '+5V_FP'}, S,
-     mpn='Littelfuse 1206L050YR', dk='F3470CT-ND', ref='F2', desc='front-panel supply')
+     mpn='Littelfuse 1206L050YR', dk='F2112CT-ND', ref='F2', desc='front-panel supply')
 FP_OUT_BBB = ['SCKD_N', 'SDWD', 'SFPR_N', 'CPFP_N', 'CK4M']
 ic('74AHCT541', {'~{OE1}': 'BUSEN_N', '~{OE2}': 'BUSEN_N', **{f'A{i + 1}': 'BBB_FP_' + s for i, s in enumerate(FP_OUT_BBB)},
                 **{f'Y{i + 1}': 'T_FP_' + s for i, s in enumerate(FP_OUT_BBB)}}, S, ref='U21',

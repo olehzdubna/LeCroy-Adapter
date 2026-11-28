@@ -1,5 +1,5 @@
 """BOM from circuit.py -> bom.csv (grouped, with Digi-Key part numbers).
-Digi-Key data: availability check 2026-10-23, rev C additions 2026-10-25, rev D additions 2026-11-26 (digikey.com.mx product pages; same warehouse
+Digi-Key data: availability check 2026-10-23, rev C additions 2026-10-25, rev D additions 2026-11-26, full re-check 2026-11-27 (digikey.com.mx product pages; same warehouse
 as digikey.com)."""
 import csv, os
 import circuit as C
@@ -22,9 +22,12 @@ for (value, mpn, dk, fp, dnp, note), refs in groups.items():
 rows.sort(key=lambda r: refkey(r['refs'].split()[0]))
 extra = [dict(qty=1, refs='-', value='CR2032 cell with wire leads', footprint='-', mpn='any CR2032 with leads', digikey='', note='for J8, crimp to PHR-2, red = pin 1'),
          dict(qty=1, refs='-', value='JST PH housing 2p', footprint='-', mpn='JST PHR-2', digikey='455-1165-ND', note='mates J8'),
-         dict(qty=2, refs='-', value='JST PH crimp contact', footprint='-', mpn='JST SPH-002T-P0.5S', digikey='455-1127-1-ND', note='24-30 AWG, cut tape of 455-1127TR-ND'),
-         dict(qty=4, refs='-', value='M3 standoff, F-F', footprint='-', mpn='length = BBB height on J7 [verify, ~11 mm: 2.54 header plastic + 8.5 BBB socket]',
-              digikey='', note='BBB to board, at the J7 holes M1-M4'),
+         dict(qty=2, refs='-', value='JST PH crimp contact', footprint='-', mpn='JST SPH-002T-P0.5S', digikey='455-1127-100-ND',
+              note='24-30 AWG; sold as a strip of 100 (order 1 strip). No crimp tool: 455-3082-ND (ASPHSPH24K152), a 6 in lead crimped at both ends, cut in half'),
+         dict(qty=4, refs='-', value='M3 standoff, F-F, 11 mm', footprint='-', mpn='Wurth 970110321', digikey='732-10550-ND',
+              note='BBB to board, at the J7 holes M1-M4; length = BBB height on J7 [verify, ~11 mm: 2.54 header plastic + 8.5 BBB socket]'),
+         dict(qty=8, refs='-', value='M3 x 6 mm screw, pan head', footprint='-', mpn='APM Hexseal RM3X6MM 2701', digikey='335-1156-ND',
+              note='stainless; 4 on the board side, 4 on the BBB side of the standoffs'),
          dict(qty=1, refs='-', value='BeagleBone Black', footprint='-', mpn='BBB rev C', digikey='', note='host, below the board')]
 with open(os.path.join(HERE, 'bom.csv'), 'w', newline='') as f:
     w = csv.DictWriter(f, fieldnames=['qty', 'refs', 'value', 'footprint', 'mpn', 'digikey', 'note'])

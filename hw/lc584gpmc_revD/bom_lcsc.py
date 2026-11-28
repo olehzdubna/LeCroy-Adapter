@@ -1,5 +1,5 @@
 """LCSC BOM: bom.csv -> bom_lcsc.csv (LCSC / JLCPCB part numbers, columns JLCPCB's BOM upload understands).
-LCSC map checked 2026-10-25 (rev D additions 2026-11-26) against the JLCPCB parts library (same C-numbers as lcsc.com). Where the Digi-Key part
+LCSC map checked 2026-10-25 (rev D additions 2026-11-26; Digi-Key swaps of 2026-11-27 keep the same C-numbers) against the JLCPCB parts library (same C-numbers as lcsc.com). Where the Digi-Key part
 has no LCSC stock, a pin- and footprint-compatible substitute is used and the note says so.
 python3 bom_lcsc.py [--stock]  (--stock re-reads the live stock from jlcpcb.com)"""
 import csv, json, os, sys, time, urllib.request
@@ -10,7 +10,7 @@ LCSC = {
     'Yageo CC0603KRX7R9BB104':          ('C14663', 'Yageo CC0603KRX7R9BB104', ''),
     'KEMET T520V107M010ATE050':         ('C122321', 'KEMET T495D107K010ATE100', 'substitute: T520V not stocked; D case 7343-31 fits '
                                          'the same pads, 3.1 mm tall instead of 1.9 mm, ESR 100 mOhm'),
-    'Murata GRM21BR61E106MA73K':        ('C15850', 'Samsung CL21A106KAYNNNE', 'substitute: same 10 uF 25 V X5R 0805'),
+    'Murata GRM21BR61E106KA73L':        ('C15850', 'Samsung CL21A106KAYNNNE', 'substitute: same 10 uF 25 V X5R 0805'),
     'Littelfuse SMBJ5.0A':              ('C61069', 'Vishay SMBJ5.0A-E3/52', 'substitute: same SMBJ5.0A, Vishay'),
     'Lite-On LTST-C191KGKT':            ('C125098', 'Lite-On LTST-C191KGKT', ''),
     'Lite-On LTST-C191KRKT':            ('C125099', 'Lite-On LTST-C191KRKT', ''),
@@ -31,11 +31,10 @@ LCSC = {
     'Bourns CAY16-103J4LF':             ('C784821', 'Bourns CAY16-103J4LF', ''),
     'Bourns CAY16-102J4LF':             ('C784824', 'Bourns CAY16-102J4LF', ''),
     'TI SN74AHCT573PWR':                ('C141311', 'TI SN74AHCT573PWR', ''),
-    'TI SN74AHCT574PWR':                ('C2677834', 'Toshiba 74VHCT574AFT', 'substitute: TI part 0 stock; VHCT = same TTL inputs '
-                                         'and speed as AHCT, TSSOP-20 4.4 mm, same pinout'),
-    'TI SN74LVC245APW':                 ('C7848', 'TI SN74LVC245APWR', 'reel version of the same part'),
+    'Toshiba 74VHCT574AFT':             ('C2677834', 'Toshiba 74VHCT574AFT', ''),
+    'TI SN74LVC245APWR':                ('C7848', 'TI SN74LVC245APWR', ''),
     'TI SN74LVC244APW':                 ('C7668', 'TI SN74LVC244APWR', 'reel version of the same part'),
-    'TI SN74AHCT541PWR':                ('C50989', 'TI SN74AHCT541PWR', ''),
+    'Nexperia 74AHCT541PW-Q100J':       ('C50989', 'TI SN74AHCT541PWR', 'substitute: same AHCT part, TI'),
     'TI SN74HC175PWR':                  ('C546669', 'Nexperia 74HC175PW,118', 'substitute: TI part only 20 in stock; same HC part'),
     'TI SN74HC4040PWR':                 ('C2682105', 'TI SN74HC4040PWR', ''),
     'TI CD74AC153PWR':                  ('C49259341', 'TI CD74AC153PWR', ''),                     # rev D, 2026-11-26: 230 in stock

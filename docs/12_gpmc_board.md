@@ -265,38 +265,41 @@ the same pins (C15–C18) in both. On the LC584 no surviving receiver was found 
 GPMC design held them inactive with pull-ups, and rev C/D drive them (U24). **[verify]** against the missing
 timebase 1/6 sheet. On the LC584, rev D can switch them off (CTRL bits 14/15 = 3).
 
-## 8. BOM (Digi-Key, digikey.com.mx; logic re-checked 2026-10-24) — `hw/lc584gpmc_revD/bom.csv`
+## 8. BOM (Digi-Key, digikey.com.mx; every line re-checked 2026-11-27) — `hw/lc584gpmc_revD/bom.csv`
 
-All logic is TI, in TSSOP (PW) unless noted. Digi-Key numbers are for cut tape.
+Logic is TI in TSSOP (PW) unless noted. Digi-Key numbers are for cut tape. Stock is from 2026-11-27; every part is Active.
 
 | Part | MPN | Digi-Key | Stock |
 |---|---|---|---|
-| U1, U2 '573 | SN74AHCT573PWR | 296-1121-1-ND | 6,455 |
-| U3–U6 '574 | SN74AHCT574PWR | 296-4764-1-ND | 2,107 |
-| U7, U8, U9 '245 (3.3 V) | SN74LVC245APW (tube; the PWR reel is 0 stock). Alternative: onsemi 74LCX245MTC, 74LCX245MTC-ND, 1,478 | 296-26610-5-ND | 210 |
-| U20 '244 (3.3 V) | SN74LVC244APW (tube; the PWR reel is 0 stock) | 296-26609-5-ND | 2,906 |
-| U10, U21 '541 | SN74AHCT541PWR | 296-1120-1-ND | 46,226 |
-| U11 '175 (rev C: also U24) | SN74HC175PWR | 296-8258-1-ND | 4,448 |
-| U24 '175 (rev D, SOIC-16) | CD74AC175M96; Digi-Key MX 2026-11-26: active | 296-31543-1-ND | 1,745 |
-| U26 '153 (rev D) | CD74AC153PWR; Digi-Key MX 2026-11-26: active | 296-CD74AC153PWRCT-ND | 2,986 |
-| R16 0 Ω (rev D) | Panasonic ERJ-3GEY0R00V | P0.0GCT-ND | 4,051,691 |
-| U12 '4040 | SN74HC4040PWR | 296-8325-1-ND | 32,820 |
-| U13 '74 | SN74AHCT74PWR | 296-4773-1-ND | 7,313 |
-| U14 '139 | SN74AHCT139PWR | 296-4671-1-ND | 1,127 |
-| U15 '08 | SN74AHCT08PWR (only 214 in stock; backup SN74HCT08PWR, 296-8385-1-ND) | 296-1107-1-ND | 214 |
-| U16 '02 | SN74AHCT02PWR | 296-4639-1-ND | 3,363 |
-| U17 '32 | SN74AHCT32PWR | 296-1119-1-ND | 4,804 |
-| U18 '04 | SN74AHCT04PWR | 296-1106-1-ND | 1,813 |
-| U19 3-input AND | SN74LVC1G11DBVR (SOT-23-6) | 296-16810-1-ND | 83,169 |
-| X1 16 MHz | ECS-3225MV-160-BN-TR3 (SiT8008: 0 at DK) **[verify pin 1 = OE]** | 50-ECS-3225MV-160-BN-TR3CT-ND | 9,489 |
-| J7 BBB headers (rev D) | 2 × 2×23 male header, 2.54 mm, on the top side; **the user has them**. Reference part Samtec TSW-123-07-G-D: 2.54 mm plastic, 5.84 mm mating pins, so the BBB PCB sits about 11 mm up (2.54 + its 8.5 mm sockets). Rev C used 2 × Samtec ESQ-123-14-G-D stack-through sockets (SAM9321-ND) | 612-TSW-123-07-G-D-ND | 566 (2026-11-26) |
-| J2 front panel (rev D) | 3M N2520-5002-RB, 2×10 shrouded header, **right angle** (rev C: N2520-6002-RB vertical, MHC20K-ND) | MHE20K-ND | 2,430 (2026-11-26) |
-| RN8 `_DSACK` pull-ups (rev C) | Bourns CAY16-102J4LF, 4 × 1 kΩ (2 used), same family as the 10 k / 33 Ω arrays; Digi-Key MX 2026-10-25: active | CAY16-102J4LFCT-ND | 148,832 |
-| J8 RTC battery | JST B2B-PH-K-S (2 mm, vertical); CR2032 with leads on PHR-2 (455-1165-ND) + 2 × SPH-002T-P0.5S (455-1127-1-ND). Replaces the Keystone 3034 holder (too big) | 455-1704-ND | 373,777 |
+| U1, U2 '573 | SN74AHCT573PWR | 296-1121-1-ND | 12,453 |
+| U3–U6 '574 | Toshiba 74VHCT574AFT (VHCT = AHCT: TTL inputs, same speed; also the LCSC part). SN74AHCT574PWR is 0 until 2027 and its PW tube is obsolete | 74VHCT574AFTCT-ND | 739 |
+| U7, U8, U9 '245 (3.3 V) | SN74LVC245APWR (the reel part, as cut tape; the PW tube is 0 now) | 296-1233-1-ND | 69,205 |
+| U20 '244 (3.3 V) | SN74LVC244APW (tube; the PWR reel is 0, 2,000 due 2026-12-14). Low stock: buy early | 296-26609-5-ND | 118 |
+| U10, U21 '541 | Nexperia 74AHCT541PW-Q100J (same AHCT part, automotive grade). SN74AHCT541PWR is 0 until 2027; alternative SN74AHCT541PWRG3, 296-40538-1-ND, 916 | 1727-74AHCT541PW-Q100JCT-ND | 4,074 |
+| U11 '175 (rev C: also U24) | SN74HC175PWR | 296-8258-1-ND | 4,434 |
+| U24 '175 (rev D, SOIC-16) | CD74AC175M96 | 296-31543-1-ND | 1,745 |
+| U26 '153 (rev D) | CD74AC153PWR | 296-CD74AC153PWRCT-ND | 2,986 |
+| U12 '4040 | SN74HC4040PWR | 296-8325-1-ND | 32,703 |
+| U13 '74 | SN74AHCT74PWR | 296-4773-1-ND | 7,102 |
+| U14 '139 | SN74AHCT139PWR | 296-4671-1-ND | 1,126 |
+| U15 '08 | SN74AHCT08PWR | 296-1107-1-ND | 5,430 |
+| U16 '02 | SN74AHCT02PWR | 296-4639-1-ND | 3,202 |
+| U17 '32 | SN74AHCT32PWR | 296-1119-1-ND | 3,438 |
+| U18 '04 | SN74AHCT04PWR | 296-1106-1-ND | 1,701 |
+| U19 3-input AND | SN74LVC1G11DBVR (SOT-23-6) | 296-16810-1-ND | 73,420 |
+| X1 16 MHz | ECS-3225MV-160-BN-TR3. Datasheet: 1 = tri-state (high or open = run), 2 GND, 3 out, 4 VDD (1.62–3.63 V, so BBB_3V3 only); the numbering matches the KiCad ASE footprint | 50-ECS-3225MV-160-BN-TR3CT-ND | 7,868 |
+| C26, C27 10 µF | Murata GRM21BR61E106KA73L (±10 %; the ±20 % MA73K is 0) | 490-5523-1-ND | 1,506,925 |
+| R16 0 Ω (rev D) | Panasonic ERJ-3GEY0R00V | P0.0GCT-ND | 4,036,566 |
+| RN8 `_DSACK` pull-ups (rev C) | Bourns CAY16-102J4LF, 4 × 1 kΩ (2 used), same family as the 10 k / 33 Ω arrays; Digi-Key MX 2026-10-25: active | CAY16-102J4LFCT-ND | 146,420 |
+| F2 front-panel polyfuse | Littelfuse 1206L050YR (the old number F3470CT-ND no longer exists) | F2112CT-ND | 4,932 |
+| J7 BBB headers (rev D) | 2 × 2×23 male header, 2.54 mm, on the top side; **the user has them**. Reference part Samtec TSW-123-07-G-D: 2.54 mm plastic, 5.84 mm mating pins, so the BBB PCB sits about 11 mm up (2.54 + its 8.5 mm sockets). Rev C used 2 × Samtec ESQ-123-14-G-D stack-through sockets (SAM9321-ND) | 612-TSW-123-07-G-D-ND | 566 |
+| J2 front panel (rev D) | 3M N2520-5002-RB, 2×10 shrouded header, **right angle** (rev C: N2520-6002-RB vertical, MHC20K-ND). Its mating face is 9.91 mm from the near pin row (3M TS-0770-K), 0.83 mm nearer the pins than the KiCad footprint outline | MHE20K-ND | 2,430 |
+| J8 RTC battery | JST B2B-PH-K-S (2 mm, vertical); CR2032 with leads on PHR-2 (455-1165-ND) + 2 × SPH-002T-P0.5S, sold as a strip of 100 (455-1127-100-ND; the cut-tape number is gone). No crimp tool: 455-3082-ND, a lead crimped at both ends, cut in half. Replaces the Keystone 3034 holder (too big) | 455-1704-ND | 315,634 |
+| BBB mounting | 4 × Würth 970110321, M3 F-F hex standoff, 11 mm (length = BBB height on J7, verify); 8 × APM Hexseal RM3X6MM 2701, M3 × 6 pan head, 335-1156-ND (72,143) | 732-10550-ND | 23,186 |
 
 TI's 3.3 V-in / 5 V-out LVxT parts are stocked if needed: SN74LV1T34DBVR (296-37176-1-ND) and
-SN74LV4T125PWR (296-40545-1-ND). The remaining lines are J1, J2, DS3231, 24LC256, passives, fuses and TVS.
-They were checked for rev B and carry the same Digi-Key numbers.
+SN74LV4T125PWR (296-40545-1-ND). The other lines (J1 1195-1155-ND 8,445; DS3231SN# 872; 24LC256 6,721; F1, D1, the
+LEDs, resistors, arrays and capacitors) are in stock with the numbers in `bom.csv`.
 
 **LCSC / JLCPCB BOM** (`bom_lcsc.csv`, from `bom_lcsc.py`, stock read from the JLCPCB library 2026-10-25). Same
 C-numbers on lcsc.com; the columns load into JLCPCB's BOM upload. Substitutes where the Digi-Key part has no LCSC
@@ -304,14 +307,14 @@ stock, all pin- and footprint-compatible:
 
 | Refs | Digi-Key part | LCSC part | Why it is OK |
 |---|---|---|---|
-| U3–U6 | SN74AHCT574PWR | Toshiba 74VHCT574AFT (C2677834) | VHCT = AHCT: TTL inputs, same speed |
+| U10, U21 | Nexperia 74AHCT541PW-Q100J | TI SN74AHCT541PWR (C50989) | same AHCT part |
 | U16 | SN74AHCT02PWR | onsemi MC74ACT02DTR2G (C463798) | TTL inputs for the 3.3 V GPMC signals; faster |
 | U17 | SN74AHCT32PWR | Nexperia 74AHCT32PW-Q100J (C554657) | same AHCT part |
 | U13 | SN74AHCT74PWR | Nexperia 74AHCT74PW,118 (C554714) | same AHCT part |
 | U11 | SN74HC175PWR | Nexperia 74HC175PW,118 (C546669) | same HC part |
 | X1 | ECS-3225MV-160-BN-TR3 | ECS-2333-160-BN-TR (C2451111) | 3.3 V, 3.2 × 2.5 mm; pin 1 tri-state (high/open = run), 2 GND, 3 out, 4 VDD per the ECS datasheet |
 | C25 | T520V107M010ATE050 | KEMET T495D107K010ATE100 (C122321) | 7343 pads; D case is 3.1 mm tall |
-| C26, C27 | GRM21BR61E106MA73K | Samsung CL21A106KAYNNNE (C15850) | same value and rating |
+| C26, C27 | GRM21BR61E106KA73L | Samsung CL21A106KAYNNNE (C15850) | same value and rating |
 | D1 | Littelfuse SMBJ5.0A | Vishay SMBJ5.0A-E3/52 (C61069) | same part number |
 | J2 | 3M N2520-5002-RB | ZHOURI DC3-2.54-20PAL (C5156671) | 2 × 10 right-angle shrouded header; check its drawing against the footprint |
 
@@ -439,8 +442,10 @@ ERJ-3GEY0R00V C122704.
 3. **Rev D PCB:** placed and routed with the rev D netlist and the user's mechanics, DRC clean; fab files in
    `hw/lc584gpmc_revD/fab/` (§9, 2026-11-27).
    Still to do or check:
-   - review the routing by eye, mainly the supply tracks (all supply nets are 0.4 mm traces, about 50 cm of +5V and
-     30 cm of 3V3, with no supply plane);
+   - review the routing by eye. The supply tracks were checked on 2026-11-27 with a DC solve of the copper. All supply
+     nets are 0.4 mm traces with no plane. At typical load (BBB 0.5 A, panel 0.2 A, logic 0.14 A) the BBB's VDD_5V is
+     146 mV below F1, where rev C, which runs, has 185 mV. At 1 A BBB plus 0.5 A panel it is 280 mV, with about 20 °C
+     rise on the outer layers. BBB_3V3 drops 7 mV;
    - clean up the silkscreen;
    - rev D: the BBB height on the user's headers (about 11 mm) and the M3 standoffs to match;
    - rev D: J1's board-edge distance (5.3 mm to row a) against the real connector and the shield;
