@@ -1,6 +1,6 @@
 # CPU-card chips seen by 6.7.0: MDS410, MNX401 (CPU side), others
 
-Status: reference, 2026-11-16. View: 6.7.0 I/O references (`extracted/93xx670/io_refs.txt`), docs/15 §2, the 9304
+Status: reference, 2026-11-16; §4 checked against LeCroy's PAL listings 2026-11-27. View: 6.7.0 I/O references (`extracted/93xx670/io_refs.txt`), docs/15 §2, the 9304
 manual 4-1/4-3. Tags: **[read]**, **[schematic]**, **[inferred]**, **[open]**.
 
 These chips sit on the original CPU card, so they never reach main-board J1. The BBB adapter replaces them (HDMI
@@ -29,7 +29,7 @@ registers.
 
 | Address | Device | Tag |
 |---|---|---|
-| 0x0110_0000/01 | card control/status; front-panel handshake (bit 7 = `-FPCP`, 0x80/0x00/0x40 writes) | [read] |
+| 0x0110_0000/01 | card control/status; front-panel handshake (bit 7 = `-FPCP`, 0x80/0x00/0x40 writes; 0x40 = a ≈10 µs `_FPRT` panel reset, cpu_card_pals.md §4.1) | [read], [listing] |
 | 0x0120_0000.. | Bt475 video DAC | [inferred] |
 | 0x0130_0080.., 0x0130_00C0.. | RS-232 (2661A, IRQ 2), GPIB (µPD7210, IRQ 3) | [read], [schematic: manual 4-9] |
 | 0x0130_0100..0240 | printer, Centronics, floppy (MCS3201, IRQ 4) | [read], [schematic: manual 4-9/4-10] |
@@ -38,6 +38,9 @@ registers.
 | 0x0140_E000 | front panel 68HC05C4, serial device 3 (docs/16 §2) | [read], [measured] |
 
 ## 4. CPU2 PALs read on the T48 (2026-11-16)
+
+**Checked 2026-11-27 against LeCroy's own ABEL listings** (cpu_card_pals.md §2): CORAIL-B, COPRIN-B and INTIME-B
+below are all right. The listings also cover the other CPU2 and CPU3 PALs.
 
 **Option key "CLEFFF"** (GAL16V8 as PAL16R6, socket A19; tools/gal16v8_dis.py, tools/clefff_sim.py): the array reads
 out. Simulated as 6.7.0 `FUN_3b28` reads it (serial device 2), it gives all 12 signatures with option mask 0xFFF:
@@ -66,7 +69,7 @@ combinational with **latches through I/O feedback**, and pin 17 `_SPER` (drawn a
 an input: it is never driven, and with it driven every pull-up and pull-down read agrees (`pal_learn.py --comb
 --drive 17`; 10 walks of 20000 single-bit steps; the rebuilt complex-mode fuse map, run asynchronously,
 reproduces all 399980 recorded steps). Pins: 1 FC0, 2 FC1, 3 BA16, 4 BA17, 5 BA31, 6 `_BAS`, 7 `_BGACK`, 8 `_BOOT`,
-9 `_RESET`, 11 `_BWT1`, 17 `_SPER` in; 12 `_CYAST`, 13 `_CCPU` (R35 22 Ω → J1 C21), 14 `_CFPC`, 15 `_AVEC`,
+9 `_RESET`, 11 `_BWT1`, 17 `_SPER` in; 12 `_CYRST` (read as `_CYAST` before the listing), 13 `_CCPU` (R35 22 Ω → J1 C21), 14 `_CFPC`, 15 `_AVEC`,
 16 NVBOT, 18 `_SPS`, 19 EMNX out, all always driven. With CS = FC1 * FC0 * `_BGACK` (a CPU-space cycle, FC = 7,
 while the 68020 owns the bus):
 
@@ -77,7 +80,7 @@ while the 68020 owns the bus):
 EMNX   = BA31 * /CS                           MNX401 enable
 /_SPS  = /_BAS * /_SPER * /_BWT1 + /_BAS * /_SPER * /_SPS    peripheral strobe, latched for the cycle
 /NVBOT = _BOOT + _RESET * /NVBOT              NVBOT = /_BOOT * (/_RESET + NVBOT)
-_CYAST = _RESET * _BAS + _RESET * /_BOOT * /NVBOT
+_CYRST = _RESET * _BAS + _RESET * /_BOOT * /NVBOT
 ```
 
 So **`_CCPU` is a "not CPU space" flag: high on every ordinary cycle, low only during IACK/coprocessor cycles**,

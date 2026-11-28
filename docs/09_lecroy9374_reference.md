@@ -148,6 +148,13 @@ BA13, BA12, BA7, BA6, BA5, BA4, BR_W. Output Y0 (19) = **SDRD** (15 kΩ pull-up)
 /OE (pin 11) tied to VCC (registered outputs unused). This is the software-option key. The address bits
 **BA4..BA7** match the LC584 option reads at 0x3440_D000 + {0x20…0xE0}.
 
+**Checked 2026-11-27 against LeCroy's SERAIL-C/SOLDAT-A listings (docs/chips/93xx/cpu_card_pals.md §4).**
+Items 1, 2, 3 (clock and strobe), 5 and 6 below are right. The corrections:
+- the C/D/E selects are set by any access to their address, not by BA9;
+- `_SCBA` also pulses at the start of every +0x200 strobe, not only on device F;
+- the serial window is acknowledged at `_BWT3`, so a pulse lasts about 4 BCK;
+- SOLDAT pin 14 times the `_FPRT` panel-reset pulse (0x0110_0000 bit 6).
+
 What this wiring implies **[inferred]** (the equations are not printed, but SOLDAT has no BA8/BA9 inputs
 and SERAIL has them):
 

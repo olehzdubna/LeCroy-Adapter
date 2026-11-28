@@ -138,6 +138,8 @@ after `_BAS`), but the original is a 15-step code counter, not a thermometer: `_
 other codes follow up to the bus time-out (`_BERR` at BCK 15). Main-board logic that decodes `_BWT` combinations
 (for example `_BWT1` high with `_BWT2` low, BCK 5) never sees them from U24. A GAL16V8 with the INTIME equations
 in U24's place would reproduce it exactly.
+**LeCroy's listing (2026-11-27, docs/chips/93xx/cpu_card_pals.md §2):** the read-out is exact, and CPU3 carries the
+same INTIME-B equations.
 
 **What the CPU-card schematics show (`archive/93xx/schematics/`, 2026-10-28):**
 - **CPU2 (9300-1 rev G):** INTIME (A32) is a PAL16R4.
@@ -145,7 +147,9 @@ in U24's place would reproduce it exactly.
   - Inputs: `_ITST`, `_IATC`, `_INT4`, `_ITMB`, `_INT3`, `_INT2`, `_INT1`, `_BAS`.
   - Registered outputs: `_BWT1..4` through 22 Ω. Combinational outputs: `_BERR`, `_IPL2..0`.
 - **CPU3 (9302-1 rev H):** INTIME-B (A35) has the same pinout. It is clocked from a BUFANE-A output, which comes from
-  HBCK; the phase relative to BCK is not readable.
+  HBCK; the phase relative to BCK is not readable. **From the listings (2026-11-27):** BUSARD-A makes BCK = HBCK/2
+  and starts `_BAS` on a BCK falling edge, and INTIME-B is drawn with a `_BCK` clock, so `_BWT1` still falls one BCK
+  after `_BAS` [listing, simulated; cpu_card_pals.md §5].
 - On both cards `_BWT1`/`_BWT3` also time the card's own peripherals (SESAME/MINIME).
 
 Our U24 steps on the BCK *rising* edge, half a BCK away from the CPU2 timing. This does not matter for the main-board
@@ -247,6 +251,10 @@ A per-model bracket or carrier plate is likely needed.
   **9304 (2026-11-17):** PERSIL_C, read on the T48 (docs/chips/README.md §2.1), has no `_CCPU` input. Its pin 19
   is `_SADC`, and C21 is not connected on the user's 1992 main board; the "pin 19" beep was B21. Leaving C21
   open on the 9304 is fine.
+  **CPU3 (2026-11-27, LeCroy's COPAIN-A listing, docs/chips/93xx/cpu_card_pals.md §5):** `_CCPU` is low for
+  CPU-space cycles and for BA30 = 0 cycles outside `_DSOPER` (the main-board window). It is high for main-board
+  cycles and during reset. So on both cards `_CCPU` is high whenever the main board is addressed, and a constant
+  high on C21 is right for the 9374 too.
 - ~~INTIME `_BWT` coding~~ (answered 2026-11-16, §4.1). PERSIL answered 2026-11-17 (docs/chips/README.md §2.1): 8-bit blocks
   `_DSACK0` on `_BWT1`, 16-bit blocks `_DSACK1` on `_BWT2` · `_BDS`. Still open: RUELLE (9374). A logic-analyser
   capture or a GAL read-out would settle it. The clocking and I/O are now known (§4.1).

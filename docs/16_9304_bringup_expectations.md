@@ -34,7 +34,8 @@ The 6.7.0 driver uses the same protocol, timeouts and commands as the LC584's 9.
   - read bit 7 = `-FPCP`;
   - write 0x80 = `-CPFP` low (strobe);
   - write 0x00 = release;
-  - write 0x40 before a transmission (attention; the LC584 has the same at 0x34700000).
+  - write 0x40 before a transmission. That bit drives a ≈10 µs `-FPRT` pulse, i.e. it resets the panel's 68HC05
+    (LeCroy's SERVAL/SOLDAT listings, docs/chips/93xx/cpu_card_pals.md §4.1; the LC584 has the same at 0x34700000).
 - **Timeouts:** ≤ 0xA0 (160) polls for `-FPCP` = 0 before a byte; ≤ 1000 for `-FPCP` = 1 after it.
   Errors: "io_fp_read:timeout", "io_fp_write:timeout", "io_fp_write: no response after restart/rewrite".
 - **Commands** (ROM 0x105A5C, RAM 0x0040_B0A2, 4-byte slots):

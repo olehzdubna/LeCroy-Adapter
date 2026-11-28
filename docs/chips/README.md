@@ -1,6 +1,6 @@
 # Chip register references
 
-Status: 2026-11-19. One file per chip, or per family where the parts are small.
+Status: 2026-11-27. One file per chip, or per family where the parts are small.
 
 - **`93xx/`**: the 9304 main board (CPU2 firmware 6.7.0 view, class 0) and the 9374 (class 9, firmware 8.2.2),
   both measured through the rev C adapter; notes on the other 93xx classes. This index covers it. The 9374 facts
@@ -32,6 +32,7 @@ where the file covers both, "9374" or "937x".
 | PCD8584 (A51) + 74HC4351 + EEPROM (A52) | I2C to probes and the board EEPROM (ProBus option; **not fitted on the user's 9304**) | 0x0308_0000 + 0x100·bus | [93xx/pcd8584.md](93xx/pcd8584.md) |
 | HSH410, SP97508B, MDX407, SRAM9314-3, PSRAM | digitizer chain and buffer memory; 0x02D0_0000 class probe | 0x0200_0000 + 0x40_0000·ch | [93xx/digitizer.md](93xx/digitizer.md) |
 | MDS410, MNX401 (CPU card), others | CPU-card chips that 6.7.0 touches (not on J1) | 0x0110_0000..0x0160_000F | [93xx/cpu_card_chips.md](93xx/cpu_card_chips.md) |
+| CPU2/CPU3 and I/O-card PALs | LeCroy's ABEL listings: CPU-card decode and DSACK timing, `_BWT`, serial port, panel reset, CPU3 bus interface, `_CCPU` | CPU card (not on J1) | [93xx/cpu_card_pals.md](93xx/cpu_card_pals.md) |
 
 ### 1.1 Index (9374, class 9)
 
@@ -51,7 +52,7 @@ The same addresses, mostly the same chips. What differs, and where it is written
 | Identification, status | serial reads 0x0140_1000 / 3000 / 4000 → class 9 | 0x0140_xxxx | [93xx/status_devices.md](93xx/status_devices.md) | measured |
 | ADC0858 | temperature, probe sense, CALMON (`wdadc`) | device 18 | [93xx/adc0858.md](93xx/adc0858.md) | measured |
 | PCD8584 + calibration EEPROM | fitted on the 9374: per-channel tables, ADC trims | 0x0308_0000 | [93xx/pcd8584.md](93xx/pcd8584.md) | measured |
-| GALs CHEMIN-A, ARTERE-B, AVENUE-A, RUELLE-A | buffer/ADC-memory access, decode | — | docs/19 §2.2 | not read (T48) [open] |
+| GALs CHEMIN-A, ARTERE-B, AVENUE-A, RUELLE-A | buffer/ADC-memory access, decode | — | docs/19 §2.2 | not read (T48), not in LeCroy's CPU-card listings [open] |
 
 ## 2. Main-board decode in one place [schematic 8-19, checked]
 

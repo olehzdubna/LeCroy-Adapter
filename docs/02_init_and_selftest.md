@@ -315,8 +315,9 @@ flags 0x01 = write base+0x200 (select/start), 0x04 = write **0x3440F000** (desel
 
 ### 4.2 Front panel 68HC05 (`fp_init` 0x1ba7b8, `Fp_Poll` 0x1ba160)
 Byte handshake: wait 0x34700000.bit7==0 (≤160 polls), write 0x34700000=0x80, shift 8 bits through
-0x3440E100, wait bit7 set (≤1000), write 0x34700000=0. Transmit first writes 0x40 and waits 800 µs
-(attention line, **guess**). Host commands: init `81 5A 0D` (0x1200c4), restart/version `81 53 06`
+0x3440E100, wait bit7 set (≤1000), write 0x34700000=0. Transmit first writes 0x40 and waits 800 µs.
+On the 93xx CPU cards that bit is a ≈10 µs `-FPRT` pulse (panel 68HC05 reset), and the LC584 capture shows an
+8.5 µs `-FPRT` pulse before a command (docs/chips/93xx/cpu_card_pals.md §4.1). Host commands: init `81 5A 0D` (0x1200c4), restart/version `81 53 06`
 (0x1200f0, reply must start with 0x5F). Poll every 30 ms, ≤0x22 bytes:
 `5F vv` heartbeat — **vv must be 0x0C** else "FP_Handle: 68HC05 version mismatch"; `5E` alive;
 `5D cc` "BAD_CODE"; `55 a b` GPIB address / RS-232 settings stored in the FP; `1s bbbbbb` button
@@ -333,7 +334,7 @@ exceeded" → restart (`0x1ba8ac`, "FP_Restart: timeout").
 | 0x34700000 R | bit7 | FP ready (handshake) | 0x12019c |
 | | bit6 | cold-boot request → NVRAM cleared by boot (**guess**: RETINE) | boot 0x2dc0 |
 | | bits 2,3,4,5 | PCMCIA card status (ready, battery, absent, WP – **guess**) | boot 0xac78, main 0x12ad9c |
-| 0x34700000 W | 0x80/0x40/0x00 | FP handshake / attention; 0x40 written at every boot | 0x2f7e40 |
+| 0x34700000 W | 0x80/0x40/0x00 | FP handshake; 0x40 = `-FPRT` pulse (panel reset), written at every boot | 0x2f7e40 |
 | 0x34700001 R | bit5 | debugger-enable jumper | boot 0x5398, 0x2f7e40 |
 | | bit6 | PCMCIA SWAP jumper (flash mapping) | 0x276364 |
 | 0x34700001 W | 0x44 mask | DRAM MAP1..0 (plus Vpp / card type bits per manual) | boot 0x2c74 |
