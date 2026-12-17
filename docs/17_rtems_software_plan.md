@@ -270,7 +270,8 @@ AM335x ROM ─► µSD: MLO ─► u-boot.img ─► (dev) tftp lc.img + dtb ─
 ```
 
 - **eMMC:** stays disabled, because gpmc_ad0..7 are its data lines (docs/12 §5). Boot always from µSD: erase
-  the eMMC once, so the ROM falls through to µSD.
+  the eMMC once, so the ROM falls through to µSD. A BBB with eMMC ran on rev D without interference; the loader
+  leaves a 400 kHz card clock running (docs/12 §11.13).
 - **Device tree:** our own `am335x-boneblack-lc.dts`:
   - eMMC (mmc2) disabled, McASP off, GPMC pins left to the board code;
   - HDMI I2C and cpsw kept.

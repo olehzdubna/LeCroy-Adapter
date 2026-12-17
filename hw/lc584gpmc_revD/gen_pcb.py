@@ -13,7 +13,9 @@ Board 100 x 100 mm, corners (50, 50)-(150, 150), 4 layers.  Rev D mechanics (the
   * Cut-out in the top edge over the part of the RJ45 (hanging down from the BBB) that is still over the board.
   * J2, right angle, on the left edge near the top, its opening toward the edge: the front panel is on that side.
 TI TSSOP logic in rows above J1 (outputs toward J1), glue logic between the BBB headers, passives placed greedily
-next to the pins they serve (autoplace.py from rev B)."""
+next to the pins they serve (autoplace.py from rev B).
+Rev D1 (side cut-outs at J1, J8 on the top side, silkscreen labels) is made by revd1.py on the routed board; this script
+still gives rev D."""
 import sys, os, math, hashlib, uuid
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import pcbnew

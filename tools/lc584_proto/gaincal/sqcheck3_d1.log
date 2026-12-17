@@ -1,0 +1,21 @@
+   0.02 V/div: /1 x1, gain 24a3, CAL 2333, ground at -79.9
+   steady levels: low -79.875, high 80.583, step 160.458
+   record 0: -87..88, edges at 45298, 95298
+   record 1: -86..87, edges at 49014, 99014
+   record 2: -85..87, edges at 894, 50894
+   record 3: -85..85, edges at 3426, 53426
+   record 4: -87..87, edges at 8825, 58826
+   record 5: -85..87, edges at 12899, 62899
+   record 6: -87..87, edges at 16395, 66395
+   record 7: -87..86, edges at 17241, 67242
+   record 8: -87..87, edges at 22131, 72131
+   record 9: -87..87, edges at 24626, 74626
+   record 10: -89..85, edges at 29143, 79144
+   record 11: -87..87, edges at 31507, 81508
+   high plateau, mean in the windows after the edge (5-20, 20-50, 50-100, 100-150, 150-200, 200-300, 300-400, 400-490 us): 80.629, 80.615, 80.615, 80.588, 80.582, 80.563, 80.572, 80.562  (11 11 12 12 12 12 12 12 plateaus)
+   low  plateau, mean in the windows after the edge (5-20, 20-50, 50-100, 100-150, 150-200, 200-300, 300-400, 400-490 us): -80.015, -79.987, -79.981, -79.941, -79.946, -79.927, -79.932, -79.911  (12 12 12 12 11 9 9 10 plateaus)
+   steady levels again: low -79.897, high 80.513, step 160.410
+   square wave, high minus low in each window, against the steady step: 160.643 (+0.13 %), 160.602 (+0.10 %), 160.596 (+0.10 %), 160.529 (+0.06 %), 160.528 (+0.06 %), 160.490 (+0.04 %), 160.504 (+0.04 %), 160.473 (+0.02 %)
+   mean over the plateaus from 5 us after the edge: 160.520 = steady step +0.054 %
+   0.2 V/div: /10 x1, gain 2475, CAL 3fff, ground at -80.0
+   errors 0; 25 s

@@ -1,6 +1,7 @@
-# lc584gpmc rev D — fabrication files (2026-11-27, not ordered yet)
+# lc584gpmc rev D — fabrication files (2026-11-27; built, first run 2026-12-12)
 
-Generated from `../lc584gpmc.kicad_pcb` (title block rev D) with kicad-cli 10.0.4.
+Generated from the routed rev D board with kicad-cli 10.0.4. `../lc584gpmc.kicad_pcb` is rev D1 since
+2026-12-14; the rev D1 fab files are in `revD1/`.
 The rev C files as ordered are in `../../lc584gpmc_revC/fab/`.
 
 **Before ordering**, check the open mechanical items in docs/12 §10 item 3:

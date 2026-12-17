@@ -1,0 +1,16 @@
+== frame 0, /10 x1, gain 2fec, 320 counts per volt: step wanted, read; each ADC against the mean, %
+   160:  160.21 at 2fff   a -0.011  b -0.000  c +0.009  d +0.005   spread 0.020
+   166:  166.24 at 3099   a +0.023  b +0.001  c +0.011  d -0.033   spread 0.056
+   136:  136.25 at 2d99   a +0.072  b +0.143  c -0.093  d -0.120   spread 0.262
+   144:  144.24 at 2e66   a -0.024  b +0.075  c -0.088  d +0.036   spread 0.163
+   152:  152.26 at 2f33   a -0.028  b +0.002  c -0.033  d +0.057   spread 0.090
+   160:  160.22 at 2fff   a -0.012  b +0.000  c -0.002  d +0.013   spread 0.025
+   168:  168.22 at 30cc   a +0.034  b +0.008  c +0.005  d -0.052   spread 0.085
+   176:  176.09 at 3199   a +0.076  b +0.075  c -0.003  d -0.153   spread 0.229
+   184:  184.06 at 3266   a +0.068  b +0.156  c +0.044  d -0.271   spread 0.427
+   166:  166.22 at 3099   a +0.024  b +0.001  c +0.011  d -0.035   spread 0.059
+   160:  160.21 at 2fff   a -0.015  b +0.000  c +0.004  d +0.010   spread 0.025
+> lc584 fe | rc 0 | front end 0 (record ch1): 107e00 / front end 1 (record ch3): 407e00 / front end 2 (record ch2): 107e00 / front end 3 (record ch4): 407e00 / calibrator latch: 00
+   ch1 -83..83 (0.13) ch2 -84..-76 (-80.37) ch3 -84..-76 (-79.97) ch4 -84..-75 (-79.50)
+   gain 2595, offset 21b2; errors 0; 188 s
+exit 0 at 18:08:34

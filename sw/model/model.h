@@ -20,7 +20,7 @@ struct model_info {
 	enum model_family family;
 	char name[8];		/* "9304", "9314", "LC584", ... */
 	int cls;		/* 93xx main-board class (6.7.0 0x0040_BC42), -1 = unknown */
-	bool ccpu_pp1;		/* CTRL.PP1 level that makes the 93xx main board answer */
+	bool ccpu_pp1;		/* CTRL.PP1 level that makes the main board answer (LC584: 1, the register window) */
 	uint8_t status;		/* 93xx serial device 11 (status) */
 	uint32_t mem_points[4];	/* buffer memory per channel, 0 = not sized */
 };
@@ -106,8 +106,151 @@ typedef void (*model_log_fn)(void *arg, const char *fmt, ...);
 #define   STATUS_OVL_EXT	0x20u
 #define M93_OVL_EXT		4	/* index of the external trigger input in struct m93xx_overload */
 
-/* LC584 (docs/06 §3.1, docs/14 §7) */
-#define LC584_MTC428_SIG	0x23490007u	/* 8-bit, reads 0x96 */
+/*
+ * LC584 (docs/06 §3.1, docs/14 §7): the MTC428 transfer controller, 8-bit on BD15..8, in the register window that
+ * PP1 = 1 selects (BBB 2026-12-12; PP2 alone leaves it silent).
+ */
+#define LC584_MTC428		0x23490000u
+#define   MTC428_MODE		0x00	/* readout command in the high nibble: 0x10 before the skip, 0x30 to store */
+#define   MTC428_HMM		0x01	/* channels that take part in a transfer, A..D = bits 7..4 */
+#define   MTC428_RST		0x03
+#define   MTC428_SCAN		0x04	/* W: samples to move, 2 bytes; R: bit 7 of the first byte = busy */
+#define   MTC428_SCAN_MAX	0x3fffu
+#define   MTC428_REV		0x06	/* major.minor; high nibble 1 = the later programming, without signature */
+#define   MTC428_SIG		0x07	/* 0x96 on the earlier programming */
+#define   MTC428_DRAM_INC	0x08	/* R/W: the later programming's write test (0x0A), DRAM add inc */
+#define   MTC428_BUF_ADD	0x0c	/* R: buffer address in bytes, 4 bytes */
+/*
+ * Everything in the register window is a byte port on BD15..8, and a 16- or 32-bit register is that many byte
+ * registers, most significant first (BBB 2026-12-13): the original CPU card splits its word accesses, this adapter
+ * does not, so words go out with m93xx_write_be().
+ *
+ * MAM424 acquisition memories (docs/chips/lc584/mam424_hmm436.md): 4 channels x 4 interleaved paths x chips a, b.
+ * A block is 16 samples of a path = 64 samples of the channel. Address bits 15..12 pick the channel (A = bit 15),
+ * 11..8 the path (a = bit 11), 6..5 the chip. LC584_MAM_ALL(chip) writes that chip on every channel and path.
+ */
+#define LC584_MAM(ch, path, chip)	(0x23000000u | (0x8000u >> (ch)) | (0x0800u >> (path)) | ((uint32_t)(chip) << 5))
+#define LC584_MAM_ALL(chip)	(0x2301f300u + 0x20u * (chip))
+#define   MAM_SA		0x00	/* 2 bytes, 15 bits: start block (reload value of the block counter) */
+#define   MAM_MD		0x02	/* 2 bytes, 15 bits: blocks until the counter reloads */
+#define   MAM_CS		0x04	/* W: command */
+#define   MAM_EA		0x04	/* R, 2 bytes: block counter */
+#define   MAM_SR		0x08	/* bit 0: the chip that starts, bit 2: always set */
+#define   MAM_OA		0x09
+#define   MAM_TC		0x0f
+#define LC584_MAM_BLOCK		64u	/* samples of a channel per MAM block */
+/* MNX427 min/max and format chips, one per channel (A = bit 15); several address bits = write to several */
+#define LC584_MNX(ch)		(0x23480000u | (0x8000u >> (ch)))
+#define LC584_MNX_ALL		0x2348f000u
+#define   MNX_MODE		0x00
+#define   MNX_COMPUTE		0x02	/* bit 5: gate, samples pass to the buffer memory */
+#define   MNX_FORMAT		0x04
+#define   MNX_MNMX		0x06
+#define   MNX_MIN		0x08	/* R: lowest and highest code since MNX_MNMX was written, signed */
+#define   MNX_MAX		0x0a
+/* MCG426 clock generator (docs/chips/lc584/mcg426.md) */
+#define LC584_MCG		0x23440000u
+#define   MCG_SS		0x00	/* W: 1 = run */
+#define   MCG_ST		0x00	/* R */
+#define     MCG_ST_S2EDGE	0x10u	/* base period 250 ps instead of 500 ps */
+#define   MCG_CS		0x01
+#define     MCG_CS_ENPHDET	0x04u
+#define   MCG_FD		0x02	/* divider code; 0xEE goes first whenever it is written */
+#define     MCG_FD_FIRST	0xeeu
+#define     MCG_FD_20		0x30u	/* base period x 20 */
+#define     MCG_FD_40		0x72u	/* base period x 40 */
+#define   MCG_MC		0x03	/* W: 0 = clear */
+/* MTB411(A) time base, same part as on the 93xx at another address and with normal read timing */
+#define LC584_MTB		0x23430000u
+#define   LMTB_CD		0x00	/* bit 7 stays set on an MTB411A */
+#define   LMTB_SS		0x01	/* W: 1 = armed; R: status, bit 3 = no trigger yet */
+#define   LMTB_PE		0x02	/* 2 bytes: blocks before a trigger is accepted, - 1 */
+#define   LMTB_MD		0x04
+#define   LMTB_MA		0x06
+#define   LMTB_CLR		0x0e
+#define   LMTB_PO		0x10	/* 4 bytes: blocks after the trigger, - 2 */
+#define   LMTB_CTS		0x18
+#define   LMTB_T1		0x20
+#define   LMTB_T2		0x24
+#define   LMTB_FD		0x28
+#define   LMTB_DV		0x2c
+#define   LMTB_T3		0x30	/* MTB411A only */
+#define   LMTB_T4		0x34
+/* bit-serial devices (docs/chips/lc584/strap_status_165.md, hsy425_inputsel.md) */
+#define LC584_SER_SDROV		0x34404000u	/* R, 16 bits: overloads in the high byte; the low byte is no status */
+#define LC584_SER_HSY		0x34416000u	/* W, 32 bits: HSY switchyard paths */
+#define   HSY_4CH		0xedeef5f6u	/* every input to its own ADCs */
+#define LC584_SER_INSEL		0x34418000u	/* W, 8 bits: digitizerInSel */
+#define   INSEL_4CH		0x66u
+/*
+ * Front ends, digitizer trims and the calibration source, all write only (docs/chips/lc584/front_end.md,
+ * precision_dac.md, ham435_digitizer.md, ad9850.md; BBB 2026-12-13). A digitizer and its trims are numbered as the
+ * record channel they fill. Front-end frame k is the BNC of channel k + 1. With HSY_4CH it feeds, with its two DAC
+ * outputs, record channel LC584_FE_REC(k); other path words give other records (hsy425_inputsel.md 2.5).
+ */
+#define LC584_FE_REC(k)		((k) == 1 ? 2 : (k) == 2 ? 1 : (k))
+/* digitizer gain and offset trims: eight 10-bit codes, gain then offset of ADC a, d, b, c */
+#define LC584_SER_TRAD(ch)	(0x34408000u + 0x1000u * (ch))
+#define   DI_TRIM_BITS		80
+#define   DI_TRIM_MID		0x200u		/* gain 1 (0.9 at 0x100, 1.1 at 0x300), offset 0 (0.061 counts/step) */
+/* digitizer delay trims of two digitizers: sub-address ((ch & 1) * 4 + ADC), value */
+#define LC584_SER_DELAY(ch)	(0x34419000u + 0x1000u * ((ch) / 2))
+#define   DI_DELAY_NOM		90u		/* 9.3.0's value for no correction */
+/* front-end frame: out3..0, ctrl19..0 (the 9614-3's 24 bits) */
+#define LC584_SER_TRFE(k)	(0x34410000u + 0x1000u * (k))
+#define   LFE_OUT(k)		((k) & 1 ? 0x400000u : 0x100000u)	/* the output HSY_4CH takes from frame k */
+#define   LFE_GAIN_X2		0x040000u	/* ctrl19:18: x1 = 00, x2 = 01, x5 = 10 */
+#define   LFE_GAIN_X5		0x080000u
+#define   LFE_BWL_200M		0x010000u	/* ctrl17:16: full = 00 */
+#define   LFE_BWL_25M		0x020000u
+#define   LFE_ATT50_NONE	0x006000u	/* ctrl14:13 = 11: not in 50 ohm mode */
+#define   LFE_ATT1M		0x001800u	/* ctrl12:11: /1 = 10, /10 = 11, /100 = 01 */
+#define   LFE_ATT1M_1		0x001000u
+#define   LFE_ATT1M_100		0x000800u
+#define   LFE_DC		0x000400u	/* 0 = AC */
+#define   LFE_HZ		0x000200u	/* the 1 Mohm amplifier's path */
+#define   LFE_LZ		0x000100u	/* 50 ohm: left alone, nothing watches the overload yet */
+#define   LFE_TRANSIENT		0x000004u	/* set for a moment while the clamp changes */
+#define   LFE_CLAMP		0x000002u	/* 1 Mohm amplifier clamped */
+#define   LFE_NORMAL(k)		(LFE_OUT(k) | LFE_ATT50_NONE | LFE_ATT1M_1 | LFE_DC | LFE_HZ)	/* 1 Mohm DC, /1, x1 */
+/* the position 9.3.0 calibrates in */
+#define   LFE_CAL(k)		(LFE_OUT(k) | LFE_ATT50_NONE | LFE_ATT1M_1 | LFE_DC | LFE_CLAMP)
+/*
+ * MP7610 precision DACs: address 1..8 in bits 17..14 of a 24-bit frame, 14-bit code below it. A/B serves front-end
+ * frames 0 and 1, C/D frames 2 and 3. The offset DAC moves a record by -0.0228 counts a step in the normal position
+ * and by +0.0227 in the calibration position (gain 0x1000).
+ */
+#define LC584_SER_DAC(k)	(0x3441b000u + 0x400u * ((k) / 2))
+#define LC584_SER_DAC_E		0x3441b800u
+#define   LDAC_GAIN(k)		(1u + 4u * ((k) & 1))
+#define   LDAC_OFFSET(k)	(2u + 4u * ((k) & 1))
+#define   LDAC_E_CALBNC		1u		/* CAL BNC amplitude, 0x2000 = 0 V */
+#define   LDAC_CODE_MAX		0x3fffu
+#define   LDAC_GAIN_NOM		0x1000u		/* 10 div/V nominal */
+#define   LDAC_OFFSET_NOM	0x1fffu		/* 0 V nominal */
+/*
+ * AD9850 DDS, the source of the calibration square wave: 125 MHz clock, 32-bit tuning word. It works only with
+ * CALOSC_OSC set: it keeps its word for 0.2 s with the bit clear, not for 0.5 s, and takes no word after that. Not
+ * programmed after _RESET either. Without a word the calibration signal is only a DC level.
+ */
+#define LC584_SER_NCO		0x3441bc00u
+#define   NCO_CLK_HZ		125000000u
+#define   NCO_HZ_MAX		31250000u	/* 9.3.0's own frequency: 4 clock periods */
+/*
+ * Calibrator latch, a byte in the register window; 0 after _RESET. With CALOSC_OSC the square wave reaches all four
+ * channels, in every relay position: AC coupled (0.9 us) on a DC level, so the tops are flat from about 5 MHz.
+ */
+#define LC584_CALOSC		0x23460000u
+#define   CALOSC_POWERSD	0x01u		/* switches the instrument off: lc584_calosc() refuses it */
+#define   CALOSC_BUZZER		0x04u
+#define   CALOSC_OSC		0x10u
+#define   CALOSC_BNC(n)		((uint8_t)((n) << 5))	/* CAL BNC: 0 square wave, 1 pulse, 2 trigger out, 3 ground */
+/*
+ * Buffer memory (docs/04 §5): 16-bit words, ADC code in the high byte, 4 MB used per channel. PP1 = 1 and PP2 = 1
+ * select it (BBB 2026-12-12). Each read returns the word of the previous access (the MTC428's read latch).
+ */
+#define LC584_BUF(ch)		(0x28000000u + 0x00800000u * (ch))
+#define LC584_BUF_WORDS		0x200000u
 
 /* Try both _CCPU levels; a 93xx main board answers the DAC (16-bit) at the right one. */
 int m93xx_find_ccpu(struct bus *bus, struct model_info *mi, model_log_fn log, void *arg);
@@ -616,10 +759,104 @@ bool m93xx_poll_ms(bool (*ok)(struct bus *), struct bus *bus, unsigned ms, m93xx
 #define M93_READY_MS		100	/* arm to ready, at most, beyond twice the ring fill */
 int m93xx_acq_mean(struct bus *bus, struct m93xx_regs *r, int ch, m93xx_delay_fn delay, void *arg, float *mean);
 
-/* LC584: MTC428 signature at 0x2349_0007 (odd 8-bit register, BA0F path). */
+/*
+ * LC584: the firmware's board detect (0x8b198, docs/02) on the MTC428, with PP1 = 1, PP2 = 0 left set when it
+ * answers. Writes 0x0A to +8 (and restores it) only if PP1 gates the answer and +6 reads a later revision.
+ */
 bool lc584_present(struct bus *bus, model_log_fn log, void *arg);
 
-/* Whole detection: 93xx first (both _CCPU levels), then LC584. */
+/* LC584 window selects (CTRL PP1/PP2, docs/12 §11.2): registers 0x23xx, buffer memory 0x28xx, or neither */
+enum lc584_window { LC584_WIN_NONE, LC584_WIN_REGS, LC584_WIN_BUF };
+void lc584_window(struct bus *bus, enum lc584_window w);
+
+/*
+ * n words of channel ch's buffer from word index first, in order: one extra read first for the read latch.
+ * Leaves the register window selected. 0, -EINVAL or -EIO.
+ */
+int lc584_buf_read(struct bus *bus, int ch, uint32_t first, uint16_t *buf, size_t n);
+
+/*
+ * LC584 acquisition (docs/04 §6): the 9.3.0 sequence for 4 channels at 100 MS/s with a forced stop, as first run
+ * on the instrument on 2026-12-13. There is no trigger yet.
+ */
+#define LC584_SAMPLE_PS		10000u		/* the one sample period so far */
+#define LC584_ACQ_MIN		64u
+#define LC584_ACQ_MAX		100000u		/* the record stays on MAM chip a, whatever the MAM size */
+#define LC584_ACQ_WAIT_MS	30u		/* arm to forced stop, as 9.3.0's AUTO time-out; + the record time */
+
+struct lc584_regs {
+	bool mtb_a;		/* MTB411A */
+	bool s2edge;		/* MCG426 base period 250 ps */
+	uint16_t sdrov;		/* as read by lc584_init, before the input select is written */
+	uint8_t mam_st;		/* MAM D/d chip a +8 as found (bit 3: 256K part) */
+	uint32_t fe[4];		/* front-end frames as written */
+	uint8_t calosc;		/* calibrator latch as written */
+	/* the armed acquisition, in MAM blocks except n and delay */
+	uint32_t n;		/* samples per channel */
+	uint32_t delay;		/* samples from the start of the record to the trigger point */
+	uint16_t seglen;	/* ring the MAMs record into */
+	uint16_t pre, post;
+};
+
+struct lc584_acq_info {
+	uint8_t mtb_st;		/* MTB411 status just before the stop */
+	uint16_t stop;		/* block the MAMs stopped in */
+	uint16_t rs;		/* block the readout starts in */
+	uint16_t skip;		/* samples dropped in front of the record */
+	int8_t min[4], max[4];	/* MNX427 results over the record */
+};
+
+/*
+ * Power-on set-up: MTC428, buffer-memory test, MNX427, MAM424 presence and the write-all address, MCG426, MTB411,
+ * HSY and digitizerInSel for 4 channels, then the digitizer trims at mid-scale, the front-end DACs at their nominal
+ * codes, the calibrator off and every front end at LFE_NORMAL. Nothing is armed. The front-end frames are written
+ * as after _RESET, without the clamp sequence: a front end left in the calibration position goes back with
+ * lc584_fe_set() first. delay is used for the MNX427 reset. 0, -ENODEV (no LC584 board) or -EIO (a step failed; the
+ * log says which).
+ */
+int lc584_init(struct bus *bus, struct model_info *mi, struct lc584_regs *r, m93xx_delay_fn delay, void *darg,
+    model_log_fn log, void *arg);
+
+/*
+ * Front-end frame k. A change of LFE_CLAMP goes in three frames with waits between them, as 9.3.0 does it; so the
+ * way to the calibration position and back is lc584_fe_set(LFE_CAL(k)) and lc584_fe_set(LFE_NORMAL(k)).
+ * -EINVAL for a frame number out of range or a word with LFE_LZ.
+ */
+int lc584_fe_set(struct bus *bus, struct lc584_regs *r, int k, uint32_t word, m93xx_delay_fn delay, void *darg);
+/* one output of a precision DAC: dev = LC584_SER_DAC(k) or LC584_SER_DAC_E, addr 1..8. -EINVAL out of range. */
+int lc584_dac(struct bus *bus, uint32_t dev, unsigned addr, uint16_t code);
+/* gain and offset trims of digitizer ch, ADC a..d; 10-bit codes */
+int lc584_di_trim(struct bus *bus, int ch, const uint16_t gain[4], const uint16_t offset[4]);
+/* delay trim of ADC adc (0..3 = a..d) of digitizer ch */
+int lc584_di_delay(struct bus *bus, int ch, int adc, uint8_t val);
+/* the calibrator latch. -EINVAL with CALOSC_POWERSD, -EIO. */
+int lc584_calosc(struct bus *bus, struct lc584_regs *r, uint8_t val);
+/*
+ * Tuning word of the DDS for hz, as 9.3.0 rounds it, and the load: two short frames that put the AD9850 in serial
+ * mode with a clear control byte, then the word, bit 0 first. Lost unless CALOSC_OSC is set: lc584_cal().
+ */
+uint32_t lc584_nco_word(uint32_t hz);
+void lc584_nco_load(struct bus *bus, uint32_t word);
+/*
+ * Calibration square wave of hz (up to NCO_HZ_MAX) into all four channels, or off with hz = 0: CALOSC_OSC, a wait
+ * if it was clear, then the DDS word. The front ends stay as they are. 0, -EINVAL or -EIO.
+ */
+int lc584_cal(struct bus *bus, struct lc584_regs *r, uint32_t hz, m93xx_delay_fn delay, void *darg);
+
+/* Time base, MAM ring and start for n samples per channel (LC584_ACQ_MIN..MAX). 0, -EINVAL or -EIO. */
+int lc584_acq_arm(struct bus *bus, struct lc584_regs *r, uint32_t n);
+/* Stop the clock generator and read the stop block. 0, -EIO, or -ERANGE (stop block outside the ring). */
+int lc584_acq_stop(struct bus *bus, struct lc584_regs *r, struct lc584_acq_info *ai);
+/*
+ * Move the n samples that end just before the stop block into each channel's buffer memory from word 0, oldest
+ * first, and read the MNX427 minima and maxima. 0, -EIO or -ETIMEDOUT (MTC428 stays busy).
+ */
+int lc584_acq_transfer(struct bus *bus, struct lc584_regs *r, struct lc584_acq_info *ai);
+/* All three, with the wait between start and stop. The record is then read with lc584_buf_read(ch, 0, ...). */
+int lc584_acq(struct bus *bus, struct lc584_regs *r, uint32_t n, m93xx_delay_fn delay, void *darg,
+    struct lc584_acq_info *ai);
+
+/* Whole detection: 93xx first (both _CCPU levels), then LC584 (also when the 93xx identification fails). */
 int model_detect(struct bus *bus, struct model_info *mi, model_log_fn log, void *arg);
 
 #endif

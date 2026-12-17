@@ -22,7 +22,7 @@
 #define CTRL_PP2	(1u << 5)
 #define CTRL_RESET_N	(1u << 6)	/* acquisition board _RESET */
 #define CTRL_BA0F	(1u << 7)	/* force BA0 = 1: odd register of an 8-bit port on BD15..8 */
-#define CTRL_SER_N	(1u << 8)	/* 0 = bit-serial mode: CS0 cycles only latch BA16..12, no strobes */
+#define CTRL_SER_N	(1u << 8)	/* 0 = bit-serial mode: CS0 cycles only latch the address, no strobes */
 #define CTRL_BERR_CLR_N	(1u << 9)	/* 0 = clear and hold the BERR latch */
 #define CTRL_FPRT_N	(1u << 10)	/* front panel FPRT */
 #define CTRL_FPRESET_N	(1u << 11)	/* front panel reset */
@@ -135,7 +135,8 @@ int bus_poll8(struct bus *bus, uint32_t addr, uint8_t mask, uint8_t want, uint32
 
 /*
  * Bit-serial engine (docs/12 §4.1). dev is the device address (e.g. 0x01404000 on the 93xx,
- * 0x34405000 on the LC584): its BA16..12 select the device.
+ * 0x34405000 on the LC584): its BA16..12 select the device, and BA11..10 are latched with them
+ * (the LC584 DACs and DDS at 0x3441B000..BC00).
  */
 enum ser_flags {
 	SER_STROBE_BEFORE = 1 << 0,	/* pulse _STRA before shifting (read: load the device) */

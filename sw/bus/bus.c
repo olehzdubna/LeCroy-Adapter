@@ -244,11 +244,14 @@ int bus_poll8(struct bus *bus, uint32_t addr, uint8_t mask, uint8_t want, uint32
 	return 0;
 }
 
-/* Latch BA16..12 of a serial device address: a CS0 write in serial mode, no bus strobes. */
+/*
+ * Latch BA16..10 of a serial device address: a CS0 write in serial mode, no bus strobes. BA16..12 select the device;
+ * the LC584 splits 0x3441_B000 four ways on BA11..10.
+ */
 static void ser_latch(struct bus *bus, uint32_t dev)
 {
 	select_page(bus, dev);
-	bus->port->wr8(bus->port->ctx, OFF_OF(dev) & 0x1f000u, 0);
+	bus->port->wr8(bus->port->ctx, OFF_OF(dev) & 0x1fc00u, 0);
 }
 
 static void ser_pulse(struct bus *bus, uint16_t line)

@@ -128,6 +128,7 @@ int m93xx_init(struct bus *bus, struct model_info *mi, struct m93xx_regs *regs, 
 
 	regs->fd = MTB_FD_IDLE;
 	regs->fd_clk_ns = 0;	/* 100 MHz, not a 937x _TRIB clock */
+	regs->trib = 0;		/* none on the 930x; a previous init9374 must not change the sample period */
 	regs->rec = M93_REC_POINTS;
 
 	LOG("6. _SWREG %02x\n", SWREG_NORMAL);

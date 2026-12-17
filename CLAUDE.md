@@ -24,10 +24,10 @@ separate builds (`docs/14`).
     generators, then regenerate;
   - do not edit the KiCad files by hand;
   - after `gen_pcb.py` changes `swaps.json`, rerun `gen_sch.py`, `check_kicad.py`, `sim.py` and the BOM scripts.
-- **Front frame** (`hw/front_panel_9374/`):
+- **Front frames** (`hw/front_panel_9374/`, `hw/front_panel_lc584/`):
   - `front_panel.py` generates the STEP, STL and preview files; change its parameter table `P`, not the outputs;
   - every value in `P` keeps its source tag (`[user]` measured, `[drw]` scaled off a drawing, `[est]` and so on);
-    see `docs/21`.
+    see `docs/21` for the 9374 and the script's header for the LC584.
 - **Rev C is frozen.** `hw/lc584gpmc_revC/` is the board as built and ordered; leave it unchanged. New work goes in
   rev D (or a new revision directory).
 - **Schematic style.** Draw traditionally:

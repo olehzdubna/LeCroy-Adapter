@@ -5,19 +5,21 @@ BeagleBone Black sits on an adapter board in the CPU slot and runs the instrumen
 original backplane.
 
 This repository contains:
-- **the adapter board**, in two revisions;
+- **the adapter board**, revisions C, D and D1;
 - **the firmware**, on RTEMS 7, plus host tools;
 - **the reverse-engineering notes** behind both.
 
 The adapter board connects the BBB's GPMC bus to the scope's 68k-style backplane with 74-series logic and no
 CPLD or FPGA. It has a PAGE/CTRL/STATUS register set, Intel→Motorola strobe logic, DSACK→WAIT and a bus time-out.
 
-## Status (2026-11-27)
+## Status (2026-12-17)
 
 | | |
 |---|---|
 | **Rev C board** | Built (ordered 2026-10-25). Runs in a 9304 and a 9374: identification, front end, calibration, trigger, time base and acquisition are being brought up (`docs/16`, `docs/18`, `docs/19`). |
-| **Rev D board** | Designed, not built yet. Turns the rev C bodges into parts and moves the BBB and J1 for the LC584's shield. Schematic, logic simulation, routed PCB and fab files are done (`docs/12`). |
+| **Rev D board** | Built; runs in a 9314 and an LC584 since 2026-12-12 (`docs/12` §11). Turns the rev C bodges into parts and moves the BBB and J1 for the LC584's shield. Open on the 9314: MTB411 reads are stable only about 600 ns into the cycle. |
+| **Rev D1 board** | Rev D with side cut-outs at J1, the battery connector on the top side and a cleaned-up silkscreen. Fab files are done; not ordered yet (`docs/12` §9). |
+| **LC584** | Acquires on all four channels, 2 GS/s each, and 8 GS/s on one input with host scripts. The gain of all four inputs is calibrated with the CAL signal (`docs/12` §11.3–11.17); the tables are not in the firmware yet. |
 | **Firmware** | RTEMS 7 on the BBB. A bring-up shell, telnet and a script port over the network, in-place updates, the front-panel link and HDMI output (`sw/README.md`, `docs/17`). |
 | **Screen / UI** | Portable C, running today in a Qt6 desktop mock-up of the 93xx front panel (`docs/20`). |
 
@@ -26,10 +28,11 @@ CPLD or FPGA. It has a PAGE/CTRL/STATUS register set, Intel→Motorola strobe lo
 | Path | What |
 |---|---|
 | `hw/lc584gpmc_revC/` | Rev C adapter as built: KiCad 10 project, generator scripts, BOMs, the fab files as ordered |
-| `hw/lc584gpmc_revD/` | Rev D adapter: the same flow, routed, with fab files in `fab/` |
+| `hw/lc584gpmc_revD/` | Rev D adapter: the same flow. The routed board is rev D1; fab files are in `fab/` (rev D) and `fab/revD1/` |
 | `hw/front_panel_9374/` | 9374 front frame that takes an iPad 2 9.7" LCD in place of the CRT: FreeCAD script, STEP, STL print parts (`docs/21`) |
+| `hw/front_panel_lc584/` | LC584 frame that takes an iPad 3 9.7" LCD in place of the CRT: FreeCAD script, STEP, STL print parts |
 | `sw/` | Adapter firmware (RTEMS 7, BBB), host tests, Qt6 panel mock-up; see `sw/README.md` |
-| `tools/` | Network client for the adapter, front-panel capture decoder, the LC584 floppy-boot test rig (`lc584_test/`), Ghidra scripts, font generator |
+| `tools/` | Network client for the adapter, front-panel capture decoder, the LC584 floppy-boot test rig (`lc584_test/`), the LC584 acquisition and gain-calibration scripts (`lc584_proto/`), Ghidra scripts, font generator |
 | `docs/` | Reverse-engineering notes and design documents; the index is `docs/README.md` |
 
 ## Building
@@ -72,6 +75,9 @@ The flow needs:
 the fit report and the previews from the parameter table `P`. Every value in `P` carries its source tag (`docs/21`
 §6). The knob meshes come from a local archive that isn't published. Without it, the knobs are cylinders, which
 is all the STEP holds anyway.
+
+The LC584 frame works the same way: `freecadcmd hw/front_panel_lc584/front_panel.py`. It cites the author's photos
+and a scan of the LCD, which aren't published; the script doesn't read them.
 
 ## What is not here
 

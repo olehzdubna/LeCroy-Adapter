@@ -69,6 +69,8 @@ are fine. HC/CMOS inputs (V_IH ≈ 3.5 V at 5 V) are not.
 
 - `_BDS`, `_BUD`, `_BLD`, `_BWT1..4`, `_BCK` and BA26–31 have no receiver on the sheets that survive.
   They may go to the missing TIMEBASE 1/6 page (probably MTB411), or be unused.
+  - [measured 2026-12-13, docs/12 §11.3] The byte strobes are not used: every register is a byte port on BD15..8
+    selected by the address, BA0 included, and a 16-bit write stores its upper byte only.
 - No pull-ups to 5 V were found on CPU-driven lines. The only one seen is R6522, a 10 k **pull-down**
   near BR_W/`_BLD` (sheet 1/4). A 10 000 µF bulk capacitor C6501 sits on the +5 V input.
 - Lines driven by the acquisition board towards the CPU (`_DSACK0/1` from MTC428/PCD8584, `_ITMB`,

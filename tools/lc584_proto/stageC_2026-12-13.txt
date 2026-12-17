@@ -1,0 +1,32 @@
+ctrl: CTRL 375e (PP1 1, _RESET 1, BA0F 0, SER_N 1, FPRT_N 1)
+== C1 trims at mid-scale, delays nominal, front-end DACs nominal, front ends 1 Mohm DC
+   no signal ch1:   -9..  -3 mean   -5.84  phases   -5.81   -5.80   -5.39   -6.36
+   no signal ch2:   -4..   4 mean    0.34  phases    1.61    0.32    0.30   -0.88
+   no signal ch3:   14..  21 mean   17.66  phases   17.05   17.52   17.96   18.11
+   no signal ch4:  -17..  -7 mean  -12.43  phases  -13.35  -13.08  -10.68  -12.62
+== C2 offset DAC steps, front end 0
+   normal: 17.60 -5.85 -29.15 -> -0.0228 counts/step
+   cal: -31.32 -8.14 15.19 -> +0.0227 counts/step
+== C3 calibration position, square wave on, DDS word 09a02752 (4.7 MHz)
+   front end 0: offset DAC 14e5, record ch1 -71..71
+   front end 1: offset DAC 10ae, record ch3 -63..68
+   front end 2: offset DAC 136f, record ch2 -62..67
+   front end 3: offset DAC 1604, record ch4 -76..75
+   record ch1 (front end 0): -71..73; top 56.39, base -63.78, p-p 120.16
+      every fourth sample: top   56.46   56.31   56.96   55.81 | base  -63.61  -63.72  -63.03  -64.75
+      first 48: 54 52 52 51 -66 -64 -64 -66 -63 -63 -62 -63 -61 -61 66 60 60 58 56 56 55 53 54 52 52 -66 -63 -67 -64 -66 -64 -64 -61 -62 -59 -62 62 60 59 57 58 56 56 53 52 53 -63 -66
+   record ch3 (front end 1): -63..67; top 50.04, base -54.21, p-p 104.25
+      every fourth sample: top   49.06   49.62   50.53   50.96 | base  -53.77  -54.91  -53.62  -54.53
+      first 48: 49 47 46 45 -55 -57 -54 -54 -54 -56 -52 -54 -51 -52 55 57 53 52 52 50 49 47 47 46 44 -56 -57 -57 -55 -55 -55 -54 -52 -54 -51 -52 52 53 53 52 49 50 48 48 46 46 -59 -56
+   record ch2 (front end 2): -66..67; top 45.03, base -54.86, p-p 99.89
+      every fourth sample: top   45.73   45.02   45.37   43.99 | base  -52.81  -55.26  -55.27  -56.11
+      first 48: 43 40 40 37 -54 -56 -58 -57 -53 -55 -54 -54 -52 -54 65 48 49 47 46 44 45 42 42 39 43 -60 -58 -58 -54 -55 -56 -55 -51 -53 -54 -53 49 49 49 44 48 46 44 43 41 40 -46 -58
+   record ch4 (front end 3): -76..76; top 46.97, base -62.65, p-p 109.62
+      every fourth sample: top   46.06   46.22   48.50   47.12 | base  -63.53  -63.82  -60.45  -62.80
+      first 48: 45 43 44 41 -65 -66 -61 -64 -65 -64 -59 -62 -60 -61 56 52 50 47 48 47 45 45 45 43 42 -64 -63 -64 -64 -64 -61 -63 -62 -61 -59 -59 51 52 50 48 45 46 47 46 42 41 -68 -64
+== C4 back to the start
+   no signal ch1:   -9..  -3 mean   -5.82  phases   -5.80   -5.76   -5.40   -6.33
+   no signal ch2:   -4..   5 mean    0.37  phases    1.68    0.31    0.32   -0.82
+   no signal ch3:   14..  21 mean   17.68  phases   17.06   17.51   18.05   18.11
+   no signal ch4:  -16..  -8 mean  -12.40  phases  -13.33  -13.09  -10.60  -12.58
+errors: 0

@@ -189,6 +189,355 @@ static void test_identify(void)
 	mock9304_free(&m);
 }
 
+/* BBB 2026-12-12: the LC584's 9614-3 rev E answers in the register window with PP1 = 1, MTC428 revision 0x1d */
+static void test_identify_lc584(void)
+{
+	struct mock9304 m;
+	struct bus_port port;
+	struct model_info mi;
+
+	setup(&m, &port);
+	m.lc584 = true;
+	m.mtc[MTC428_REV] = 0x1d;
+	m.mtc[MTC428_DRAM_INC] = 0x01;
+	CHECK(model_detect(&bus, &mi, log_fn, NULL) == 0);
+	CHECK(mi.family == FAMILY_LC584 && strcmp(mi.name, "LC584") == 0 && mi.ccpu_pp1);
+	CHECK((bus.ctrl & (CTRL_PP1 | CTRL_PP2)) == CTRL_PP1);
+	CHECK(m.mtc[MTC428_DRAM_INC] == 0x01);		/* restored after the write test */
+
+	/* the earlier programming: signature 0x96 at +7 (odd, BA0F), and no write */
+	m.mtc[MTC428_REV] = 0x02;
+	m.mtc[MTC428_SIG] = 0x96;
+	m.mtc[MTC428_DRAM_INC] = 0x33;
+	CHECK(model_detect(&bus, &mi, log_fn, NULL) == 0 && mi.family == FAMILY_LC584);
+	CHECK(m.mtc[MTC428_DRAM_INC] == 0x33);
+
+	m.mtc[MTC428_SIG] = 0x00;
+	CHECK(model_detect(&bus, &mi, log_fn, NULL) == -ENODEV);
+	CHECK(mi.family == FAMILY_UNKNOWN);
+	CHECK((bus.ctrl & (CTRL_PP1 | CTRL_PP2)) == 0);
+	CHECK(m.violations == 0);
+	mock9304_free(&m);
+}
+
+/* BBB 2026-12-12: PP1 = PP2 = 1 is the buffer window, and each read returns the previous access's word */
+static void test_lc584_buffer(void)
+{
+	struct mock9304 m;
+	struct bus_port port;
+	uint16_t w, got[8];
+	int ch, i;
+
+	setup(&m, &port);
+	m.lc584 = true;
+	for (ch = 0; ch < 4; ch++)
+		for (i = 0; i < 8; i++)
+			m.lbuf[ch][0x100 + i] = (uint16_t)(((ch << 4) | i) << 8);
+
+	lc584_window(&bus, LC584_WIN_REGS);
+	CHECK(bus_probe(&bus, LC584_BUF(0), 2) == false);	/* not in the register window */
+	lc584_window(&bus, LC584_WIN_BUF);
+	CHECK(bus_read16(&bus, LC584_BUF(1) + 0x206, &w) == 0);
+	CHECK(bus_read16(&bus, LC584_BUF(1) + 0x206, &w) == 0 && w == 0x1300);	/* the second read is right */
+
+	for (ch = 0; ch < 4; ch++) {
+		CHECK(lc584_buf_read(&bus, ch, 0x100, got, 8) == 0);
+		for (i = 0; i < 8; i++)
+			CHECK(got[i] == (uint16_t)(((ch << 4) | i) << 8));
+		CHECK((bus.ctrl & (CTRL_PP1 | CTRL_PP2)) == CTRL_PP1);
+	}
+	CHECK(lc584_buf_read(&bus, 4, 0, got, 1) == -EINVAL);
+	CHECK(lc584_buf_read(&bus, 0, LC584_BUF_WORDS - 1, got, 2) == -EINVAL);
+	CHECK(m.violations == 0);
+	mock9304_free(&m);
+}
+
+static void lc584_setup(struct mock9304 *m, struct bus_port *port)
+{
+	setup(m, port);
+	m->lc584 = true;
+	m->mtc[MTC428_REV] = 0x1d;
+	m->mtc[MTC428_DRAM_INC] = 0x01;
+}
+
+/* the mock's clock is the bus clock: a wait has to move it */
+static void lc584_delay(void *arg, unsigned ms)
+{
+	struct mock9304 *m = arg;
+
+	m->t_ns += (uint64_t)ms * 1000000u;
+}
+
+/* field i of a digitizer trim frame: ten bits, the first on the wire on top */
+static unsigned di_field(const uint8_t *frame, unsigned i)
+{
+	unsigned v = 0, bit;
+
+	for (bit = 10 * i; bit < 10 * i + 10; bit++)
+		v = v << 1 | ((frame[bit / 8] >> (7 - bit % 8)) & 1);
+	return v;
+}
+
+/* BBB 2026-12-13: the set-up of docs/04 §6 ran on the instrument; SDROV read 80ff before it */
+static void test_lc584_init(void)
+{
+	struct mock9304 m;
+	struct bus_port port;
+	struct model_info mi;
+	struct lc584_regs r;
+	unsigned ch, path, chip, bad, i;
+
+	lc584_setup(&m, &port);
+	memset(&m.mam, 0x5a, sizeof(m.mam));
+	CHECK(lc584_init(&bus, &mi, &r, lc584_delay, &m, log_fn, NULL) == 0);
+	CHECK(mi.family == FAMILY_LC584);
+	for (ch = 0; ch < 4; ch++)
+		CHECK(mi.mem_points[ch] == LC584_BUF_WORDS);
+	CHECK(r.mtb_a && r.s2edge && r.sdrov == 0x80ff && r.mam_st == 0x5a && r.n == 0);
+	for (bad = 0, ch = 0; ch < 4; ch++)
+		for (path = 0; path < 4; path++)
+			for (chip = 0; chip < 2; chip++) {
+				const uint8_t *reg = m.mam[ch][path][chip].reg;
+
+				if (reg[0] != 0 || reg[1] != 0 || reg[2] != 0 || reg[3] != 0 || reg[8] != 0x04 ||
+				    reg[15] != 0x08)
+					bad++;
+			}
+	CHECK(bad == 0);
+	CHECK(m.mcg[1] == MCG_CS_ENPHDET && m.lmtb[LMTB_CD] == 0x88 && m.lmtb[LMTB_SS] == 0);
+	CHECK(m.hsy == HSY_4CH && m.insel == INSEL_4CH);
+	CHECK(m.mtc[MTC428_DRAM_INC] == 0x01 && m.mtc[MTC428_RST] == 0x00);
+	CHECK((bus.ctrl & (CTRL_PP1 | CTRL_PP2)) == CTRL_PP1 && (bus.ctrl & CTRL_SER_N) != 0);
+	/* trims at mid-scale, delays and front-end DACs nominal, 1 Mohm DC, calibrator off: the words of 2026-12-13 */
+	for (bad = 0, ch = 0; ch < 4; ch++) {
+		for (i = 0; i < 8; i++)
+			bad += di_field(m.lc_di[ch], i) != 0x200;
+		for (i = 0; i < 8; i++)
+			bad += m.lc_delay[ch / 2][i] != 90;
+		bad += m.lc_dac[ch / 2][1 + 4 * (ch & 1)] != 0x1000 || m.lc_dac[ch / 2][2 + 4 * (ch & 1)] != 0x1fff;
+		bad += m.lc_fe[ch] != (ch & 1 ? 0x407600u : 0x107600u) || r.fe[ch] != m.lc_fe[ch];
+	}
+	CHECK(bad == 0);
+	CHECK(m.lc_dac[2][1] == 0 && m.calosc == 0 && r.calosc == 0 && !m.nco_serial);
+	CHECK(!m.lc_run && m.violations == 0);
+
+	/* the plain MTB411 and the 500 ps MCG426; the low byte of SDROV is what the last frame left, nothing more */
+	m.lc_mtb_a = false;
+	m.lc_s2edge = false;
+	m.lc_sdrov_lo = 0x12;
+	CHECK(lc584_init(&bus, &mi, &r, lc584_delay, &m, log_fn, NULL) == 0);
+	CHECK(!r.mtb_a && !r.s2edge && r.sdrov == 0x8012 && r.mam_st == 0x04);
+	CHECK(m.lmtb[LMTB_CD] == 0x00);
+
+	/* one MAM missing */
+	m.lc_mam_absent = 1u << (2 * 8 + 1 * 2 + 1);
+	CHECK(lc584_init(&bus, &mi, &r, lc584_delay, &m, log_fn, NULL) == -EIO);
+	m.lc_mam_absent = 0;
+	CHECK(lc584_init(&bus, &mi, &r, lc584_delay, &m, log_fn, NULL) == 0);
+	CHECK(m.violations == 0);
+	mock9304_free(&m);
+
+	/* a 9304 main board is not one */
+	setup(&m, &port);
+	CHECK(lc584_init(&bus, &mi, &r, lc584_delay, &m, log_fn, NULL) == -ENODEV);
+	mock9304_free(&m);
+}
+
+/*
+ * BBB 2026-12-13: these frames put the calibration square wave of 4.7 MHz into all four records, 100 to 120 counts
+ * high, and took the front ends to the calibration position and back.
+ */
+static void test_lc584_cal(void)
+{
+	static const uint16_t gain[4] = { 0x201, 0x202, 0x203, 0x204 };		/* ADC a..d */
+	static const uint16_t offset[4] = { 0x101, 0x102, 0x103, 0x3ff };
+	static const uint16_t field[8] = { 0x201, 0x101, 0x204, 0x3ff, 0x202, 0x102, 0x203, 0x103 };
+	static const uint16_t high[4] = { 0x200, 0x400, 0x200, 0x200 };
+	struct mock9304 m;
+	struct bus_port port;
+	struct model_info mi;
+	struct lc584_regs r;
+	unsigned i, bad;
+	uint64_t t0;
+
+	lc584_setup(&m, &port);
+	CHECK(lc584_init(&bus, &mi, &r, lc584_delay, &m, log_fn, NULL) == 0);
+
+	/* to the calibration position: relays, 5 ms, the transient bit, 1 ms, the clamp */
+	m.nframes = 0;
+	t0 = m.t_ns;
+	CHECK(lc584_fe_set(&bus, &r, 0, LFE_CAL(0), lc584_delay, &m) == 0);
+	CHECK(m.nframes == 3 && m.frames[0].val == 0x107400 && m.frames[1].val == 0x107404 &&
+	    m.frames[2].val == 0x107402);
+	CHECK(m.frames[0].dev == 0x10 && m.lc_fe[0] == 0x107402 && r.fe[0] == 0x107402);
+	CHECK(m.t_ns - t0 >= 6000000u && m.lc_fe[1] == 0x407600);
+	/* and back: the clamp opens at /100 */
+	CHECK(lc584_fe_set(&bus, &r, 0, LFE_NORMAL(0), lc584_delay, &m) == 0);
+	CHECK(m.nframes == 6 && m.frames[3].val == 0x106c04 && m.frames[4].val == 0x106c00 &&
+	    m.frames[5].val == 0x107600);
+	CHECK(lc584_fe_set(&bus, &r, 3, LFE_CAL(3), lc584_delay, &m) == 0);
+	CHECK(m.nframes == 9 && m.frames[6].dev == 0x13 && m.frames[6].val == 0x407400 && m.lc_fe[3] == 0x407402);
+	/* no clamp change, one frame */
+	CHECK(lc584_fe_set(&bus, &r, 2, LFE_NORMAL(2) | LFE_BWL_25M, lc584_delay, &m) == 0);
+	CHECK(m.nframes == 10 && m.frames[9].dev == 0x12 && m.lc_fe[2] == 0x127600 && r.fe[2] == 0x127600);
+	/* nothing watches the overload: no 50 ohm */
+	CHECK(lc584_fe_set(&bus, &r, 1, LFE_NORMAL(1) | LFE_LZ, lc584_delay, &m) == -EINVAL);
+	CHECK(lc584_fe_set(&bus, &r, 4, LFE_NORMAL(0), lc584_delay, &m) == -EINVAL);
+	CHECK(lc584_fe_set(&bus, &r, -1, LFE_NORMAL(0), lc584_delay, &m) == -EINVAL);
+	CHECK(m.nframes == 10 && r.fe[1] == 0x407600);
+
+	/* the DACs of frames 2 and 3 and DAC E are devices of their own, on BA11..10 */
+	CHECK(lc584_dac(&bus, LC584_SER_DAC(2), LDAC_OFFSET(2), 0x1347) == 0);
+	CHECK(lc584_dac(&bus, LC584_SER_DAC(3), LDAC_GAIN(3), 0x0800) == 0);
+	CHECK(lc584_dac(&bus, LC584_SER_DAC(1), LDAC_OFFSET(1), 0x105b) == 0);
+	CHECK(lc584_dac(&bus, LC584_SER_DAC_E, LDAC_E_CALBNC, 0x2000) == 0);
+	CHECK(m.lc_dac[1][2] == 0x1347 && m.lc_dac[1][5] == 0x0800 && m.lc_dac[0][6] == 0x105b);
+	CHECK(m.lc_dac[0][2] == 0x1fff && m.lc_dac[0][5] == 0x1000 && m.lc_dac[1][6] == 0x1fff);
+	CHECK(m.lc_dac[2][1] == 0x2000 && m.lc_dac[2][2] == 0);
+	CHECK(lc584_dac(&bus, LC584_SER_DAC(0), 0, 0) == -EINVAL && lc584_dac(&bus, LC584_SER_DAC(0), 9, 0) == -EINVAL);
+	CHECK(lc584_dac(&bus, LC584_SER_DAC(0), 1, 0x4000) == -EINVAL);
+	CHECK(lc584_dac(&bus, LC584_SER_NCO, 1, 0) == -EINVAL);
+	CHECK(m.lc_dac[0][1] == 0x1000);
+
+	/* digitizer trims: gain and offset of ADC a, d, b, c on the wire */
+	CHECK(lc584_di_trim(&bus, 2, gain, offset) == 0);
+	for (bad = 0, i = 0; i < 8; i++)
+		bad += di_field(m.lc_di[2], i) != field[i] || di_field(m.lc_di[1], i) != 0x200;
+	CHECK(bad == 0);
+	CHECK(lc584_di_trim(&bus, 4, gain, offset) == -EINVAL && lc584_di_trim(&bus, 0, high, offset) == -EINVAL);
+	CHECK(di_field(m.lc_di[0], 0) == 0x200);
+	CHECK(lc584_di_delay(&bus, 3, 2, 100) == 0 && lc584_di_delay(&bus, 0, 3, 80) == 0);
+	CHECK(m.lc_delay[1][6] == 100 && m.lc_delay[0][3] == 80 && m.lc_delay[1][2] == 90 && m.lc_delay[0][7] == 90);
+	CHECK(lc584_di_delay(&bus, 4, 0, 90) == -EINVAL && lc584_di_delay(&bus, 0, 4, 90) == -EINVAL);
+
+	/* the DDS: 4.7 MHz was loaded as 09a02752, and 9.3.0's 32 ns as 3fffffff */
+	CHECK(lc584_nco_word(4700000) == 0x09a02752 && lc584_nco_word(NCO_HZ_MAX) == 0x3fffffff);
+	CHECK(lc584_nco_word(1000000) == 0x020c49ba && lc584_nco_word(0) == 0);
+	/* a word loaded with the oscillator bit clear is lost: the bit comes first, then a wait, then the word */
+	lc584_nco_load(&bus, 0x09a02752);
+	CHECK(!m.nco_serial && m.nco_word == 0);
+	t0 = m.t_ns;
+	CHECK(lc584_cal(&bus, &r, 4700000, lc584_delay, &m) == 0 && m.t_ns - t0 >= 10000000u);
+	CHECK(m.nco_serial && m.nco_word == 0x09a02752 && m.nco_ctrl == 0);
+	CHECK(m.calosc == CALOSC_OSC && r.calosc == CALOSC_OSC);
+	t0 = m.t_ns;
+	CHECK(lc584_cal(&bus, &r, 10000000, lc584_delay, &m) == 0 && m.nco_word == 0x147ae147 && m.nco_ctrl == 0);
+	CHECK(m.t_ns - t0 < 1000000u);			/* no wait when the oscillator runs already */
+	CHECK(lc584_cal(&bus, &r, NCO_HZ_MAX + 1, lc584_delay, &m) == -EINVAL && m.nco_word == 0x147ae147);
+	/* the CAL BNC bits stay as they are; the DDS forgets its word with the oscillator off */
+	CHECK(lc584_calosc(&bus, &r, CALOSC_OSC | CALOSC_BNC(3)) == 0 && m.calosc == 0x70 && m.nco_word == 0x147ae147);
+	CHECK(lc584_cal(&bus, &r, 0, lc584_delay, &m) == 0 && m.calosc == 0x60 && r.calosc == 0x60);
+	CHECK(!m.nco_serial && m.nco_word == 0);
+	CHECK(lc584_cal(&bus, &r, NCO_HZ_MAX, lc584_delay, &m) == 0 && m.calosc == 0x70 && m.nco_word == 0x3fffffff);
+	/* never the power shut-down bit */
+	CHECK(lc584_calosc(&bus, &r, CALOSC_OSC | CALOSC_POWERSD) == -EINVAL && m.calosc == 0x70 && r.calosc == 0x70);
+	CHECK(lc584_calosc(&bus, &r, 0) == 0 && m.calosc == 0);
+	CHECK((bus.ctrl & (CTRL_PP1 | CTRL_PP2)) == CTRL_PP1 && (bus.ctrl & CTRL_SER_N) != 0);
+	CHECK(m.violations == 0);
+
+	/* _RESET: the front-end latches and the calibrator clear, and the DDS waits for its first frames again */
+	bus_acq_reset(&bus, true);
+	bus_acq_reset(&bus, false);
+	CHECK(m.lc_fe[3] == 0 && m.calosc == 0 && !m.nco_serial);
+	r.calosc = 0;
+	CHECK(lc584_cal(&bus, &r, 4700000, lc584_delay, &m) == 0 && m.calosc == CALOSC_OSC);
+	CHECK(m.nco_serial && m.nco_word == 0x09a02752 && m.nco_ctrl == 0);
+	CHECK(m.violations == 0);
+	mock9304_free(&m);
+}
+
+/* one acquisition of n samples, and every word of it */
+static void lc584_acq_check(struct mock9304 *m, struct lc584_regs *r, uint32_t n)
+{
+	static uint16_t got[256];
+	struct lc584_acq_info ai;
+	uint32_t back, k, i, cnt, bad;
+	uint64_t t0;
+	uint8_t add[4];
+	int ch, lo, hi, want;
+
+	for (ch = 0; ch < 4; ch++)
+		for (i = 0; i < MOCK_LBUF_WORDS; i++)
+			m->lbuf[ch][i] = 0x5a5a;
+	CHECK(lc584_acq(&bus, r, n, lc584_delay, m, &ai) == 0);
+	CHECK(r->n == n && r->seglen == (n + 63) / 64 + 3);
+	CHECK(!m->lc_run && ai.mtb_st == 0xfa);
+	CHECK(ai.stop == (m->lc_samples / 64) % r->seglen);
+	/* the record ends 43 samples or more before the stop block, as on the instrument */
+	back = r->post * 64u + r->delay - 21;
+	CHECK(back >= n + 43 && back <= (r->seglen - 1u) * 64);
+	CHECK(ai.skip != 0 && ai.skip == 64 - back % 64);
+	CHECK(ai.rs == (ai.stop + r->seglen - (back + 63) / 64) % r->seglen);
+	t0 = m->lc_samples / 64 * 64 - back;
+	for (ch = 0; ch < 4; ch++) {
+		lo = 127;
+		hi = -128;
+		for (bad = 0, k = 0; k < n; k += cnt) {
+			cnt = n - k < 256 ? n - k : 256;
+			if (lc584_buf_read(&bus, ch, k, got, cnt) != 0)
+				bad++;
+			for (i = 0; i < cnt; i++) {
+				want = mock_lc584_code(ch, t0 + k + i);
+				if (got[i] != (uint16_t)((uint8_t)want << 8))
+					bad++;
+				lo = want < lo ? want : lo;
+				hi = want > hi ? want : hi;
+			}
+		}
+		CHECK(bad == 0);
+		CHECK(ai.min[ch] == lo && ai.max[ch] == hi);
+		CHECK(m->lbuf[ch][n] == 0x5a5a && m->lbuf[ch][MOCK_LBUF_WORDS - 1] == 0x5a5a);	/* n words, no more */
+	}
+	for (i = 0; i < 4; i++)
+		CHECK(bus_read8(&bus, LC584_MTC428 + MTC428_BUF_ADD + i, &add[i]) == 0);
+	CHECK(((uint32_t)add[0] << 24 | (uint32_t)add[1] << 16 | (uint32_t)add[2] << 8 | add[3]) == 2 * n);
+}
+
+/*
+ * BBB 2026-12-13: 10000 samples at 100 MS/s came out with stop block 0x54, read start 0x56 and 13 samples skipped,
+ * in exactly 10000 buffer words from word 0.
+ */
+static void test_lc584_acq(void)
+{
+	struct mock9304 m;
+	struct bus_port port;
+	struct model_info mi;
+	struct lc584_regs r;
+	struct lc584_acq_info ai;
+
+	lc584_setup(&m, &port);
+	memset(&ai, 0, sizeof(ai));
+	CHECK(lc584_init(&bus, &mi, &r, lc584_delay, &m, log_fn, NULL) == 0);
+	CHECK(lc584_acq_transfer(&bus, &r, &ai) == -EINVAL);	/* nothing acquired */
+	CHECK(lc584_acq_arm(&bus, &r, LC584_ACQ_MIN - 1) == -EINVAL);
+	CHECK(lc584_acq_arm(&bus, &r, LC584_ACQ_MAX + 1) == -EINVAL);
+	CHECK(!m.lc_run);
+
+	lc584_acq_check(&m, &r, 10000);
+	CHECK(r.seglen == 160 && r.pre == 79 && r.post == 80 && r.delay == 5000);
+	CHECK(m.mcg[2] == MCG_FD_40 && m.lc_period_ps == 10000);
+	lc584_acq_check(&m, &r, 40000);			/* three scan counts */
+	lc584_acq_check(&m, &r, LC584_ACQ_MIN);
+	lc584_acq_check(&m, &r, 2 * (33 * 64 + 21));	/* the trigger point moves by one to keep the skip off 0 */
+	CHECK(r.delay == 33 * 64 + 22);
+
+	/* stopped by hand, late: the ring has gone round many times */
+	CHECK(lc584_acq_arm(&bus, &r, 1000) == 0);
+	CHECK(m.lc_run);
+	lc584_delay(&m, 777);
+	CHECK(lc584_acq_stop(&bus, &r, &ai) == 0 && lc584_acq_transfer(&bus, &r, &ai) == 0);
+	CHECK((uint8_t)(m.lbuf[2][0] >> 8) ==
+	    (uint8_t)mock_lc584_code(2, m.lc_samples / 64 * 64 - (r.post * 64u + r.delay - 21)));
+
+	/* the MCG426 with the 500 ps base period: the other divider code, the same 10 ns */
+	m.lc_s2edge = false;
+	CHECK(lc584_init(&bus, &mi, &r, lc584_delay, &m, log_fn, NULL) == 0);
+	lc584_acq_check(&m, &r, 10000);
+	CHECK(m.mcg[2] == MCG_FD_20 && m.lc_period_ps == 10000);
+	CHECK(m.violations == 0);
+	mock9304_free(&m);
+}
+
 static void test_init(void)
 {
 	static const uint8_t mst[] = { 0xbf, 0xff, 0xff, 0xff, 0xff, 0x00, 0x60 };
@@ -1075,6 +1424,11 @@ int main(int argc, char **argv)
 	test_block_and_trace();
 	test_serial();
 	test_identify();
+	test_identify_lc584();
+	test_lc584_buffer();
+	test_lc584_init();
+	test_lc584_cal();
+	test_lc584_acq();
 	test_init();
 	test_mtb_read();
 	test_overload();

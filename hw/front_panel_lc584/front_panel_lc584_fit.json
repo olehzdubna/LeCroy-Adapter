@@ -1,0 +1,301 @@
+{
+ "parameters": {
+  "open_w": 218.0,
+  "open_h": 186.0,
+  "rail_z0": -0.3,
+  "plate_h": 192.0,
+  "plate_d": 40.0,
+  "plate_front_y": -32.5,
+  "divider_x": 235.0,
+  "divider_front_y": -27.5,
+  "plate_t": 1.5,
+  "crt_holes_z": [
+   25.5,
+   159.5
+  ],
+  "cover_holes_y": -17.8,
+  "bush_d": 8.0,
+  "bush_h": 2.5,
+  "m3_left_yz": [
+   -16.0,
+   5.0
+  ],
+  "m3_rail_x": {
+   "B": [
+    25.0,
+    187.5
+   ],
+   "T": [
+    25.0,
+    208.5
+   ]
+  },
+  "m3_rail_dy": {
+   "B": 5.0,
+   "T": 20.0
+  },
+  "m3_bush_d": 6.0,
+  "m3_bush_h": 2.5,
+  "gusset_leg": 18.0,
+  "gusset_right_x0": 215.0,
+  "gusset_y": [
+   -22.0,
+   -20.5
+  ],
+  "rail_leg_h": 10.0,
+  "rail_flange_d": [
+   12.0,
+   26.0
+  ],
+  "rail_front_y": -32.5,
+  "knob_edge_x": 219.5,
+  "knob_front_y": -45.0,
+  "lcd_w": 209.4,
+  "lcd_h": 167.5,
+  "lcd_t": 3.5,
+  "lcd_active_w": 196.608,
+  "lcd_active_h": 147.456,
+  "lcd_active_dxz": [
+   0.0,
+   0.0
+  ],
+  "lcd_ears": [
+   [
+    [
+     -4.5,
+     156.5,
+     0.0,
+     164.5
+    ],
+    [
+     -2.5,
+     161.3
+    ]
+   ],
+   [
+    [
+     209.4,
+     157.5,
+     213.4,
+     165.0
+    ],
+    [
+     211.2,
+     161.8
+    ]
+   ],
+   [
+    [
+     209.4,
+     1.0,
+     212.3,
+     7.5
+    ],
+    [
+     210.5,
+     4.7
+    ]
+   ]
+  ],
+  "lcd_ear_t": 0.5,
+  "lcd_ear_hole_d": 2.6,
+  "lcd_bent_ear": [
+   3.7,
+   9.7,
+   4.0
+  ],
+  "lcd_flex_x": [
+   112.7,
+   152.7
+  ],
+  "lcd_flex_t": 0.3,
+  "lcd_flex_back": 20.0,
+  "glass_t": 2.0,
+  "lcd_gap": 0.3,
+  "fr_clear": 0.3,
+  "fr_back_y": 7.0,
+  "fr_depth": 45.0,
+  "fr_wall": 3.5,
+  "fr_right_extra": 1.5,
+  "pocket_clear": 0.3,
+  "ledge_w": 4.0,
+  "ledge_t": 2.0,
+  "flex_side_relief": 2.5,
+  "groove_clear": 0.5,
+  "gusset_clear": 0.5,
+  "insert_back_off": 2.0,
+  "insert_clear": 0.2,
+  "boss_d": 12.0,
+  "boss_h": 4.0,
+  "m4_clear_d": 4.5,
+  "cover_screw_clear_d": 4.5,
+  "spacer_t": 15.0,
+  "spacer_gap": 0.3,
+  "spacer_hole_d": 9.0,
+  "ear_slot_clear": 0.3,
+  "m2_pilot_d": 1.6,
+  "m2_pilot_depth": 5.0,
+  "pilot_gusset_margin": 0.5,
+  "flex_notch_clear": 1.0,
+  "top_face_w": 5.0,
+  "bed": 220.0,
+  "lcd_x0": 4.65,
+  "lcd_z0": 6.0,
+  "glass_back_y": -38.0,
+  "glass_front_y": -40.0,
+  "lcd_front_y": -37.7,
+  "lcd_back_y": -34.2
+ },
+ "fit": {
+  "lcd_x0_z0": [
+   4.65,
+   6.0
+  ],
+  "lcd_frame x ref_left_plate mm3": 0.0,
+  "lcd_frame x ref_divider mm3": 0.0,
+  "lcd_frame x ref_rails mm3": 0.0,
+  "lcd_frame x ref_gussets mm3": 0.0,
+  "lcd_frame x ref_bushes mm3": 0.0,
+  "lcd_frame x ref_knob_panel mm3": 0.0,
+  "lcd_spacer x ref_left_plate mm3": 0.0,
+  "lcd_spacer x ref_divider mm3": 0.0,
+  "lcd_spacer x ref_rails mm3": 0.0,
+  "lcd_spacer x ref_gussets mm3": 0.0,
+  "lcd_spacer x ref_bushes mm3": 0.0,
+  "lcd_spacer x ref_knob_panel mm3": 0.0,
+  "lcd_inserts x ref_left_plate mm3": 0.0,
+  "lcd_inserts x ref_divider mm3": 0.0,
+  "lcd_inserts x ref_rails mm3": 0.0,
+  "lcd_inserts x ref_gussets mm3": 0.0,
+  "lcd_inserts x ref_bushes mm3": 0.0,
+  "lcd_inserts x ref_knob_panel mm3": 0.0,
+  "ref_lcd x ref_left_plate mm3": 0.0,
+  "ref_lcd x ref_divider mm3": 0.0,
+  "ref_lcd x ref_rails mm3": 0.0,
+  "ref_lcd x ref_gussets mm3": 0.0,
+  "ref_lcd x ref_bushes mm3": 0.0,
+  "ref_lcd x ref_knob_panel mm3": 0.0,
+  "ref_lcd_flex x ref_left_plate mm3": 0.0,
+  "ref_lcd_flex x ref_divider mm3": 0.0,
+  "ref_lcd_flex x ref_rails mm3": 0.0,
+  "ref_lcd_flex x ref_gussets mm3": 0.0,
+  "ref_lcd_flex x ref_bushes mm3": 0.0,
+  "ref_lcd_flex x ref_knob_panel mm3": 0.0,
+  "acrylic x ref_left_plate mm3": 0.0,
+  "acrylic x ref_divider mm3": 0.0,
+  "acrylic x ref_rails mm3": 0.0,
+  "acrylic x ref_gussets mm3": 0.0,
+  "acrylic x ref_bushes mm3": 0.0,
+  "acrylic x ref_knob_panel mm3": 0.0,
+  "ref_lcd x lcd_frame mm3": 0.0,
+  "ref_lcd_flex x lcd_frame mm3": 0.0,
+  "acrylic x lcd_frame mm3": 0.0,
+  "lcd_spacer x lcd_frame mm3": 0.0,
+  "lcd_inserts x lcd_frame mm3": 0.0,
+  "ref_lcd x lcd_inserts mm3": 0.0,
+  "ref_lcd_flex x lcd_inserts mm3": 0.0,
+  "acrylic x lcd_inserts mm3": 0.0,
+  "insertion: frame in the bushes' and gussets' path mm3": 0.0,
+  "ear_hole_left_xz": [
+   2.15,
+   167.3
+  ],
+  "ear_hole_right_high_xz": [
+   215.85,
+   167.8
+  ],
+  "ear_hole_right_low_xz": [
+   215.15,
+   10.7
+  ],
+  "m2_pilot_wall_outside_mm": {
+   "left": 1.05,
+   "right_high": 2.55,
+   "right_low": 3.25
+  },
+  "lcd_xz": [
+   4.65,
+   214.05,
+   6.0,
+   173.5
+  ],
+  "y_glass_lcd_front_back": [
+   -40.0,
+   -38.0,
+   -37.7,
+   -34.2
+  ],
+  "active_xz": [
+   11.05,
+   207.65,
+   16.02,
+   163.48
+  ],
+  "ears_x_span": [
+   0.15,
+   218.05
+  ],
+  "rim_mm_left_right_bottom_top": [
+   4.05,
+   4.85,
+   5.7,
+   11.6
+  ],
+  "front_face_top_mm": 5.0,
+  "right_corner_cuts_at_outer_face_mm": 4.91,
+  "frame_outline_xz": [
+   0.3,
+   219.2,
+   0.0,
+   185.39999999999998
+  ],
+  "acrylic_mm": [
+   218.9,
+   185.4,
+   2.0
+  ],
+  "frame_size_xzy": [
+   218.9,
+   185.4,
+   45.0
+  ],
+  "frame_bed_margin_x_z": [
+   0.55,
+   17.3
+  ],
+  "frame_volume_cm3": 175.7,
+  "frame_mass_petg_g": 223,
+  "lcd_back_vs_left_plate_edge": 1.7,
+  "lcd_back_in_front_of_gussets": 12.2,
+  "spacer_x_y_z": [
+   15.5,
+   15.0,
+   185.4
+  ],
+  "spacer_volume_cm3": 41.1,
+  "inserts_solids_x_y_z": [
+   [
+    17.82,
+    16.0,
+    17.82
+   ],
+   [
+    17.82,
+    16.0,
+    17.82
+   ]
+  ],
+  "inserts_y_front_back": [
+   -38.0,
+   -22.0
+  ],
+  "inserts_volume_cm3": 4.3,
+  "m4_room_under_head_left_right": [
+   9.3,
+   26.3
+  ],
+  "lcd_frame.stl edges not on two triangles": 0,
+  "lcd_spacer.stl edges not on two triangles": 0,
+  "lcd_inserts.stl edges not on two triangles": 0
+ }
+}

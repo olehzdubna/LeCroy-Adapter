@@ -1,0 +1,11 @@
+   gain 28a8: CAL 2333 through /1: 197.522, 197.537 from -98.8;  3fff through /10: 199.935, 199.982 from -99.7;  ratio 0.98785, tile figures 0.98797: -0.012 %
+   gain 251f: CAL 2333 through /1: 157.835, 157.817 from -79.2;  3fff through /10: 160.037, 160.025 from -79.9;  ratio 0.98622, tile figures 0.98797: -0.177 %
+   gain 2000: CAL 2333 through /1: 103.487, 103.498 from -51.8;  3fff through /10: 104.793, 104.793 from -52.2;  ratio 0.98759, tile figures 0.98797: -0.039 %
+   gain 28a8: CAL 2199 through /1: 98.752, 98.788 from -49.3;  2fff through /10: 100.577, 100.555 from -50.2;  ratio 0.98214, tile figures 0.98349: -0.137 %
+   gain 2e73: CAL 2199 through /1: 157.383, 157.430 from -78.6;  2fff through /10: 160.358, 160.403 from -80.1;  ratio 0.98146, tile figures 0.98349: -0.207 %
+   gain 2400: CAL 2333 through /1: 143.153, 143.117 from -71.9;  3fff through /10: 145.210, 145.205 from -72.6;  ratio 0.98573, tile figures 0.98797: -0.227 %
+   gain 2c00: CAL 2199 through /1: 127.933, 127.973 from -64.1;  2fff through /10: 130.347, 130.325 from -65.2;  ratio 0.98172, tile figures 0.98349: -0.180 %
+> lc584 fe | rc 0 | front end 0 (record ch1): 107e00 / front end 1 (record ch3): 407e00 / front end 2 (record ch2): 107600 / front end 3 (record ch4): 407600 / calibrator latch: 00
+   ch1 -10..-2 (-5.56) ch2 -5..5 (0.59) ch3 -84..83 (-0.02) ch4 -18..-7 (-12.29)
+   gain 251f, offset 2591; errors 0; 284 s
+exit 0

@@ -1,0 +1,49 @@
+== frame 3 (record ch4), stages 0 to 2 from the earlier run
+> lc584 fe | rc 0 | front end 0 (record ch1): 107e00 / front end 1 (record ch3): 407e00 / front end 2 (record ch2): 107e00 / front end 3 (record ch4): 407e00 / calibrator latch: 00
+   amplitude DAC: 0 V at code 8191.80, 0.12208 mV per code
+== 1  the four ADCs: trims a b c d as found: gain 1f7 205 1f5 214, offset 203 210 209 1e4
+== 2  the gain DAC at /1 x1: from the earlier run
+== 3  the attenuators: one CAL level through both positions at one gain code; the small step is put ten times
+      end to end over the span of the big one with the offset DAC, so neither the DAC line nor the ADC line counts
+   /10 against /1, x1, gain 0ea7, CAL 3333: big 184.14 and 184.13 from -95.3; small 18.679 (18.288 .. 18.892) -> 9.8583, 9.8580
+   /10 against /1, x1, gain 0ea7, CAL 3333: big 184.05 and 184.05 from -93.3; small 18.679 (18.380 .. 18.973) -> 9.8536, 9.8533
+   /10 against /1, x1, gain 0ea7, CAL 3333: big 183.99 and 183.99 from -91.5; small 18.686 (18.380 .. 18.992) -> 9.8464, 9.8463
+   /10 against /1, x1, gain 0ea7, CAL 3333: big 183.97 and 183.98 from -89.4; small 18.685 (18.295 .. 18.947) -> 9.8461, 9.8464
+   /10 against /1, x1, gain 2730, CAL 2333: big 191.22 and 191.23 from -98.6; small 19.424 (19.210 .. 19.610) -> 9.8446, 9.8450
+   /10 against /1, x1, gain 2730, CAL 2333: big 191.12 and 191.10 from -96.4; small 19.386 (19.010 .. 19.665) -> 9.8587, 9.8577
+   /10 against /1, x1, gain 2730, CAL 2333: big 191.11 and 191.09 from -94.5; small 19.387 (19.085 .. 19.743) -> 9.8576, 9.8567
+   /10 against /1, x1, gain 2730, CAL 2333: big 191.03 and 191.07 from -92.3; small 19.395 (19.203 .. 19.655) -> 9.8496, 9.8515
+   /10 = 9.8519 (mean of 8, 9.8448 .. 9.8582, scatter 0.057 %)
+   /100 against /10, x1, gain 2701, CAL 3fff: big 191.50 and 191.51 from -98.8; small 19.435 (19.255 .. 19.625) -> 9.8533, 9.8538
+   /100 against /10, x1, gain 2701, CAL 3fff: big 191.41 and 191.42 from -96.7; small 19.415 (19.053 .. 19.680) -> 9.8590, 9.8598
+   /100 against /10, x1, gain 2701, CAL 3fff: big 191.38 and 191.36 from -94.5; small 19.402 (19.172 .. 19.780) -> 9.8638, 9.8630
+   /100 against /10, x1, gain 2701, CAL 3fff: big 191.34 and 191.32 from -92.4; small 19.414 (19.245 .. 19.670) -> 9.8556, 9.8546
+   /100 against /10, x5, gain 182d, CAL 3333: big 193.77 and 193.75 from -99.7; small 19.683 (19.143 .. 20.095) -> 9.8450, 9.8436
+   /100 against /10, x5, gain 182d, CAL 3333: big 193.72 and 193.78 from -97.9; small 19.666 (19.255 .. 20.097) -> 9.8502, 9.8530
+   /100 against /10, x5, gain 182d, CAL 3333: big 193.68 and 193.69 from -95.9; small 19.668 (19.047 .. 20.058) -> 9.8475, 9.8481
+   /100 against /10, x5, gain 182d, CAL 3333: big 193.61 and 193.64 from -93.9; small 19.666 (19.035 .. 20.073) -> 9.8452, 9.8467
+   /100 against /10 = 9.8526 (mean of 8, 9.8443 .. 9.8634, scatter 0.067 %); /100 = 97.067
+== 4  the gain DAC at x1, x2, x5: from the earlier run, the points measured through /10 times 0.99987
+   code, x2/x1, x5/x1: 0000 2.026 5.255; 0400 2.029 5.264; 0800 2.029 5.265; 0c00 2.025 5.259; 1000 2.024 5.256; 1400 2.023 5.259; 1800 2.026 5.271; 1c00 2.016 5.254; 2000 2.025 5.276; 2400 2.031 5.279; 2800 2.027 5.270; 2c00 2.024 5.254; 3000 2.024 5.258; 3400 2.023 5.249; 3800 2.024 5.265; 3c00 2.023 5.259; 3fff 2.025 5.256;
+== 5  a gain code for each V/div (32 counts per division); CAL levels used, volts: 2052 0.01013, 20cd 0.02510, 2199 0.04997, 2333 0.10021, 2800 0.25055, 2fff 0.50086, 3fff 1.00000
+      V/div, attenuator, step: wanted counts per volt at the hybrid input; gain code; reached within %, measured through;
+      then a measured CAL level in the setting itself: step read at amplitude code, error %; spread of the four ADCs %;
+      zero-offset code; counts per offset step
+   0.002 V: /1 x5:  16000.0  2d23  -0.01 through /100 (164.8 at 3fff, 4 settings);  no measurement in the setting itself
+   0.005 V: /1 x2:   6400.0  2da8  -0.00 through /10 (162.8 at 2800, 3 settings);  no measurement in the setting itself
+   0.01 V: /1 x1:   3200.0  2dd1  -0.00 through /10 (162.7 at 2fff, 3 settings);  159.9 at 2199 +0.03;  0.11;  7563  -0.1999
+   0.02 V: /1 x1:   1600.0  24a3  -0.00 through /10 (162.4 at 3fff, 3 settings);  160.4 at 2333 +0.04;  0.12;  7553  -0.1000
+   0.05 V: /1 x1:    640.0  18dc  -0.01 through /1 (160.3 at 2800, 3 settings);  160.3 at 2800 -0.01;  0.11;  7556  -0.0399
+   0.1 V: /10 x1:   3152.6  2d9c  +0.00 through /10 (160.3 at 2fff, 3 settings);  160.3 at 2fff +0.04;  0.11;  7560  -0.1973
+   0.2 V: /10 x1:   1576.3  2475  -0.00 through /10 (160.0 at 3fff, 3 settings);  160.0 at 3fff +0.02;  0.11;  7553  -0.0989
+   0.5 V: /10 x1:    630.5  18ae  +0.01 through /1 (158.0 at 2800, 3 settings);  63.9 at 3fff -0.15;  0.18;  7563  -0.0397
+   1 V: /100 x1:   3106.1  2d6a  +0.02 through /10 (158.0 at 2fff, 3 settings);  32.2 at 3fff +0.53;  1.04;  7559  -0.1950
+   2 V: /100 x1:   1553.1  2447  +0.00 through /10 (157.6 at 3fff, 3 settings);  16.2 at 3fff +1.05;  0.77;  7551  -0.0972
+   5 V: /100 x1:    621.2  187f  -0.00 through /1 (155.6 at 2800, 3 settings);  6.5 at 3fff +1.00;  1.18;  7556  -0.0387
+   10 V: /100 x1:    310.6  0ef0  +0.01 through /1 (155.6 at 2fff, 4 settings);  3.2 at 3fff +0.51;  1.09;  7598  -0.0193
+== 7  left: 200 mV/div, 0 V at -2.5 divisions, the 1 kHz square wave of 1.00 V
+> lc584 fe | rc 0 | front end 0 (record ch1): 107e00 / front end 1 (record ch3): 407e00 / front end 2 (record ch2): 107e00 / front end 3 (record ch4): 407e00 / calibrator latch: 00
+   ch1 -10..-2 (-5.59) ch2 -85..-77 (-80.88) ch3 -84..-77 (-80.18) ch4 -84..85 (0.08)
+   this channel: gain 2475, offset 20a9
+errors: 0; 1294 s
+exit 0

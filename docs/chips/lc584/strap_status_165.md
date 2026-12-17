@@ -61,8 +61,15 @@ Bit 15 is the first bit clocked out.
 - Overload response: channel coupling ← 2 (DC 1 MΩ), message, front-panel code 'E'+ch (`192e64`) [read].
 - docs/05 §2.8 gives the channel bits as 0..3 and EXT as 4. The code tests the **high byte** (`local_1e._0_1_`)
   and the mask table holds 0x0100..0x0800, so docs/01 (bits 8..11, 12) is right [read].
-- Which physical register supplies the low byte is [open]; a 16-bit read of one '165 implies a second '165
-  chained behind A6504 [inferred].
+- Which physical register supplies the low byte was [open]; the measurement below says none does.
+- [measured 2026-12-13] The high byte reads 80. The low byte is no status: it read ff, 60, 12, 0a, df and 09 in
+  one session.
+  - It reads ff after `_RESET` and after most write frames. It read 12 after each write of the HSY path word
+    EDEEF5F6, and 0a or 09 on some second reads.
+  - So the eight extra clocks shift in whatever the serial read line carries behind the '165, not a second
+    register. An earlier note here called it the complement of the HSY word; the later reads don't fit that.
+  - Bit 7 reads 1 after `_RESET`, which is when the firmware samples it for "HSY fitted".
+  - One read gave 00ff, with bit 15 clear.
 
 ## 5. SDRPS straps (0x3440_5000, 8 bit) [read: `BoardConfig_read` 8c9bc]
 
@@ -91,6 +98,6 @@ Bit 15 is the first bit clocked out.
 
 ## 7. Open questions
 
-- SDROV low byte source, bit 13 source, polarity of each input [open].
+- SDROV bit 13 source, polarity of each input [open]. What the low byte shifts in (§4) [open].
 - Remaining SDRPS straps T1..T9 [open].
 - Sel 7 contents [open].

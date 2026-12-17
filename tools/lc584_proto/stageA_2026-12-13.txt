@@ -1,0 +1,65 @@
+ctrl: CTRL 37de (PP1 1, _RESET 1, BA0F 1, SER_N 1, FPRT_N 1)
+== before
+MTC 00 00 41 00 00 00 1d 00 01 03 00 00 00 00 00 00
+MCG 12 00 00 00
+MTB 1f 0e ff ff ff ff ff ff ff ff ff ff 00 00 ff ff ff ff ff ff 00 00 00 00 ff ff 00 00 00 00 00 00 ff ff ff ff ff ff ff ff ff ff ff ff ff ff df ff ff ff ff ff ff ff ff ff ff ff ff ff ff ff df ff
+MNX A 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+MNX B 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+MNX C 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+MNX D 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+== A2 MTC428
+  W8 23490003 <- 0f RST
+  W8 23490003 <- 00 
+  W8 23490008 <- 01 DRAM add inc
+MTC 00 00 41 00 00 00 1d 00 01 03 00 00 00 00 00 00
+== A4 MNX427 per channel
+  MNX A: Format test ff 55 aa 00 -> ff 55 aa 00;  regs 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  MNX B: Format test ff 55 aa 00 -> ff 55 aa 00;  regs 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  MNX C: Format test ff 55 aa 00 -> ff 55 aa 00;  regs 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  MNX D: Format test ff 55 aa 00 -> ff 55 aa 00;  regs 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+== A5 MNX broadcast
+  W8 2348f000 <- 03 
+  W8 2348f000 <- 80 
+  MNX A: 00 00 00 00 00 00 00 00
+  MNX B: 00 00 00 00 00 00 00 00
+  MNX C: 00 00 00 00 00 00 00 00
+  MNX D: 00 00 00 00 00 00 00 00
+== A7 MAM write-all init
+  W8 2301f308 <- 04 SR
+  W8 2301f308 <- 04 
+  W8 2301f30f <- 08 TC
+  W8 2301f328 <- 04 SR
+  W8 2301f328 <- 04 
+  W8 2301f32f <- 08 TC
+   write-all check: SA <- 0x1a5b on chip a, 0x2c6d on chip b, then read every position
+   ch A paths a..d (chip a, b): 1a5b 2c6d 1a5b 2c6d 1a5b 2c6d 1a5b 2c6d
+   ch B paths a..d (chip a, b): 1a5b 2c6d 1a5b 2c6d 1a5b 2c6d 1a5b 2c6d
+   ch C paths a..d (chip a, b): 1a5b 2c6d 1a5b 2c6d 1a5b 2c6d 1a5b 2c6d
+   ch D paths a..d (chip a, b): 1a5b 2c6d 1a5b 2c6d 1a5b 2c6d 1a5b 2c6d
+   -> all 32 follow the write-all address
+   chD/d chip a: 00 00 00 00 00 00 00 00 04 02 ff ff 34 89 ff 08 | chip b: 00 00 00 00 00 00 00 00 04 02 ff ff 26 11 ff 08
+== A8 MCG426
+  W8 23440001 <- 04 CS = ENPHDET
+MCG 12 04 00 00
+== A9 MTB411
+  W8 23430000 <- 80 CD
+   CD reads 80 -> MTB411A
+  W8 23430000 <- 88 
+  W8 23430001 <- 00 SS
+  W2x8 23430002 <- 0000 PE
+  W2x8 23430004 <- 0000 MD
+  W2x8 23430006 <- 0000 MA
+  W4x8 23430010 <- 00000000 PO
+  W4x8 23430020 <- 00000000 T1
+  W4x8 23430024 <- 00000000 T2
+  W4x8 23430030 <- 00000000 T3
+  W4x8 23430034 <- 00000000 T4
+  W4x8 23430028 <- 00000000 FD
+  W8 2343002c <- 00 DV
+  W8 2343000e <- 00 CLR
+  W8 23440003 <- 00 MCG MC
+MTB 88 0e 00 00 00 00 00 00 ff ff ff ff 00 00 ff ff 00 00 00 00 00 00 00 00 ff ff 00 00 00 00 00 01 00 00 00 00 00 00 00 00 00 00 00 00 40 10 df ff 00 00 00 00 00 00 00 00 ff ff ff ff 40 10 df ff
+MCG ST 12 -> S2EDGE 1 (T0 = 250 ps)
+== A10 digitizer input select
+   SDROV rx: 00 ff
+errors: 0

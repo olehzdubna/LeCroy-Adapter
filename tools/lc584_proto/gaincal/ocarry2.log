@@ -1,0 +1,23 @@
+== frame 2, /10 x5, gain 2d66, ground level, 6 passes: code, level, sd of a reading
+   1ff8:   -65.34  0.31
+   1ff9:   -66.25  0.32
+   1ffa:   -67.10  0.25
+   1ffb:   -68.29  0.19
+   1ffc:   -69.08  0.31
+   1ffd:   -70.12  0.40
+   1ffe:   -70.98  0.32
+   1fff:   -72.02  0.28
+   2000:   -73.90  0.39
+   2001:   -74.86  0.35
+   2002:   -75.68  0.22
+   2003:   -76.96  0.23
+   2004:   -77.81  0.21
+   2005:   -78.80  0.44
+   2006:   -79.72  0.33
+   2007:   -80.94  0.07
+   steps into each code, counts: 1ff9 -0.91, 1ffa -0.84, 1ffb -1.19, 1ffc -0.80, 1ffd -1.03, 1ffe -0.86, 1fff -1.05, 2000 -1.87, 2001 -0.96, 2002 -0.82, 2003 -1.29, 2004 -0.85, 2005 -0.99, 2006 -0.92, 2007 -1.22
+   the 14 plain steps: mean -0.980 counts (sd 0.16); the step into 2000: -1.87 counts = 1.91 plain steps
+> lc584 fe | rc 0 | front end 0 (record ch1): 107e00 / front end 1 (record ch3): 407e00 / front end 2 (record ch2): 107e00 / front end 3 (record ch4): 407600 / calibrator latch: 00
+   ch1 -10..-2 (-5.59) ch2 -85..83 (-0.84) ch3 -84..-76 (-80.19) ch4 -17..-6 (-12.29)
+   gain 2511, offset 22f1; errors 0; 20 s
+exit 0

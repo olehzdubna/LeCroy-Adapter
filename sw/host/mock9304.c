@@ -11,6 +11,15 @@
 #define DEV_STATUS	0x04	/* 0x0140_4000 -> BA16..12 */
 #define DEV_OVERLOAD	0x05	/* 0x0140_5000, 1 bit on SDRA */
 #define DEV_594		0x10	/* 0x0141_0000: FE ch1..4, trigger, TV/EXT */
+/* LC584 */
+#define DEV_SDROV	0x04	/* 0x3440_4000, 16 bits */
+#define DEV_TRAD	0x08	/* 0x3440_8000: digitizer trims, 4 x 80 bits */
+#define DEV_TRFE	0x10	/* 0x3441_0000: front ends, 4 x 24 bits */
+#define DEV_HSY		0x16	/* 0x3441_6000, 32 bits */
+#define DEV_INSEL	0x18	/* 0x3441_8000, 8 bits */
+#define DEV_DELAY	0x19	/* 0x3441_9000: delay trims, 2 x 16 bits */
+#define DEV_LDAC	0x1b	/* 0x3441_B000: BA11..10 = DAC A/B, C/D, E (24 bits), AD9850 */
+#define SUB_NCO		3
 
 static void violation(struct mock9304 *m, const char *what, uint32_t addr)
 {
@@ -108,6 +117,373 @@ static uint8_t mtb_read(struct mock9304 *m, unsigned off)
 	}
 }
 
+/*
+ * A different span per channel. A readout that is off by one sample or one block shows, and so does one that is
+ * off by a ring unless the ring is a multiple of 97 blocks.
+ */
+int8_t mock_lc584_code(int ch, uint64_t t)
+{
+	return (int8_t)((int)((t * 37u + (t >> 6) * 11u) % 97u) - 48 + 5 * ch);
+}
+
+/* the code at sample p of the ring when the acquisition stopped: the last one written there */
+static int8_t lc_ring_code(const struct mock9304 *m, int ch, uint32_t p)
+{
+	if (p >= m->lc_ring || p >= m->lc_samples)
+		return -128;					/* never written */
+	return mock_lc584_code(ch, m->lc_samples - 1 - (m->lc_samples - 1 - p) % m->lc_ring);
+}
+
+static unsigned mam_be16(const struct mock_mam *c, unsigned off)
+{
+	return (unsigned)c->reg[off] << 8 | c->reg[off + 1];
+}
+
+static void mam_load(struct mock_mam *c)
+{
+	c->cnt = (uint16_t)mam_be16(c, 0);
+	c->left = (uint16_t)mam_be16(c, 2);
+}
+
+/* the chip's place after `blocks` more blocks */
+static void mam_advance(struct mock_mam *c, uint64_t blocks)
+{
+	unsigned md = mam_be16(c, 2);
+
+	if (blocks < c->left) {
+		c->cnt += (uint16_t)blocks;
+		c->left -= (uint16_t)blocks;
+	} else if (md != 0) {
+		blocks = (blocks - c->left) % md;
+		c->cnt = (uint16_t)(mam_be16(c, 0) + blocks);
+		c->left = (uint16_t)(md - blocks);
+	}
+}
+
+static uint64_t lc_samples_now(const struct mock9304 *m)
+{
+	return (m->t_ns - m->lc_t0) * 1000u / m->lc_period_ps;
+}
+
+static void lc_start(struct mock9304 *m)
+{
+	const struct mock_mam *ref = &m->mam[3][3][0];
+	unsigned ch, path, n;
+
+	if ((m->lmtb[0x01] & 1) == 0)
+		violation(m, "MCG426 started with the MTB411 not armed", 0x23440000);
+	for (ch = 0; ch < 4; ch++)
+		for (path = 0; path < 4; path++) {
+			const struct mock_mam *c = &m->mam[ch][path][0];
+
+			if ((c->reg[8] & 1) == 0 || c->cnt != mam_be16(c, 0) || c->left != mam_be16(c, 2) ||
+			    c->left == 0 || memcmp(c->reg, ref->reg, 4) != 0)
+				violation(m, "MAM chip a not set up like the others at the start",
+				    0x23000000u | (0x8000u >> ch) | (0x800u >> path));
+		}
+	n = m->mcg[2] == 0x72 ? 40 : m->mcg[2] == 0x30 ? 20 : 0;
+	if (n == 0) {
+		violation(m, "MCG426 FD code not known to the mock", 0x23440002);
+		n = 40;
+	}
+	m->lc_period_ps = n * (m->lc_s2edge ? 250 : 500);
+	m->lc_ring = ref->left * 64u;
+	m->lc_t0 = m->t_ns;
+	m->lc_run = true;
+}
+
+static void lc_stop(struct mock9304 *m)
+{
+	unsigned ch, path, chip;
+
+	m->lc_samples = lc_samples_now(m);
+	for (ch = 0; ch < 4; ch++)
+		for (path = 0; path < 4; path++)
+			for (chip = 0; chip < 2; chip++)
+				if (m->mam[ch][path][chip].reg[8] & 1)
+					mam_advance(&m->mam[ch][path][chip], m->lc_samples / 64);
+	m->lc_run = false;
+}
+
+/* MAM424 at one position; all registers are bytes on BD15..8 */
+static void mam_access(struct mock9304 *m, struct mock_mam *c, unsigned reg, bool write, uint16_t *data, uint32_t a)
+{
+	struct mock_mam now = *c;
+
+	if (write) {
+		switch (reg) {
+		case 0x0: case 0x2:
+			c->reg[reg] = *data & 0x7f;			/* 15-bit registers */
+			break;
+		case 0x4:
+			if (*data == 0x10)
+				mam_load(c);
+			/* fall through */
+		case 0x1: case 0x3: case 0x8: case 0x9: case 0xf:
+			c->reg[reg] = (uint8_t)*data;
+			break;
+		default:
+			violation(m, "MAM register that 9.3.0 never writes", a);
+		}
+		return;
+	}
+	if (m->lc_run && (c->reg[8] & 1))
+		mam_advance(&now, lc_samples_now(m) / 64);
+	switch (reg) {
+	case 0x4: *data = now.cnt >> 8; break;
+	case 0x5: *data = now.cnt & 0xff; break;
+	case 0x6: *data = now.left >> 8; break;
+	case 0x7: *data = now.left & 0xff; break;
+	case 0x8: *data = c->reg[8] | ((c->reg[8] & 1) ? 0x40 : 0); break;
+	case 0xa: case 0xb: case 0xe: *data = 0xff; break;
+	default: *data = c->reg[reg];
+	}
+}
+
+/* 0x2300_0000..0x231F_FFFF: channel in BA15..12, path in BA11..8, chip in BA6..5 */
+static bool mam_decode(struct mock9304 *m, uint32_t r, int width, bool write, uint16_t *data, uint32_t a)
+{
+	unsigned chs = (r >> 12) & 0xf, paths = (r >> 8) & 0xf, chip = (r >> 5) & 3, ch, path;
+
+	if ((r & 0x1ff90u) == 0x1f300u && chip < 2) {		/* the one address that reaches all of them */
+		if (!write || width != 1) {
+			violation(m, "MAM write-all address: byte writes only", a);
+			return true;
+		}
+		for (ch = 0; ch < 4; ch++)
+			for (path = 0; path < 4; path++)
+				if ((m->lc_mam_absent >> (ch * 8 + path * 2 + chip) & 1) == 0)
+					mam_access(m, &m->mam[ch][path][chip], r & 0xf, true, data, a);
+		return true;
+	}
+	if ((r & 0x10000u) || (chs & (chs - 1)) || (paths & (paths - 1)) || chs == 0 || paths == 0 || chip > 1) {
+		if (!write)
+			*data = 0xffff;				/* answers the 93xx DAC probe */
+		return true;
+	}
+	for (ch = 0; (0x8u >> ch) != chs; ch++)
+		;
+	for (path = 0; (0x8u >> path) != paths; path++)
+		;
+	if (m->lc_mam_absent >> (ch * 8 + path * 2 + chip) & 1)
+		return false;
+	if (width != 1)
+		violation(m, "16-bit access to an 8-bit port", a);
+	mam_access(m, &m->mam[ch][path][chip], r & 0xf, write, data, a);
+	return true;
+}
+
+/* MNX427 0x2348_0000: channel in BA15..12, BA0 ignored */
+static bool mnx_decode(struct mock9304 *m, uint32_t r, int width, bool write, uint16_t *data, uint32_t a)
+{
+	unsigned chs = (r >> 12) & 0xf, reg = r & 0xe, ch;
+
+	if ((r & 0xff0u) != 0 || chs == 0)
+		return false;
+	if (width != 1)
+		violation(m, "16-bit access to an 8-bit port", a);
+	if (write) {
+		if ((r & 1) || reg > 6) {
+			violation(m, "MNX427 register that 9.3.0 never writes", a);
+			return true;
+		}
+		for (ch = 0; ch < 4; ch++) {
+			if (((0x8u >> ch) & chs) == 0)
+				continue;
+			if (reg == 0 && *data == 0x03)
+				memset(m->mnx[ch], 0, sizeof(m->mnx[ch]));	/* reset */
+			else
+				m->mnx[ch][reg] = (uint8_t)*data;
+			if (reg == 6)
+				m->mnx_any[ch] = false;
+		}
+		return true;
+	}
+	if (chs & (chs - 1)) {
+		violation(m, "MNX427 read with several channels selected", a);
+		return true;
+	}
+	for (ch = 0; (0x8u >> ch) != chs; ch++)
+		;
+	if (reg < 8)
+		*data = m->mnx[ch][reg];
+	else if (!m->mnx_any[ch])
+		*data = 0;
+	else
+		*data = (uint8_t)(reg == 8 ? m->mnx_min[ch] : reg == 0xa ? m->mnx_max[ch] : 0);
+	return true;
+}
+
+/* scan count written: move count samples of every selected channel */
+static void mtc_scan(struct mock9304 *m, unsigned count)
+{
+	bool store = m->mtc[0] == 0x30;
+	unsigned ch, path, i;
+
+	if (m->lc_run)
+		violation(m, "MTC428 transfer while the acquisition runs", 0x23490004);
+	if (count == 0)
+		violation(m, "MTC428 scan count 0", 0x23490004);
+	if (m->mtc[0] != 0x10 && m->mtc[0] != 0x30)
+		violation(m, "MTC428 transfer without a readout command", 0x23490004);
+	for (ch = 0; ch < 4; ch++) {
+		struct mock_mam *c = &m->mam[ch][0][0];
+
+		if ((m->mtc[1] & (0x80u >> ch)) == 0)
+			continue;
+		if (((m->mnx[ch][2] & 0x20) != 0) != store)
+			violation(m, "MNX427 gate does not fit the MTC428 command", 0x23490004);
+		for (i = 0; i < count; i++) {
+			int8_t code = lc_ring_code(m, (int)ch, c->cnt * 64u + m->lc_sub[ch]);
+
+			if (store) {
+				m->lbuf[ch][(m->lc_dram + i) % MOCK_LBUF_WORDS] = (uint16_t)((uint8_t)code << 8);
+				if (!m->mnx_any[ch] || code < m->mnx_min[ch])
+					m->mnx_min[ch] = code;
+				if (!m->mnx_any[ch] || code > m->mnx_max[ch])
+					m->mnx_max[ch] = code;
+				m->mnx_any[ch] = true;
+			}
+			if (++m->lc_sub[ch] == 64) {
+				m->lc_sub[ch] = 0;
+				for (path = 0; path < 4; path++)
+					mam_advance(&m->mam[ch][path][0], 1);
+			}
+		}
+	}
+	if (store)
+		m->lc_dram += count;
+}
+
+/* readout command 1: the selected channels read from where their MAMs were loaded */
+static void mtc_command(struct mock9304 *m)
+{
+	unsigned ch, path;
+
+	for (ch = 0; ch < 4; ch++) {
+		if ((m->mtc[1] & (0x80u >> ch)) == 0)
+			continue;
+		for (path = 1; path < 4; path++)
+			if (m->mam[ch][path][0].cnt != m->mam[ch][0][0].cnt ||
+			    m->mam[ch][path][0].left != m->mam[ch][0][0].left)
+				violation(m, "MAM paths of a channel loaded differently", 0x23490000);
+		m->lc_sub[ch] = 0;
+	}
+}
+
+/*
+ * LC584: the AD9850 with calibrator bit 4 clear. On the instrument it keeps its word for 0.2 s and has lost it after
+ * 0.5 s; here it forgets at once, and it takes no clock and no strobe until the bit is set.
+ */
+static void nco_off(struct mock9304 *m)
+{
+	m->nco_serial = false;
+	m->nco_clocks = 0;
+	m->nco_sr = 0;
+	m->nco_word = 0;
+	m->nco_ctrl = 0;
+}
+
+/*
+ * LC584: MTC428-1 sees BA25..0 only. PP1 = 1 selects the register window, PP1 = PP2 = 1 the buffer memory, whose
+ * reads come one access late (BBB 2026-12-12). The MAM chips at 0x2300_0000 answer the 93xx DAC probe.
+ */
+static bool lc584_access(struct mock9304 *m, uint32_t a, int width, bool write, uint16_t *data)
+{
+	uint32_t r = 0x20000000u | (a & 0x03ffffffu);
+	unsigned reg;
+	uint16_t *w;
+
+	if ((m->ctrl & CTRL_PP1) == 0)
+		return false;
+	if (m->ctrl & CTRL_PP2) {
+		if (r >= 0x22000000u || width != 2)
+			return false;
+		w = &m->lbuf[(r >> 23) & 3][((r & 0x7fffffu) >> 1) % MOCK_LBUF_WORDS];
+		if (write) {
+			*w = *data;
+			m->latch = *data;
+			m->lc_dram = (r & 0x7fffffu) >> 1;
+		} else {
+			*data = m->latch;
+			m->latch = *w;
+		}
+		return true;
+	}
+	if (r >= 0x23000000u && r < 0x23200000u)
+		return mam_decode(m, r, width, write, data, a);
+	if ((r & ~0xffffu) == 0x23480000u)
+		return mnx_decode(m, r, width, write, data, a);
+	reg = r & 0x3f;
+	switch (r & ~0x3fu) {
+	case 0x23490000u:						/* MTC428 */
+		if (reg > 0xf)
+			return false;
+		if (!write) {
+			if (reg == 4 && m->mtc_busy != 0) {
+				m->mtc_busy--;
+				*data = 0x80;
+			} else if (reg >= 0xc) {
+				*data = (uint8_t)((m->lc_dram * 2) >> (8 * (0xf - reg)));
+			} else {
+				*data = m->mtc[reg];
+			}
+			break;
+		}
+		m->mtc[reg] = (uint8_t)*data;
+		if (reg == 0 && *data == 0x10)
+			mtc_command(m);
+		if (reg == 5) {
+			mtc_scan(m, (m->mtc[4] & 0x3fu) << 8 | m->mtc[5]);
+			m->mtc[4] = m->mtc[5] = 0;
+		}
+		if (reg == 0 || reg == 5)
+			m->mtc_busy = 2;
+		break;
+	case 0x23440000u:						/* MCG426 */
+		if (reg > 3)
+			return false;
+		if (!write) {
+			*data = reg == 0 ? (m->lc_s2edge ? 0x12 : 0x02) | (m->lc_run ? 0x09 : 0) : m->mcg[reg];
+			break;
+		}
+		if (reg == 2 && *data != 0xee && !m->mcg_fd_first)
+			violation(m, "MCG426 FD written without 0xEE first", a);
+		if (reg == 2)
+			m->mcg_fd_first = *data == 0xee;
+		if (reg == 0 && (*data & 1) && !m->lc_run)
+			lc_start(m);
+		if (reg == 0 && (*data & 1) == 0 && m->lc_run)
+			lc_stop(m);
+		m->mcg[reg] = (uint8_t)*data;
+		break;
+	case 0x23460000u:						/* calibrator latch: nothing to read */
+		if (!write)
+			break;
+		if (*data & 0x01)
+			violation(m, "power shut-down bit written", a);
+		m->calosc = (uint8_t)*data;
+		if (!(m->calosc & 0x10))
+			nco_off(m);
+		break;
+	case 0x23430000u:						/* MTB411 */
+		if (write)
+			m->lmtb[reg] = (uint8_t)*data;
+		else if (reg == 0)
+			*data = m->lc_mtb_a ? m->lmtb[0] : m->lmtb[0] & 0x7f;
+		else if (reg == 1)
+			*data = (m->lmtb[1] & 1) ? 0xfa : 0x0e;		/* armed and not triggered / idle */
+		else
+			*data = m->lmtb[reg];
+		break;
+	default:
+		return false;
+	}
+	if (width != 1)
+		violation(m, "16-bit access to an 8-bit port", a);
+	return true;
+}
+
 static bool access(struct mock9304 *m, uint32_t a, int width, bool write, uint16_t *data)
 {
 	uint32_t ch, idx;
@@ -116,6 +492,8 @@ static bool access(struct mock9304 *m, uint32_t a, int width, bool write, uint16
 		return false;
 	if (a & 0x80000000u)
 		violation(m, "BA31 (MNXE) set", a);
+	if (m->lc584)
+		return lc584_access(m, a, width, write, data);
 	if (((m->ctrl & CTRL_PP1) != 0) != m->ccpu_pp1)
 		return false;
 	if (width == 2 && (a & 1)) {
@@ -201,6 +579,67 @@ static bool access(struct mock9304 *m, uint32_t a, int width, bool write, uint16
 	return false;					/* 0x0370_0000 and everything else */
 }
 
+/* LC584: the end of a strobe. The device that is selected takes its frame. */
+static void lc_ser_strobe(struct mock9304 *m)
+{
+	const unsigned dev = m->ser_dev;
+	unsigned want, addr;
+
+	if (dev == DEV_LDAC && m->ser_sub == SUB_NCO) {			/* the AD9850's FQ_UD */
+		if (!(m->calosc & 0x10))
+			return;
+		if (m->nco_serial) {
+			m->nco_word = (uint32_t)m->nco_sr;
+			m->nco_ctrl = (uint8_t)(m->nco_sr >> 32);
+		} else if (m->nco_clocks != 0) {
+			m->nco_serial = true;
+			m->nco_sr = ((uint64_t)1 << 40) - 1;		/* whatever it held */
+		}
+		m->nco_clocks = 0;
+		return;
+	}
+	if (dev >= DEV_TRAD && dev < DEV_TRAD + 4)
+		want = 80;
+	else if ((dev >= DEV_TRFE && dev < DEV_TRFE + 4) || dev == DEV_LDAC)
+		want = 24;
+	else if (dev == DEV_HSY)
+		want = 32;
+	else if (dev == DEV_DELAY || dev == DEV_DELAY + 1)
+		want = 16;
+	else if (dev == DEV_INSEL)
+		want = 8;
+	else
+		return;
+	if (m->ser_frame != want)
+		violation(m, "serial frame of the wrong length", (uint32_t)dev << 12);
+	if (dev == DEV_HSY) {
+		m->hsy = m->ser_in;
+	} else if (dev == DEV_INSEL) {
+		m->insel = (uint8_t)m->ser_in;
+	} else if (dev >= DEV_TRAD && dev < DEV_TRAD + 4) {
+		memcpy(m->lc_di[dev - DEV_TRAD], m->ser_buf, sizeof(m->lc_di[0]));
+	} else if (dev >= DEV_TRFE && dev < DEV_TRFE + 4) {
+		m->lc_fe[dev - DEV_TRFE] = m->ser_in & 0xffffffu;
+		if (m->nframes < sizeof(m->frames) / sizeof(m->frames[0])) {
+			m->frames[m->nframes].dev = (uint8_t)dev;
+			m->frames[m->nframes].val = m->ser_in & 0xffffffu;
+		}
+		m->nframes++;
+	} else if (dev == DEV_LDAC) {
+		addr = (m->ser_in >> 14) & 0xf;
+		if (addr < 1 || addr > 8)
+			violation(m, "precision DAC address", (uint32_t)dev << 12 | (uint32_t)m->ser_sub << 10);
+		else
+			m->lc_dac[m->ser_sub][addr] = m->ser_in & 0x3fff;
+	} else {
+		addr = (m->ser_in >> 8) & 0xff;
+		if (addr > 7)
+			violation(m, "delay trim sub-address", (uint32_t)dev << 12);
+		else
+			m->lc_delay[dev - DEV_DELAY][addr] = (uint8_t)m->ser_in;
+	}
+}
+
 static void page_write(void *ctx, uint16_t page)
 {
 	struct mock9304 *m = ctx;
@@ -217,11 +656,25 @@ static void ctrl_write(void *ctx, uint16_t ctrl)
 	m->ctrl_writes++;
 	if (fall & CTRL_BERR_CLR_N)
 		m->berr = false;
-	if ((ctrl & CTRL_RESET_N) == 0)			/* _RESET clears every 74HC594 */
+	if ((ctrl & CTRL_RESET_N) == 0) {		/* _RESET clears every 74HC594 */
 		memset(m->reg594, 0, sizeof(m->reg594));
-	if ((ctrl & CTRL_SER_N) == 0) {
+		memset(m->lc_fe, 0, sizeof(m->lc_fe));
+		m->calosc = 0;
+		nco_off(m);
+	}
+	if ((ctrl & CTRL_SER_N) == 0 && m->lc584) {
+		if ((fall & CTRL_STRA_N) && m->ser_dev == DEV_SDROV)
+			m->ser_shift = (uint16_t)(m->lc_sdrov_hi << 8 | m->lc_sdrov_lo);
+		if (rise & CTRL_STRA_N)
+			lc_ser_strobe(m);
+		if ((rise & CTRL_SCKA_N) && m->ser_dev == DEV_LDAC && m->ser_sub == SUB_NCO && (m->calosc & 0x10)) {
+			m->nco_clocks++;
+			if (m->nco_serial)
+				m->nco_sr = m->nco_sr >> 1 | (uint64_t)((ctrl & CTRL_SDWA) != 0) << 39;
+		}
+	} else if ((ctrl & CTRL_SER_N) == 0) {
 		if ((fall & CTRL_STRA_N) && m->ser_dev == DEV_STATUS)
-			m->ser_shift = m->status_reg;		/* strobe loads the device */
+			m->ser_shift = (uint16_t)(m->status_reg << 8);	/* strobe loads the device */
 		/* 74HC594 chains of devices 4..8, 10 (0x0141_0000..5000) latch at the end of the strobe */
 		if ((rise & CTRL_STRA_N) && m->ser_dev >= DEV_594 && m->ser_dev < DEV_594 + 6) {
 			m->reg594[m->ser_dev - DEV_594] = (uint16_t)m->ser_in;
@@ -232,11 +685,14 @@ static void ctrl_write(void *ctx, uint16_t ctrl)
 			}
 			m->nframes++;
 		}
-		if (rise & CTRL_SCKA_N) {
-			m->ser_in = (m->ser_in << 1) | ((ctrl & CTRL_SDWA) ? 1 : 0);
-			m->ser_shift <<= 1;
-			m->ser_clocks++;
-		}
+	}
+	if ((ctrl & CTRL_SER_N) == 0 && (rise & CTRL_SCKA_N)) {
+		if ((ctrl & CTRL_SDWA) && m->ser_frame < 8 * sizeof(m->ser_buf))
+			m->ser_buf[m->ser_frame / 8] |= 0x80u >> (m->ser_frame % 8);
+		m->ser_in = (m->ser_in << 1) | ((ctrl & CTRL_SDWA) ? 1 : 0);
+		m->ser_shift <<= 1;
+		m->ser_clocks++;
+		m->ser_frame++;
 	}
 	m->ctrl = ctrl;
 }
@@ -252,7 +708,7 @@ static uint8_t status_read(void *ctx)
 	if (!(m->mtb[0x01] == 1 && (m->triggered || (m->mst[6] & 0x01))))
 		st |= STATUS_ITMB;
 	if ((m->ctrl & CTRL_SER_N) == 0 &&
-	    (m->ser_dev == DEV_OVERLOAD ? m->overload : (m->ser_shift & 0x80) != 0))
+	    (m->ser_dev == DEV_OVERLOAD && !m->lc584 ? m->overload : (m->ser_shift & 0x8000) != 0))
 		st |= STATUS_SDRA;
 	return st;
 }
@@ -262,10 +718,13 @@ static void cs0(struct mock9304 *m, uint32_t off, int width, bool write, uint16_
 	uint32_t a;
 
 	m->t_ns += 400;
-	if ((m->ctrl & CTRL_SER_N) == 0) {			/* serial mode: latch BA16..12 only */
+	if ((m->ctrl & CTRL_SER_N) == 0) {			/* serial mode: latch the device address only */
 		if (!write)
 			violation(m, "read in serial mode", off);
 		m->ser_dev = (off >> 12) & 0x1f;
+		m->ser_sub = (off >> 10) & 3;
+		m->ser_frame = 0;
+		memset(m->ser_buf, 0, sizeof(m->ser_buf));
 		return;
 	}
 	a = full_addr(m, off, width == 1 && (off & 1));
@@ -339,14 +798,22 @@ void mock9304_init(struct mock9304 *m)
 	m->ccpu_pp1 = false;
 	m->mem_halfwords = 50 * 1024;
 	m->status_reg = 0xc5;
-	for (ch = 0; ch < 4; ch++)
+	m->lc_s2edge = true;
+	m->lc_mtb_a = true;
+	m->lc_sdrov_hi = 0x80;
+	m->lc_sdrov_lo = 0xff;
+	for (ch = 0; ch < 4; ch++) {
 		m->mem[ch] = calloc(m->mem_halfwords, 1);
+		m->lbuf[ch] = calloc(MOCK_LBUF_WORDS, sizeof(uint16_t));
+	}
 }
 
 void mock9304_free(struct mock9304 *m)
 {
 	int ch;
 
-	for (ch = 0; ch < 4; ch++)
+	for (ch = 0; ch < 4; ch++) {
 		free(m->mem[ch]);
+		free(m->lbuf[ch]);
+	}
 }

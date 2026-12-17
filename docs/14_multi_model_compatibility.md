@@ -233,6 +233,8 @@ A per-model bracket or carrier plate is likely needed.
 2. `_BWT` waveform on a scope: steps 1–4 BCK after `_BAS`.
 3. Find the C21 level:
    - LC584: read MTC428 signature 0x2349_0007 = 0x96 with BA0F (docs/06 §3.1), trying the PP settings.
+     **Done 2026-12-12:** PP1 = 1 opens the register window; this board's MTC428 (+06 = 0x1d) takes the 0x0A
+     write test at +08 instead of showing 0x96 (docs/12 §11.2).
    - 9374 / 9314: try both C21 levels and look for DSACK from the MCL404 DAC at 0x0300_0000 (16-bit) or the
      PCD8584 S1 at +2.
 4. Odd-byte path: LC584 MCG426 status (0x2344_0000) and control (+1) read-back with BA0F.

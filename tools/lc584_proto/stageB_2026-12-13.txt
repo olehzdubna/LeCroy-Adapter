@@ -1,0 +1,104 @@
+ctrl: CTRL 375e (PP1 1, _RESET 1, BA0F 0, SER_N 1, FPRT_N 1)
+N 10000, seglen 0xa0 blocks, pre 79, post 80
+== A10 digitizer input select
+   SDROV rx: 80 ff
+   HSY <- EDEEF5F6: rx: 00 00 00 00
+   digitizerInSel <- 66: rx: ff
+   SDROV rx: 80 11
+== B1 timebase
+  W8 23440002 <- ee FD
+  W8 23440002 <- 72 
+  W2x8 23430002 <- 004e PE
+  W4x8 23430010 <- 0000004e PO
+== B3 arm
+  W8 23430018 <- 00 CTS
+  W8 2301f304 <- 3d CS
+  W8 2301f309 <- 00 OA
+  W2x8 2301f300 <- 0000 SA
+  W2x8 2301f302 <- 00a0 MD
+  W8 2301f304 <- 06 CS
+  W8 2301f308 <- 05 SR
+  W8 2301f304 <- 10 CS
+  W8 2301f328 <- 04 SR
+  W8 2301f324 <- 10 CS
+   chD/d chip a: 00 00 00 a0 00 00 00 a0 45 00 ff ff 29 cc ff 08 | chip b: 00 00 00 00 00 00 00 00 04 02 ff ff e3 3d ff 08
+== B4 start
+  W8 2343000e <- 00 CLR
+  W8 23440003 <- 00 MC
+  W8 23430001 <- 01 MTB SS
+  W8 23440000 <- 01 MCG SS
+   MTB 88 fa 00 4e 00 00 00 00 00 00 00 00 00 00 ff ff 00 00 00 4e 00 00 00 00 ff ff 00 00 00 00 00 00
+   MCG 1b 04 72 00
+   running: chD/d EA 0078 then 0099; regs 00 00 00 a0 00 25 00 74 45 0f ff ff ed 91 ff 08
+== B5 stop
+   MTB ST fa (bit 3 = not triggered, bit 4 = ended by a trigger)
+  W8 23440000 <- 00 MCG SS
+== B6 stop address
+   ch A paths a..d EA/ST: 0054/45 0054/45 0054/45 0054/45
+   ch B paths a..d EA/ST: 0054/45 0054/45 0054/45 0054/45
+   ch C paths a..d EA/ST: 0054/45 0054/45 0054/45 0054/45
+   ch D paths a..d EA/ST: 0054/45 0054/45 0054/45 0054/45
+   chD/d chip a: EA 0054 SA 0000; regs 00 00 00 a0 00 54 00 4c 45 0f ff ff 0f e2 ff 08
+  W8 2343000e <- 00 CLR
+  W8 23440003 <- 00 MC
+== B7 stop 0x54, L3 10099, Q 158, rs 0x56, skip 13
+== B8 readout set-up
+  W8 23490000 <- 00 MTC mode: combine 0
+  W8 2348f000 <- 80 MNX Mode
+  W8 2348f000 <- 08 
+  W8 2348f002 <- 61 Compute
+  W8 2348f006 <- 01 MnMx
+   DRAM start: read 0000 at 28000000 and wrote it back
+  W8 2301f304 <- 3d CS a
+  W8 2301f309 <- 00 OA
+  W2x8 2301f300 <- 0056 SA
+  W2x8 2301f302 <- 004a MD
+  W8 2301f304 <- 06 
+  W8 2301f308 <- 05 SR
+  W8 2301f304 <- 10 CS
+  W8 2301f308 <- 05 SR
+  W8 2301f324 <- 3d CS b
+  W8 2301f329 <- 00 OA
+  W2x8 2301f320 <- 0000 SA
+  W2x8 2301f322 <- 7fff MD
+  W8 2301f324 <- 06 
+  W8 2301f328 <- 04 SR
+  W8 2301f324 <- 10 CS
+  W8 2301f328 <- 04 SR
+  W2x8 2301f300 <- 0000 SA a
+  W2x8 2301f302 <- 00a0 MD a
+  W8 2348f002 <- 41 MNX gate off
+  W8 23490001 <- f0 hmm addr: A..D
+   MTC 00 f0 41 00 00 00 1d 00 01 03 00 00 00 00 00 00
+  W8 23490000 <- 10 mode command 1
+  command 1: idle, scan cntr 00 00 after 0 ms
+  W2x8 23490004 <- 000d scan cntr = skip
+  skip: idle, scan cntr 00 00 after 0 ms
+  W8 2348f002 <- 61 MNX gate on
+  W8 23490000 <- 30 mode command 3
+  command 3: idle, scan cntr 00 00 after 0 ms
+   MTC 30 f1 41 00 00 00 1d 00 01 03 00 00 00 00 00 00
+== B9 transfer
+  W2x8 23490004 <- 2710 scan cntr
+  transfer: idle, scan cntr 00 00 after 2 ms
+   MTC 30 f1 41 00 00 00 1d 00 01 03 00 00 00 00 4e 20
+   MNX A: 08 08 61 61 00 00 01 01 e6 e6 0c 0c e6 e6 0c 0c
+   MNX B: 08 08 61 61 00 00 01 01 e4 e4 15 15 e4 e4 15 15
+   MNX C: 08 08 61 61 00 00 01 01 f6 f6 14 14 f6 f6 14 14
+   MNX D: 08 08 61 61 00 00 81 81 e9 e9 23 23 23 23 e9 e9
+  W8 2348f000 <- 88 MNX Mode
+   chD/d chip a: 00 00 00 a0 00 52 00 4e 45 70 ff ff bd 42 ff 08
+== B10 buffers
+ch A: 10032 words; codes min 7 max 254 mean 183.0; low bytes [0]; pattern words left 0/56
+   first 24: 0900 e800 fd00 ef00 0a00 e700 fc00 ee00 0a00 e800 fc00 ef00 0900 e800 fc00 ee00 0900 e800 fb00 f000 0800 e800 fb00 ef00
+   9992..10023: 0b00 e800 fc00 ef00 0800 e800 fc00 ef00 a500 a500 a500 a500 a500 a500 a500 a500 a500 a500 a500 a500 a500 a500 a500 a500 a500 a500 a500 a500 a500 a500 a500 a500
+ch B: 10032 words; codes min 17 max 249 mean 181.9; low bytes [0]; pattern words left 0/56
+   first 24: e800 1300 f700 e600 e800 1400 f600 e400 e800 1300 f700 e600 e800 1300 f700 e400 e800 1300 f700 e500 e800 1300 f800 e600
+   9992..10023: e800 1300 f700 e500 e800 1400 f800 e500 a500 a500 a500 a500 a500 a500 a500 a500 a500 a500 a500 a500 a500 a500 a500 a500 a500 a500 a500 a500 a500 a500 a500 a500
+ch C: 10032 words; codes min 0 max 255 mean 127.0; low bytes [0]; pattern words left 0/56
+   first 24: f700 0900 1100 fe00 f800 0800 1200 ff00 f700 0800 1100 fe00 f800 0700 1000 fe00 f800 0900 1100 ff00 f800 0800 1200 ff00
+   9992..10023: f800 0900 1000 ff00 f800 0800 1200 fe00 a500 a500 a500 a500 a500 a500 a500 a500 a500 a500 a500 a500 a500 a500 a500 a500 a500 a500 a500 a500 a500 a500 a500 a500
+ch D: 10032 words; codes min 16 max 238 mean 130.7; low bytes [0]; pattern words left 0/56
+   first 24: ed00 eb00 1100 2100 ed00 ea00 1300 2100 ed00 ea00 1300 2100 ee00 eb00 1300 2100 ed00 eb00 1300 2100 ed00 ec00 1300 2000
+   9992..10023: ed00 eb00 1200 2100 ed00 eb00 1200 2100 a500 a500 a500 a500 a500 a500 a500 a500 a500 a500 a500 a500 a500 a500 a500 a500 a500 a500 a500 a500 a500 a500 a500 a500
+errors: 0

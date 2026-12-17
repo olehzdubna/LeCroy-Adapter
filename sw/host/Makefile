@@ -2,7 +2,7 @@
 
 CC ?= cc
 CFLAGS := -std=gnu11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -I../bus -I../model -I../panel -I../ui -I.
-SRC := test_main.c mock9304.c ../bus/bus.c ../model/m93xx.c ../model/m93xx_init.c ../model/m93xx_fe.c ../model/m93xx_acq.c ../model/m93xx_tcal.c ../model/m93xx_vcal.c ../model/m93xx_iic.c ../model/m937x.c ../model/m937x_vcal.c ../model/m93xx_wdadc.c ../model/m937x_tcal.c ../model/model.c ../panel/fp.c ../panel/fp_map.c \
+SRC := test_main.c mock9304.c ../bus/bus.c ../model/m93xx.c ../model/m93xx_init.c ../model/m93xx_fe.c ../model/m93xx_acq.c ../model/m93xx_tcal.c ../model/m93xx_vcal.c ../model/m93xx_iic.c ../model/m937x.c ../model/m937x_vcal.c ../model/m93xx_wdadc.c ../model/m937x_tcal.c ../model/model.c ../model/lc584.c ../panel/fp.c ../panel/fp_map.c \
 	../ui/ui.c ../ui/ui_draw.c ../ui/font_8x16.c ../ui/font_6x12.c ../ui/wave_sim.c
 
 test: build/tests

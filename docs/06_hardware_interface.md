@@ -198,8 +198,18 @@ rev C/D board works either way**, because PP1/PP2 are software CTRL bits. Only t
 channel. Bring-up test: with each PP setting, write/read a distinct pattern at 0x2800_0000, 0x2880_0000,
 0x2900_0000 and 0x2980_0000, and see which windows answer.
 
-**Still open: which PP is which, and the active level.** The GAL equations are not on the schematic. Three
-ways to settle it:
+**Answered for the register window (2026-12-12, rev D board in the LC584, docs/12 §11.2): PP1 = 1, active high,
+PP2 = 0.** With PP2 alone, or neither, the MTC428 is silent. It answers +06 = 0x1d (the later programming, no 0x96 at
++07) and takes the firmware's 0x0A write test at +08. **The buffer window is PP1 = 1 and PP2 = 1**: PP = 00, 10 and 01
+leave 0x2800_0000 silent, and with both set all four channel buffers pass the firmware's pattern test. So PP1 means
+"acquisition-board access" and PP2 "buffer rather than registers". That fits GRANDS-B telling 0x23xx from 0x28xx
+by BA27. Buffer reads return the previous access's word, the MTC428's read latch (docs/12 §11.2).
+
+**Register width (2026-12-13, docs/12 §11.3):** every chip in the register window is a byte port on BD15..8, and
+`_BUD`/`_BLD`/`_BDS` are not used. Word registers are written and read as bytes, high byte at the lower address.
+
+Before that, the open question was which PP is which, and the active level. The GAL equations are not on the
+schematic. Three ways to settle it:
 1. Read GRANDS-B (A20) in a GAL programmer, if its security fuse is not blown.
 2. Capture PP1/PP2 with a logic analyser on the original board. `tools/lc584_test/pp_probe` is a floppy-booted test program that loops reads of the register window and the four channel buffers in timed phases, for a plain scope (README there).
 3. Bring-up test on the rev C board, where PP1/PP2 are CTRL bits 4/5:

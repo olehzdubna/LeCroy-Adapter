@@ -1,0 +1,120 @@
+== frame 3 (record ch4)
+> lc584 fe | rc 0 | front end 0 (record ch1): 107e00 / front end 1 (record ch3): 407e00 / front end 2 (record ch2): 107e00 / front end 3 (record ch4): 407600 / calibrator latch: 00
+   amplitude DAC: 0 V at code 8191.80, 0.12208 mV per code
+== 1  the four ADCs: /1 x1, gain 1000, step of 160 counts, mean of four places; trims a b c d
+   pass 0: gain codes 200 200 200 200 offset codes 200 200 200 200
+           steps 166.60 165.75 166.68 164.93 (spread 1.76); mid levels -0.17 -0.93 -0.54 1.76 (spread 2.68)
+   pass 1: gain codes 1f7 204 1f5 210 offset codes 203 210 209 1e4
+           steps 166.01 165.94 166.00 165.80 (spread 0.21); mid levels 0.01 0.03 -0.02 -0.01 (spread 0.04)
+   pass 2: gain codes 1f7 205 1f5 213 offset codes 203 210 209 1e4
+           steps 166.00 165.98 166.00 165.95 (spread 0.06); mid levels 0.02 0.04 -0.00 0.01 (spread 0.05)
+   pass 3: gain codes 1f7 205 1f5 214 offset codes 203 210 209 1e4
+           steps 166.02 165.99 166.02 166.00 (spread 0.03); mid levels 0.04 0.06 0.02 0.02 (spread 0.05)
+== 2  the gain DAC at x1, all through /1: code, counts per volt at the hybrid input, div/V, measured through, step at amplitude code, noise p-p, zero-offset code, counts per offset step
+   0000:     284.1     8.88  /1   168.36 at 32f6    10     7575  -0.0177
+   0400:     283.6     8.86  /1   127.78 at 2e6a    10     7578  -0.0177
+   0800:     283.9     8.87  /1   128.12 at 2e70    10     7577  -0.0177
+   0c00:     288.2     9.01  /1   129.94 at 2e6d    10     7573  -0.0180
+   1000:     332.1    10.38  /1   147.52 at 2e36    10     7594  -0.0207
+   1400:     461.0    14.41  /1   177.65 at 2c54    10     7583  -0.0288
+   1800:     599.0    18.72  /1   166.31 at 28e2    10     7553  -0.0373
+   1c00:     844.2    26.38  /1   160.39 at 2614    10     7578  -0.0526
+   2000:    1091.0    34.09  /1   165.45 at 24da    10     7568  -0.0681
+   2400:    1517.8    47.43  /1   178.10 at 23c1    10     7557  -0.0950
+   2800:    2006.4    62.70  /1   169.31 at 22b3    10     7543  -0.1251
+   2c00:    2770.1    86.56  /1   176.59 at 220a    25     7557  -0.1725
+   3000:    3584.5   112.02  /1   165.50 at 217a    29     7564  -0.2233
+   3400:    3787.7   118.37  /1   135.12 at 2124    46     7565  -0.2365
+   3800:    3805.4   118.92  /1   128.78 at 2115    41     7566  -0.2384
+   3c00:    3804.1   118.88  /1   127.81 at 2113    40     7566  -0.2374
+   3fff:    3805.6   118.93  /1   127.86 at 2113    33     7566  -0.2384
+== 3  the attenuators: one CAL level through both positions at one gain code; the small step is put ten times
+      end to end over the span of the big one with the offset DAC, so neither the DAC line nor the ADC line counts
+   /10 against /1, x1, gain 0ea7, CAL 3333: big 184.16 and 184.16 from -95.3; small 18.679 (18.290 .. 18.898) -> 9.8591, 9.8591
+   /10 against /1, x1, gain 0ea7, CAL 3333: big 184.06 and 184.05 from -93.3; small 18.681 (18.403 .. 18.977) -> 9.8528, 9.8523
+   /10 against /1, x1, gain 0ea7, CAL 3333: big 184.00 and 184.01 from -91.5; small 18.684 (18.390 .. 18.998) -> 9.8481, 9.8487
+   /10 against /1, x1, gain 0ea7, CAL 3333: big 183.99 and 184.00 from -89.5; small 18.684 (18.290 .. 18.945) -> 9.8476, 9.8479
+   /10 against /1, x1, gain 2730, CAL 2333: big 191.25 and 191.25 from -98.6; small 19.424 (19.220 .. 19.615) -> 9.8458, 9.8462
+   /10 against /1, x1, gain 2730, CAL 2333: big 191.18 and 191.18 from -96.5; small 19.393 (19.020 .. 19.672) -> 9.8581, 9.8578
+   /10 against /1, x1, gain 2730, CAL 2333: big 191.15 and 191.11 from -94.3; small 19.385 (19.095 .. 19.800) -> 9.8605, 9.8585
+   /10 against /1, x1, gain 2730, CAL 2333: big 191.07 and 191.08 from -92.3; small 19.391 (19.218 .. 19.642) -> 9.8537, 9.8542
+   /10 = 9.8531 (mean of 8, 9.8460 .. 9.8595, scatter 0.055 %)
+   /100 against /10, x1, gain 2702, CAL 3fff: big 191.59 and 191.56 from -98.8; small 19.453 (19.235 .. 19.650) -> 9.8489, 9.8473
+   /100 against /10, x1, gain 2702, CAL 3fff: big 191.49 and 191.48 from -96.7; small 19.413 (19.025 .. 19.690) -> 9.8635, 9.8632
+   /100 against /10, x1, gain 2702, CAL 3fff: big 191.43 and 191.45 from -94.6; small 19.415 (19.152 .. 19.807) -> 9.8598, 9.8610
+   /100 against /10, x1, gain 2702, CAL 3fff: big 191.41 and 191.41 from -92.3; small 19.427 (19.225 .. 19.753) -> 9.8527, 9.8527
+   /100 against /10, x5, gain 182d, CAL 3333: big 193.82 and 193.82 from -100.0; small 19.686 (19.203 .. 20.200) -> 9.8456, 9.8459
+   /100 against /10, x5, gain 182d, CAL 3333: big 193.79 and 193.77 from -97.8; small 19.683 (19.245 .. 20.140) -> 9.8457, 9.8446
+   /100 against /10, x5, gain 182d, CAL 3333: big 193.71 and 193.75 from -96.0; small 19.657 (19.030 .. 20.125) -> 9.8544, 9.8568
+   /100 against /10, x5, gain 182d, CAL 3333: big 193.66 and 193.62 from -93.9; small 19.642 (19.002 .. 20.008) -> 9.8594, 9.8577
+   /100 against /10 = 9.8537 (mean of 8, 9.8451 .. 9.8634, scatter 0.070 %); /100 = 97.090
+== 4  the gain DAC at x1, top part again through /10: code, counts per volt at the hybrid input, div/V, measured through, step at amplitude code, noise p-p, zero-offset code, counts per offset step
+   2400:    1515.8    47.37  /10  153.84 at 3fff    10     7552  -0.0949
+   2800:    2007.8    62.74  /10  160.11 at 3924    10     7538  -0.1252
+   2c00:    2772.3    86.64  /10  160.15 at 3236     8     7553  -0.1728
+   3000:    3593.9   112.31  /10  160.40 at 2e12     9     7560  -0.2235
+   3400:    3798.9   118.72  /10  160.47 at 2d51    10     7562  -0.2378
+   3800:    3813.8   119.18  /10  160.34 at 2d41     9     7561  -0.2379
+   3c00:    3816.8   119.27  /10  160.51 at 2d42     8     7560  -0.2372
+   3fff:    3813.6   119.17  /10  160.33 at 2d41     8     7563  -0.2391
+   through /10 against through /1 at the same code: 2400 0.9987, 2800 1.0007, 2c00 1.0008, 3000 1.0026, 3400 1.0029, 3800 1.0022, 3c00 1.0033, 3fff 1.0021
+== 4  the gain DAC at x2: code, counts per volt at the hybrid input, div/V, measured through, step at amplitude code, noise p-p, zero-offset code, counts per offset step
+   0000:     575.5    17.98  /1   163.30 at 2914    10     7570  -0.0357
+   0400:     575.5    17.98  /1   163.58 at 2918    10     7570  -0.0357
+   0800:     576.1    18.00  /1   163.54 at 2915    10     7568  -0.0357
+   0c00:     583.5    18.23  /1   163.21 at 28f3    10     7577  -0.0363
+   1000:     672.3    21.01  /1   163.18 at 27c4    10     7593  -0.0418
+   1400:     932.8    29.15  /1   163.09 at 2598    10     7578  -0.0580
+   1800:    1213.5    37.92  /1   163.29 at 244e    10     7555  -0.0756
+   1c00:    1702.1    53.19  /10  162.52 at 3e1a    10     7573  -0.1061
+   2000:    2209.2    69.04  /10  163.23 at 374b    10     7563  -0.1371
+   2400:    3077.8    96.18  /10  163.68 at 30c4    12     7553  -0.1919
+   2800:    4070.5   127.20  /10  163.41 at 2ca8    14     7539  -0.2533
+   2c00:    5612.1   175.38  /10  163.14 at 292a    13     7554  -0.3497
+   3000:    7274.7   227.34  /10  163.16 at 2712    14     7562  -0.4547
+   3400:    7685.9   240.18  /10  163.05 at 26b0    14     7563  -0.4802
+   3800:    7720.2   241.25  /10  163.20 at 26aa    14     7563  -0.4792
+   3c00:    7720.0   241.25  /10  163.01 at 26a8    17     7562  -0.4787
+   3fff:    7722.2   241.32  /10  163.25 at 26aa    15     7562  -0.4773
+== 4  the gain DAC at x5: code, counts per volt at the hybrid input, div/V, measured through, step at amplitude code, noise p-p, zero-offset code, counts per offset step
+   0000:    1493.1    46.66  /10  151.54 at 3fff    10     7590  -0.0927
+   0400:    1493.2    46.66  /10  151.55 at 3fff    10     7591  -0.0928
+   0800:    1495.1    46.72  /10  151.74 at 3fff    10     7591  -0.0931
+   0c00:    1515.7    47.37  /10  153.83 at 3fff    10     7592  -0.0942
+   1000:    1746.0    54.56  /10  163.96 at 3d9b    10     7606  -0.1083
+   1400:    2424.9    75.78  /10  164.05 at 3554    10     7584  -0.1500
+   1800:    3157.8    98.68  /10  164.41 at 306a    22     7559  -0.1952
+   1c00:    4436.5   138.64  /10  163.93 at 2ba6    22     7578  -0.2742
+   2000:    5757.2   179.91  /10  164.58 at 2903    23     7569  -0.3577
+   2400:    8001.9   250.06  /10  164.70 at 267d    23     7555  -0.4949
+   2800:   10580.0   330.62  /10  164.41 at 24e6    25     7541  -0.6502
+   2c00:   14566.9   455.21  /10  163.92 at 238c    25     7557  -0.9141
+   3000:   18897.2   590.54  /10  163.94 at 22bc    29     7562  -1.1471
+   3400:   19941.7   623.18  /10  163.62 at 2296    30     7563  -1.2350
+   3800:   20079.5   627.48  /10  164.25 at 2294    30     7562  -1.2169
+   3c00:   20073.5   627.30  /10  163.95 at 2293    28     7564  -1.2431
+   3fff:   20045.2   626.41  /10  163.97 at 2294    28     7563  -1.2253
+   code, x2/x1, x5/x1: 0000 2.026 5.256; 0400 2.029 5.265; 0800 2.029 5.266; 0c00 2.025 5.260; 1000 2.024 5.257; 1400 2.023 5.260; 1800 2.026 5.272; 1c00 2.016 5.255; 2000 2.025 5.277; 2400 2.031 5.279; 2800 2.027 5.270; 2c00 2.024 5.254; 3000 2.024 5.258; 3400 2.023 5.249; 3800 2.024 5.265; 3c00 2.023 5.259; 3fff 2.025 5.256;
+== 5  a gain code for each V/div (32 counts per division); CAL levels used, volts: 2052 0.01013, 20cd 0.02510, 2199 0.04997, 2333 0.10021, 2800 0.25055, 2fff 0.50086, 3fff 1.00000
+      V/div, attenuator, step: wanted counts per volt at the hybrid input; gain code; reached within %, measured through;
+      then a measured CAL level in the setting itself: step read at amplitude code, error %; spread of the four ADCs %;
+      zero-offset code; counts per offset step
+** stopped: RuntimeError: centre: stuck at offset 1de0, level -84.82
+Traceback (most recent call last):
+  File "fecal.py", line 325, in <module>
+    cal.fe(a, st); d = sens(a, st, target, slope=True, a=own[1], places=PLACES) if own else None
+                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "fecal.py", line 62, in sens
+    s = cal.stepm(want, places, reps, tol=max(0.3, 0.6 * abs(ke)), kest=ke)
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "gcal.py", line 145, in stepm
+    self.centre(-n / 2 + p, tol=tol)
+  File "gcal.py", line 117, in centre
+    raise RuntimeError(f'centre: stuck at offset {self.o:x}, level {g}')
+RuntimeError: centre: stuck at offset 1de0, level -84.82
+== end after a fault: gain 1000, offset 1fff, front end /10 DC
+> lc584 fe | rc 0 | front end 0 (record ch1): 107e00 / front end 1 (record ch3): 407e00 / front end 2 (record ch2): 107e00 / front end 3 (record ch4): 407e00 / calibrator latch: 00
+   ch1 -10..-2 (-5.60) ch2 -85..-77 (-80.75) ch3 -84..-76 (-80.12) ch4 -16..25 (4.52)
+   this channel: gain 1000, offset 1fff
+errors: 0; 1138 s
+exit 1

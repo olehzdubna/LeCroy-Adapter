@@ -1,0 +1,11 @@
+== /1 x5, gain 2d66, ground level of the CAL BNC
+   1fb4 (7.3, min -27, held 0 s) -> 2006, first record 60 ms after the write: -75.57 (0.12 s), -76.13 (0.24 s), -75.98 (0.36 s), -75.95 (0.47 s, off), -75.67 (0.59 s), -75.64 (0.71 s), -75.75 (0.83 s, off)
+   206e (-128.0, min -128, held 0 s) -> 2006, first record 60 ms after the write: -75.22 (0.12 s, off), -75.18 (0.23 s, off), -75.43 (0.35 s), -75.11 (0.47 s), -74.88 (0.59 s), -75.47 (0.70 s), -75.20 (0.82 s)
+   206e (-128.0, min -128, held 1 s) -> 2006, first record 60 ms after the write: -75.23 (0.12 s), -75.70 (0.23 s), -75.61 (0.35 s, off), -75.58 (0.47 s, off), -75.69 (0.58 s), -75.88 (0.71 s, off), -76.50 (0.83 s)
+   2400 (-128.0, min -128, held 0 s) -> 2006, first record 60 ms after the write: -76.07 (0.12 s), -76.74 (0.23 s), -76.21 (0.36 s), -75.80 (0.47 s), -76.46 (0.59 s), -76.16 (0.71 s), -76.15 (0.82 s)
+   1fb4 (6.3, min -50, held 0 s) -> 2006, first record 60 ms after the write: -76.30 (0.12 s), -76.06 (0.24 s), -76.66 (0.36 s), -76.80 (0.47 s), -76.60 (0.59 s), -76.66 (0.71 s), -77.25 (0.83 s, off)
+   1c00 (127.0, min 127, held 0 s) -> 2006, first record 60 ms after the write: -76.85 (0.12 s), -77.18 (0.23 s), -76.96 (0.35 s, off), -76.50 (0.47 s), -76.25 (0.59 s), -76.57 (0.70 s), -76.66 (0.83 s)
+> lc584 fe | rc 0 | front end 0 (record ch1): 107e00 / front end 1 (record ch3): 407e00 / front end 2 (record ch2): 107e00 / front end 3 (record ch4): 407600 / calibrator latch: 00
+   ch1 -10..-2 (-5.57) ch2 -85..83 (-0.66) ch3 -84..-77 (-80.14) ch4 -17..-7 (-12.32)
+   gain 2511, offset 22ee; errors 0; 12 s
+exit 0

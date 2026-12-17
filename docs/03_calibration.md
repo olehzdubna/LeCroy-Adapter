@@ -175,6 +175,11 @@ spread of the ADC means < tolerance/20; max DAT_0030597c = 10 iterations; else
 * Interleave mode index ("no"/"2c"/"4c", obj+0x68 = 2, or 0 on a tester board) selects the curve set.
 * Hardware: 8-bit "DI delay" registers at **0x34419000 (ch 0/1) / 0x3441A000 (ch 2/3)**
   (FUN_000c0024), sub-index 0..3 / 4..7 from table 0x9b214, register class FUN_000f9b64.
+* Measured on the instrument (2026-12-13, docs/12 §11.12): one DI delay DAC moves the sampling time of one
+  ADC and of no other. From code 0 to 255 the curve runs from −112 to +305 ps against code 90, with 2.2 to
+  2.4 ps per code in the middle (nominal −150 to +300 ps, §1.1). A set of 16 codes, found by hand with the
+  internal square wave, puts the four digitizers 125 ps apart for 8 GS/s within 3 ps. The 4 GS/s mode needs
+  another set. One set serves all inputs within about 10 ps.
 
 ### 3.3 CalFEGO — front-end gain (and gain→offset) calibration
 * Objects: measurement FUN_0007b170 ("Front End measure G+O", items = channels), CalFEGO ctor
@@ -250,8 +255,8 @@ Other cal-relevant hardware:
   (FUN_000bff80), bits [19:12] with select bits 0x10/0x20 in byte 1 (FUN_00095afc); values from
   EEPROM record "9615-3 Ovl<ch>" (+0x0c/+0x10), default 0x60.
 * `_TRCAL` 0x3441BC00 = AD9850 DDS ("NCO") — 40-bit word (32-bit tuning word + control byte,
-  each byte bit-reversed) via FUN_000ba070; FUN_000ba128 dump. Used as timing reference (TDC/NCO
-  time correction in delay measurement, guess).
+  each byte bit-reversed) via FUN_000ba070; FUN_000ba128 dump. It is the source of the internal
+  calibration square wave (measured 2026-12-13, docs/chips/lc584/ad9850.md).
 
 ## 5. Internal calibration signal generator (CAL BNC / CAL oscillator)
 
@@ -265,8 +270,15 @@ Other cal-relevant hardware:
   "CAL BNC (volt)" (FUN_0008fe28: nominal 0→−1 V, 0x2000→0, 0x3FFF→+1 V) → "CAL out ampl" DAC.
   User modes (FUN_000fd668): square/pulse, DC level, trigger out, ground, …; `wa_cal_pulse`
   FUN_000fcc58.
-* The same square wave is routed internally to the front ends (relay RL5, "Used during Cal") and
-  is the stimulus for CalDiD (§3.2), the square-wave adjust (§3.4) and CalTPD (§6.3).
+* The square wave for the front ends comes from the AD9850 DDS (§4), gated by `_CALOSC` (bit 4). It is
+  the stimulus for CalDiD (§3.2), the square-wave adjust (§3.4) and CalTPD (§6.3).
+  Measured 2026-12-13 on the 9614-3 board (docs/12 §11.4): it reaches the ADCs in every state of the
+  input relays, so it does not pass relay RL5 of the 9615-3 sheets there; the MTB411 divider and the
+  "CAL out ampl" DAC don't change it, so those two serve the CAL BNC only.
+* Measured 2026-12-13 at the CAL BNC, through a cable to the channel 2 BNC (docs/12 §11.6): the square wave
+  comes from the MTB411 divider, 500 Hz to 2 MHz for the 12 codes and 8 MHz for 0, and is locked to the
+  sample clock; `_CALBNC` 1 gives a pulse of about 30 ns, 3 the low level (0 V), 4 the high level; the
+  "CAL out ampl" DAC sets the high level only: none up to 0x2000, 1.00 V at 0x3FFF (the user's second scope), no negative level.
 * "DI cal signal" DAC (0x3441B800 ch 2) — DC level for digitizer calibration (role not traced, guess).
 
 ## 6. Trigger calibration

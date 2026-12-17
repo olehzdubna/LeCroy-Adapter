@@ -16,7 +16,7 @@ LDLIBS_NET := -lftpd -lbsd -lz -lm
 BUILD := build
 BOARD_DISPLAY := board/i2c.c board/prcm.c board/tda19988.c board/display.c
 BOARD_ADAPTER := board/prcm.c board/i2c.c board/gpio.c board/leds.c board/adapter.c board/mmu.c board/fp_board.c board/tda19988.c board/display.c
-PORTABLE := bus/bus.c model/m93xx.c model/m93xx_init.c model/m93xx_fe.c model/m93xx_acq.c model/m93xx_tcal.c model/m93xx_vcal.c model/m93xx_iic.c model/m937x.c model/m937x_vcal.c model/m93xx_wdadc.c model/m937x_tcal.c model/model.c panel/fp.c panel/fp_map.c
+PORTABLE := bus/bus.c model/m93xx.c model/m93xx_init.c model/m93xx_fe.c model/m93xx_acq.c model/m93xx_tcal.c model/m93xx_vcal.c model/m93xx_iic.c model/m937x.c model/m937x_vcal.c model/m93xx_wdadc.c model/m937x_tcal.c model/model.c model/lc584.c panel/fp.c panel/fp_map.c
 UI := ui/ui.c ui/ui_draw.c ui/font_8x16.c ui/font_6x12.c
 NET := net/net.c net/cmdport.c net/waveport.c sys/update.c
 # vendored rtems-net-services telnetd (net/telnetd/README.md), built as is

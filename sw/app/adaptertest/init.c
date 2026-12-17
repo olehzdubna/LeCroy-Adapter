@@ -307,7 +307,10 @@ static int cmd_id(int argc, char **argv)
 		printf("no instrument identified (%d): acq board out of reset? (ad reset 0)\n", rv);
 		return 1;
 	}
-	printf("=> %s, class %d, _CCPU on PP1 = %d\n", mi.name, mi.cls, mi.ccpu_pp1);
+	if (mi.family == FAMILY_LC584)
+		printf("=> LC584 9614-3 board, register window on PP1 = 1 (left set)\n");
+	else
+		printf("=> %s, class %d, _CCPU on PP1 = %d\n", mi.name, mi.cls, mi.ccpu_pp1);
 	return 0;
 }
 
@@ -1921,6 +1924,211 @@ static int cmd_mtb(int argc, char **argv)
 	return 0;
 }
 
+static struct lc584_regs lregs;
+static bool lc584_ready;
+
+/*
+ * The record in the buffer memory, in ADC counts. The four ADCs of a channel take turns, so the mean is also
+ * given for every fourth sample; which ADC comes first depends on where the record starts.
+ */
+static int lc584_print(const struct lc584_acq_info *ai, uint32_t n, bool dump)
+{
+	static uint16_t buf[256];
+	double sum[4];
+	uint32_t k, i, cnt;
+	int ch, v, lo, hi;
+
+	for (ch = 0; ch < 4; ch++) {
+		sum[0] = sum[1] = sum[2] = sum[3] = 0;
+		lo = 127;
+		hi = -128;
+		if (dump)
+			printf("ch%d:", ch + 1);
+		for (k = 0; k < n; k += cnt) {
+			cnt = n - k < 256 ? n - k : 256;
+			if (lc584_buf_read(&bus, ch, k, buf, cnt) != 0) {
+				printf("ch%d: BERR\n", ch + 1);
+				return 1;
+			}
+			for (i = 0; i < cnt; i++) {
+				v = (int8_t)(buf[i] >> 8);
+				sum[(k + i) % 4] += v;
+				lo = v < lo ? v : lo;
+				hi = v > hi ? v : hi;
+				if (dump && k + i < 32)
+					printf(" %d", v);
+			}
+		}
+		if (dump)
+			printf("\n");
+		printf("ch%d: %d..%d (MNX427 %d..%d), mean %.2f, every fourth %.2f %.2f %.2f %.2f\n", ch + 1, lo, hi,
+		    ai->min[ch], ai->max[ch], (sum[0] + sum[1] + sum[2] + sum[3]) / n, sum[0] / ((n + 3) / 4),
+		    sum[1] / ((n + 2) / 4), sum[2] / ((n + 1) / 4), sum[3] / (n / 4));
+	}
+	return 0;
+}
+
+static void lc584_fe_print(void)
+{
+	int k;
+
+	for (k = 0; k < 4; k++)
+		printf("front end %d (record ch%d): %06x%s\n", k, LC584_FE_REC(k) + 1, (unsigned)lregs.fe[k],
+		    lregs.fe[k] & LFE_CLAMP ? ", clamped" : "");
+	printf("calibrator latch: %02x\n", lregs.calosc);
+}
+
+/* a code from the command line; one that is too long stays out of range */
+static uint16_t code16(uint32_t v)
+{
+	return v > 0xffff ? 0xffff : (uint16_t)v;
+}
+
+/*
+ * Front ends, trims and calibrator (docs/12 §11.4), codes in hex. A front-end frame is counted 0..3 as on the bus,
+ * a digitizer as the record channel it fills. -EINVAL for a line that is not one of these or is out of range.
+ */
+static int lc584_set(int argc, char **argv)
+{
+	static const uint32_t dacs[3] = { LC584_SER_DAC(0), LC584_SER_DAC(2), LC584_SER_DAC_E };
+	const char *what = argv[1];
+	uint16_t gain[4], offset[4];
+	uint32_t v[9] = { 0 };
+	char *end;
+	int i, k, rv;
+
+	for (i = 2; i < argc && i < 11; i++)
+		v[i - 2] = hex(argv[i]);
+	k = v[0] < 4 ? (int)v[0] : -1;
+	if (strcmp(what, "cal") == 0 && argc == 3) {
+		if (strcmp(argv[2], "off") == 0) {
+			v[0] = 0;
+		} else {
+			v[0] = (uint32_t)strtoul(argv[2], &end, 10);
+			if (*end != 0 || v[0] == 0)
+				return -EINVAL;
+		}
+		rv = lc584_cal(&bus, &lregs, v[0], delay_ms, NULL);
+		if (rv == 0 && v[0] != 0)
+			printf("cal: %u Hz, tuning word %08x\n", (unsigned)v[0], (unsigned)lc584_nco_word(v[0]));
+		return rv;
+	}
+	if (strcmp(what, "calosc") == 0 && argc == 3 && v[0] <= 0xff)
+		return lc584_calosc(&bus, &lregs, (uint8_t)v[0]);
+	if (strcmp(what, "fe") == 0 && argc == 4 && k >= 0) {
+		if (strcmp(argv[3], "normal") == 0) {
+			v[1] = LFE_NORMAL(k);
+		} else if (strcmp(argv[3], "cal") == 0) {
+			v[1] = LFE_CAL(k);
+		} else {
+			/* a word switches relays: nothing that is not a number */
+			v[1] = (uint32_t)strtoul(argv[3], &end, 16);
+			if (*end != 0 || end == argv[3])
+				return -EINVAL;
+		}
+		return lc584_fe_set(&bus, &lregs, k, v[1], delay_ms, NULL);
+	}
+	if ((strcmp(what, "gain") == 0 || strcmp(what, "offset") == 0) && argc == 4 && k >= 0)
+		return lc584_dac(&bus, LC584_SER_DAC(k), what[0] == 'g' ? LDAC_GAIN(k) : LDAC_OFFSET(k), code16(v[1]));
+	if (strcmp(what, "dac") == 0 && argc == 5 && v[0] < 3)
+		return lc584_dac(&bus, dacs[v[0]], v[1], code16(v[2]));
+	if (strcmp(what, "trim") == 0 && (argc == 5 || argc == 11)) {
+		for (i = 0; i < 4; i++) {
+			gain[i] = code16(v[argc == 5 ? 1 : 1 + 2 * i]);
+			offset[i] = code16(v[argc == 5 ? 2 : 2 + 2 * i]);
+		}
+		return lc584_di_trim(&bus, (int)v[0] - 1, gain, offset);
+	}
+	if (strcmp(what, "delay") == 0 && argc == 5 && v[1] < 4 && v[2] <= 0xff)
+		return lc584_di_delay(&bus, (int)v[0] - 1, (int)v[1], (uint8_t)v[2]);
+	return -EINVAL;
+}
+
+/*
+ * LC584 9614-3 board (docs/12 §11.2):
+ *   lc584 init			set-up of docs/04 §6: chips idle, 4 channels, front ends 1 Mohm DC
+ *   lc584 acq [n] [dump]	n samples per channel at 100 MS/s, stopped by hand after 30 ms (decimal)
+ *   lc584 buf <ch 1..4> [first word] [n words], hex
+ *   lc584 cal <Hz>|off		the calibration square wave into all four channels (decimal, up to 31250000)
+ *   lc584 fe [...]		front-end frames, and the other lines of lc584_set()
+ */
+static int cmd_lc584(int argc, char **argv)
+{
+	static uint16_t buf[256];
+	struct lc584_acq_info ai;
+	uint32_t first;
+	unsigned n, i;
+	int ch, rv;
+
+	if (!need_bus())
+		return 1;
+	if (argc == 2 && strcmp(argv[1], "init") == 0) {
+		/* init writes the front-end frames as after _RESET: a clamped one goes back in three frames first */
+		for (ch = 0; lc584_ready && ch < 4; ch++)
+			if (lregs.fe[ch] & LFE_CLAMP)
+				lc584_fe_set(&bus, &lregs, ch, LFE_NORMAL(ch), delay_ms, NULL);
+		rv = lc584_init(&bus, &mi, &lregs, delay_ms, NULL, log_printf, NULL);
+		lc584_ready = rv == 0 || rv == -EIO;
+		printf("lc584 init: %s\n", rv == 0 ? "done" : rv == -EIO ? "done, with failed steps" :
+		    "no LC584 acquisition board");
+		return rv != 0;
+	}
+	if (argc >= 2 && strcmp(argv[1], "acq") == 0) {
+		n = argc > 2 ? (unsigned)strtoul(argv[2], NULL, 10) : 10000;
+		if (!lc584_ready || n < LC584_ACQ_MIN || n > LC584_ACQ_MAX) {
+			printf("acq: after lc584 init; n %u..%u\n", LC584_ACQ_MIN, LC584_ACQ_MAX);
+			return 1;
+		}
+		rv = lc584_acq(&bus, &lregs, n, delay_ms, NULL, &ai);
+		if (rv != 0) {
+			printf("acq: %s\n", rv == -ERANGE ? "stop block outside the ring" :
+			    rv == -ETIMEDOUT ? "the MTC428 stays busy" : "BERR");
+			return 1;
+		}
+		printf("%u samples of %u ns, trigger point at %u: MTB411 %02x, ring %u blocks, stop %u, read from %u, "
+		    "skip %u\n", n, LC584_SAMPLE_PS / 1000, (unsigned)lregs.delay, ai.mtb_st, lregs.seglen, ai.stop,
+		    ai.rs, ai.skip);
+		return lc584_print(&ai, n, argc > 3 && strcmp(argv[3], "dump") == 0);
+	}
+	if (argc >= 3 && strcmp(argv[1], "buf") == 0) {
+		ch = (int)hex(argv[2]) - 1;
+		first = argc > 3 ? hex(argv[3]) : 0;
+		n = argc > 4 ? hex(argv[4]) : 0x20;
+		if (n == 0 || n > sizeof(buf) / sizeof(buf[0]) || lc584_buf_read(&bus, ch, first, buf, n) != 0) {
+			printf("buf: ch 1..4, first + n within the channel, n <= %x; BERR?\n",
+			    (unsigned)(sizeof(buf) / sizeof(buf[0])));
+			return 1;
+		}
+		for (i = 0; i < n; i++)
+			printf("%s%04x", i % 16 == 0 ? (i ? "\n" : "") : " ", buf[i]);
+		printf("\n");
+		return 0;
+	}
+	if (argc == 2 && strcmp(argv[1], "fe") == 0 && lc584_ready) {
+		lc584_fe_print();
+		return 0;
+	}
+	if (argc >= 3 && lc584_ready) {
+		rv = lc584_set(argc, argv);
+		if (rv == 0) {
+			printf("lc584 %s: done\n", argv[1]);
+			return 0;
+		}
+		if (rv == -EIO) {
+			printf("lc584 %s: BERR\n", argv[1]);
+			return 1;
+		}
+	}
+	printf("usage: lc584 init | acq [n] [dump] | buf <1..4> [first] [n]\n"
+	    "after init, codes in hex, front-end frame 0..3 = record ch 1, 3, 2, 4:\n"
+	    "  lc584 cal <Hz>|off | calosc <byte, bit 0 clear>\n"
+	    "  lc584 fe [<0..3> normal|cal|<word, bit 8 clear>]\n"
+	    "  lc584 gain|offset <0..3> <code 0..3fff> | dac <0 A/B, 1 C/D, 2 E> <1..8> <code>\n"
+	    "  lc584 trim <ch 1..4> <gain> <offset> (or gain, offset of ADC a, b, c, d; 0..3ff)\n"
+	    "  lc584 delay <ch 1..4> <ADC 0..3> <00..ff>\n");
+	return 1;
+}
+
 static int cmd_sd(int argc, char **argv)
 {
 	if (argc >= 2 && strcmp(argv[1], "mount") == 0)
@@ -2334,6 +2542,7 @@ LOCKED(cmd_pmic)
 LOCKED(cmd_beep)
 LOCKED(cmd_init9304)
 LOCKED(cmd_mtb)
+LOCKED(cmd_lc584)
 LOCKED(cmd_tb)
 LOCKED(cmd_rec)
 LOCKED(cmd_ovl)
@@ -2395,6 +2604,9 @@ static rtems_task Init(rtems_task_argument arg)
 	    cmd_rec_locked);
 	rtems_shell_add_cmd("tb", "adapter", "tb [fd]: 9304 sample period 10 ns x (fd + 1), fd decimal (docs/18 part 7)",
 	    cmd_tb_locked);
+	rtems_shell_add_cmd("lc584", "adapter", "lc584 init | acq [n] [dump] | buf <1..4> [first] [n] | cal <Hz>|off | "
+	    "fe ...: LC584 set-up, acquisition stopped by hand (n decimal), buffer words (hex), calibration square "
+	    "wave, front ends and trims (lc584 alone lists them)", cmd_lc584_locked);
 	rtems_shell_add_cmd("mtb", "adapter", "mtb [off [n]]: 9304 MTB411 registers, fixed-time read (docs/16 3.3a)",
 	    cmd_mtb_locked);
 	rtems_shell_add_cmd("ovl", "adapter", "ovl [on|off|clear]: 93xx 50 ohm overload watch, 30 ms (docs/18 part 6)",

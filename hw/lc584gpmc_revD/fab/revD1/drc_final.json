@@ -1,0 +1,3969 @@
+{
+    "$schema": "https://schemas.kicad.org/drc.v1.json",
+    "coordinate_units": "mm",
+    "date": "2026-12-14T19:04:07",
+    "ignored_checks": [
+        {
+            "description": "Footprint has no courtyard defined",
+            "key": "missing_courtyard"
+        },
+        {
+            "description": "Track endpoint not centered on via",
+            "key": "track_not_centered_on_via"
+        },
+        {
+            "description": "Tuning profile track geometries",
+            "key": "tuning_profile_track_geometries"
+        },
+        {
+            "description": "Footprint doesn't match symbol's footprint filters",
+            "key": "footprint_filters_mismatch"
+        },
+        {
+            "description": "Footprint component type doesn't match footprint pads",
+            "key": "footprint_type_mismatch"
+        }
+    ],
+    "included_severities": [
+        "error",
+        "warning",
+        "exclusion"
+    ],
+    "kicad_version": "10.0.4",
+    "schematic_parity": [
+        {
+            "description": "Field 'Description' differs (PCB: '', Schematic: 'mates acq-board J6500; rows a/b/c; +-15 V and VEE pins left open, c32 (_CPU) open')",
+            "items": [
+                {
+                    "description": "Footprint J1",
+                    "pos": {
+                        "x": 139.37,
+                        "y": 144.7
+                    },
+                    "uuid": "a4bb316d-58e4-425a-9a95-9a9ab9afa826"
+                }
+            ],
+            "severity": "warning",
+            "type": "footprint_symbol_field_mismatch"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(J1-Pada2))",
+            "items": [
+                {
+                    "description": "PTH pad a2 [<no net>] of J1",
+                    "pos": {
+                        "x": 136.83,
+                        "y": 144.7
+                    },
+                    "uuid": "c1c52ed1-cfd3-40be-a181-117573df0afb"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(J1-Pada3))",
+            "items": [
+                {
+                    "description": "PTH pad a3 [<no net>] of J1",
+                    "pos": {
+                        "x": 134.29,
+                        "y": 144.7
+                    },
+                    "uuid": "4568d561-7f67-401f-9cc8-2e822ea9c146"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(J1-Pada4))",
+            "items": [
+                {
+                    "description": "PTH pad a4 [<no net>] of J1",
+                    "pos": {
+                        "x": 131.75,
+                        "y": 144.7
+                    },
+                    "uuid": "ec574ed0-b7b0-46f6-9872-28dea34d845f"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(J1-Padb2))",
+            "items": [
+                {
+                    "description": "PTH pad b2 [<no net>] of J1",
+                    "pos": {
+                        "x": 136.83,
+                        "y": 142.16
+                    },
+                    "uuid": "1a9d0aa1-229d-4fc9-98b2-a836dfda5bf5"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(J1-Padb3))",
+            "items": [
+                {
+                    "description": "PTH pad b3 [<no net>] of J1",
+                    "pos": {
+                        "x": 134.29,
+                        "y": 142.16
+                    },
+                    "uuid": "f4b61989-dc12-4565-9682-b6cbf18e886f"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(J1-Padb4))",
+            "items": [
+                {
+                    "description": "PTH pad b4 [<no net>] of J1",
+                    "pos": {
+                        "x": 131.75,
+                        "y": 142.16
+                    },
+                    "uuid": "faf35746-febb-408f-8839-9b241488e7aa"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(J1-Padc2))",
+            "items": [
+                {
+                    "description": "PTH pad c2 [<no net>] of J1",
+                    "pos": {
+                        "x": 136.83,
+                        "y": 139.62
+                    },
+                    "uuid": "3c7fcd89-9f83-473f-b928-d74de8e0f793"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(J1-Padc3))",
+            "items": [
+                {
+                    "description": "PTH pad c3 [<no net>] of J1",
+                    "pos": {
+                        "x": 134.29,
+                        "y": 139.62
+                    },
+                    "uuid": "ea9268ae-f9ee-41f0-a6ad-2bd090ee2615"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(J1-Padc4))",
+            "items": [
+                {
+                    "description": "PTH pad c4 [<no net>] of J1",
+                    "pos": {
+                        "x": 131.75,
+                        "y": 139.62
+                    },
+                    "uuid": "81cc985a-e89b-4418-890b-1453b0cdcadc"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(J1-Padc32))",
+            "items": [
+                {
+                    "description": "PTH pad c32 [<no net>] of J1",
+                    "pos": {
+                        "x": 60.63,
+                        "y": 139.62
+                    },
+                    "uuid": "5e29ae1c-44ea-4774-8a46-f123d3de70e1"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Field 'Description' differs (PCB: '', Schematic: 'acq board held in reset until BUSEN and CTRL bit 6')",
+            "items": [
+                {
+                    "description": "Footprint R1",
+                    "pos": {
+                        "x": 114.2,
+                        "y": 121.05
+                    },
+                    "uuid": "9bd9f519-5876-4dd0-89f7-5ff96eb211bd"
+                }
+            ],
+            "severity": "warning",
+            "type": "footprint_symbol_field_mismatch"
+        },
+        {
+            "description": "Field 'Description' differs (PCB: '', Schematic: 'HBCKC to J1 B31: fit for the LC584 only; leave out for the 9314 (B31 = VCT battery rail) and the 9374')",
+            "items": [
+                {
+                    "description": "Footprint R15",
+                    "pos": {
+                        "x": 84.15,
+                        "y": 105.65
+                    },
+                    "uuid": "670903f0-1fb9-414b-8b6c-182b76cef153"
+                }
+            ],
+            "severity": "warning",
+            "type": "footprint_symbol_field_mismatch"
+        },
+        {
+            "description": "Field 'Description' differs (PCB: '', Schematic: 'PP1 to J1 C21: fit for the LC584 and the 9374/9314 (_CCPU); leave out to isolate C21')",
+            "items": [
+                {
+                    "description": "Footprint R16",
+                    "pos": {
+                        "x": 115.05,
+                        "y": 117.95
+                    },
+                    "uuid": "35540989-ee88-49e3-99b9-7bdf8f087d65"
+                }
+            ],
+            "severity": "warning",
+            "type": "footprint_symbol_field_mismatch"
+        },
+        {
+            "description": "Field 'Description' differs (PCB: '', Schematic: 'strobe series')",
+            "items": [
+                {
+                    "description": "Footprint RN1",
+                    "pos": {
+                        "x": 86.2,
+                        "y": 134.9
+                    },
+                    "uuid": "8b3504d9-80b2-4f8d-ae61-3db9725159ec"
+                }
+            ],
+            "severity": "warning",
+            "type": "footprint_symbol_field_mismatch"
+        },
+        {
+            "description": "Pad net (T_BAS_N) doesn't match net given by schematic (/Backplane connector J6500, strobe drivers, pull-ups/T_BAS_N)",
+            "items": [
+                {
+                    "description": "Pad 1 [T_BAS_N] of RN1 on F.Cu",
+                    "pos": {
+                        "x": 85.3,
+                        "y": 133.7
+                    },
+                    "uuid": "dffb69b1-988a-40f1-8662-4be2bf4e3f97"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (T_BDS_N) doesn't match net given by schematic (/Backplane connector J6500, strobe drivers, pull-ups/T_BDS_N)",
+            "items": [
+                {
+                    "description": "Pad 2 [T_BDS_N] of RN1 on F.Cu",
+                    "pos": {
+                        "x": 85.3,
+                        "y": 134.5
+                    },
+                    "uuid": "4718c4e1-6faa-4e30-9ebe-3b8a5560e4d2"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (T_BUD_N) doesn't match net given by schematic (/Backplane connector J6500, strobe drivers, pull-ups/T_BUD_N)",
+            "items": [
+                {
+                    "description": "Pad 3 [T_BUD_N] of RN1 on F.Cu",
+                    "pos": {
+                        "x": 85.3,
+                        "y": 135.3
+                    },
+                    "uuid": "d04f6a1e-225c-42b5-aabb-c54e4a46e186"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (T_BLD_N) doesn't match net given by schematic (/Backplane connector J6500, strobe drivers, pull-ups/T_BLD_N)",
+            "items": [
+                {
+                    "description": "Pad 4 [T_BLD_N] of RN1 on F.Cu",
+                    "pos": {
+                        "x": 85.3,
+                        "y": 136.1
+                    },
+                    "uuid": "a7b93c35-f65f-4d8d-8844-168e3d6f7b78"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Field 'Description' differs (PCB: '', Schematic: 'BR_W + bus clock series (HBCKC: R15, LC584 only)')",
+            "items": [
+                {
+                    "description": "Footprint RN2",
+                    "pos": {
+                        "x": 108.2,
+                        "y": 104.7
+                    },
+                    "uuid": "be7a0ce9-55e5-4c70-a7a9-d7fee0014dee"
+                }
+            ],
+            "severity": "warning",
+            "type": "footprint_symbol_field_mismatch"
+        },
+        {
+            "description": "Pad net (T_BR_W) doesn't match net given by schematic (/Backplane connector J6500, strobe drivers, pull-ups/T_BR_W)",
+            "items": [
+                {
+                    "description": "Pad 1 [T_BR_W] of RN2 on B.Cu",
+                    "pos": {
+                        "x": 109.4,
+                        "y": 105.6
+                    },
+                    "uuid": "9f4056f9-0387-4ad7-9f8b-087b8af0f787"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(RN2-R4.1-Pad4))",
+            "items": [
+                {
+                    "description": "Pad 4 [<no net>] of RN2 on B.Cu",
+                    "pos": {
+                        "x": 107.0,
+                        "y": 105.6
+                    },
+                    "uuid": "1f1bcd63-d846-4118-b55e-ec15f79362c6"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(RN2-R4.2-Pad5))",
+            "items": [
+                {
+                    "description": "Pad 5 [<no net>] of RN2 on B.Cu",
+                    "pos": {
+                        "x": 107.0,
+                        "y": 103.8
+                    },
+                    "uuid": "1b29b651-fc47-48a6-83b1-5d64bbca6c1f"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Field 'Description' differs (PCB: '', Schematic: '5 V pull-ups (inactive while BUSEN = 0)')",
+            "items": [
+                {
+                    "description": "Footprint RN3",
+                    "pos": {
+                        "x": 81.9,
+                        "y": 135.4
+                    },
+                    "uuid": "a4d68888-123d-4f87-a19b-dfc51f3339b3"
+                }
+            ],
+            "severity": "warning",
+            "type": "footprint_symbol_field_mismatch"
+        },
+        {
+            "description": "Field 'Description' differs (PCB: '', Schematic: '5 V pull-ups (inactive while BUSEN = 0)')",
+            "items": [
+                {
+                    "description": "Footprint RN4",
+                    "pos": {
+                        "x": 123.4,
+                        "y": 120.5
+                    },
+                    "uuid": "c3b57a01-d1d0-4990-ad05-8505fbf5bce4"
+                }
+            ],
+            "severity": "warning",
+            "type": "footprint_symbol_field_mismatch"
+        },
+        {
+            "description": "Field 'Description' differs (PCB: '', Schematic: '5 V pull-ups (inactive while BUSEN = 0)')",
+            "items": [
+                {
+                    "description": "Footprint RN5",
+                    "pos": {
+                        "x": 89.75,
+                        "y": 119.7
+                    },
+                    "uuid": "cd08c0d9-3219-45b9-bd0a-4f30a6fea395"
+                }
+            ],
+            "severity": "warning",
+            "type": "footprint_symbol_field_mismatch"
+        },
+        {
+            "description": "Field 'Description' differs (PCB: '', Schematic: '5 V pull-ups (inactive while BUSEN = 0)')",
+            "items": [
+                {
+                    "description": "Footprint RN6",
+                    "pos": {
+                        "x": 103.15,
+                        "y": 107.7
+                    },
+                    "uuid": "03e0eedd-e947-4db6-933e-53f710f62dd6"
+                }
+            ],
+            "severity": "warning",
+            "type": "footprint_symbol_field_mismatch"
+        },
+        {
+            "description": "Field 'Description' differs (PCB: '', Schematic: '_BWT1..4 series (U24)')",
+            "items": [
+                {
+                    "description": "Footprint RN7",
+                    "pos": {
+                        "x": 108.0,
+                        "y": 114.0
+                    },
+                    "uuid": "af4d8ab6-f7c1-4880-a161-a6b1fa92293b"
+                }
+            ],
+            "severity": "warning",
+            "type": "footprint_symbol_field_mismatch"
+        },
+        {
+            "description": "Field 'Description' differs (PCB: '', Schematic: '_DSACK pull-ups 1k as the 9374 CPU board (fast release)')",
+            "items": [
+                {
+                    "description": "Footprint RN8",
+                    "pos": {
+                        "x": 94.35,
+                        "y": 102.7
+                    },
+                    "uuid": "1717e2e7-a7fd-412a-96fa-3c1aedf8bb00"
+                }
+            ],
+            "severity": "warning",
+            "type": "footprint_symbol_field_mismatch"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(RN8-R3.1-Pad3))",
+            "items": [
+                {
+                    "description": "Pad 3 [<no net>] of RN8 on B.Cu",
+                    "pos": {
+                        "x": 93.45,
+                        "y": 102.3
+                    },
+                    "uuid": "27504c2e-c562-4b75-9583-3b6baab4686d"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(RN8-R4.1-Pad4))",
+            "items": [
+                {
+                    "description": "Pad 4 [<no net>] of RN8 on B.Cu",
+                    "pos": {
+                        "x": 93.45,
+                        "y": 101.5
+                    },
+                    "uuid": "6d3f1534-ebc4-4f68-8092-1854394d9c3a"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(RN8-R4.2-Pad5))",
+            "items": [
+                {
+                    "description": "Pad 5 [<no net>] of RN8 on B.Cu",
+                    "pos": {
+                        "x": 95.25,
+                        "y": 101.5
+                    },
+                    "uuid": "5109919c-c92b-49a9-9de8-9dc851680ed6"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(RN8-R3.2-Pad6))",
+            "items": [
+                {
+                    "description": "Pad 6 [<no net>] of RN8 on B.Cu",
+                    "pos": {
+                        "x": 95.25,
+                        "y": 102.3
+                    },
+                    "uuid": "3ef16ed2-ec42-44cf-b218-7fa22ddf026e"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Field 'Description' differs (PCB: '', Schematic: 'local CTRL bits defined while BUSEN = 0 (normal mode, LED off, BERR held clear, BA0F off)')",
+            "items": [
+                {
+                    "description": "Footprint RN9",
+                    "pos": {
+                        "x": 103.45,
+                        "y": 82.1
+                    },
+                    "uuid": "73108ea8-d0e9-48e8-ac83-972fc7137f00"
+                }
+            ],
+            "severity": "warning",
+            "type": "footprint_symbol_field_mismatch"
+        },
+        {
+            "description": "Field 'Description' differs (PCB: '', Schematic: 'bus strobes, BR_W, BA0 = BE0n | BA0F')",
+            "items": [
+                {
+                    "description": "Footprint U10",
+                    "pos": {
+                        "x": 87.0,
+                        "y": 126.0
+                    },
+                    "uuid": "8348f597-99d6-4fdc-b73f-ea0a957780e2"
+                }
+            ],
+            "severity": "warning",
+            "type": "footprint_symbol_field_mismatch"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(U10-Y7-Pad11))",
+            "items": [
+                {
+                    "description": "Pad 11 [<no net>] of U10 on F.Cu",
+                    "pos": {
+                        "x": 84.075,
+                        "y": 128.8625
+                    },
+                    "uuid": "5626d431-5d38-4039-8f75-7581a0e5bec5"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(U10-Y6-Pad12))",
+            "items": [
+                {
+                    "description": "Pad 12 [<no net>] of U10 on F.Cu",
+                    "pos": {
+                        "x": 84.725,
+                        "y": 128.8625
+                    },
+                    "uuid": "3e748d56-e54a-4e94-83a3-af8a9251cae0"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (T_BR_W) doesn't match net given by schematic (/Backplane connector J6500, strobe drivers, pull-ups/T_BR_W)",
+            "items": [
+                {
+                    "description": "Pad 14 [T_BR_W] of U10 on F.Cu",
+                    "pos": {
+                        "x": 86.025,
+                        "y": 128.8625
+                    },
+                    "uuid": "0be7a8cf-e649-4fac-9704-d53f155e0297"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (T_BLD_N) doesn't match net given by schematic (/Backplane connector J6500, strobe drivers, pull-ups/T_BLD_N)",
+            "items": [
+                {
+                    "description": "Pad 15 [T_BLD_N] of U10 on F.Cu",
+                    "pos": {
+                        "x": 86.675,
+                        "y": 128.8625
+                    },
+                    "uuid": "fd4c2135-7c2f-4cb8-8bea-5bfd9bd4557a"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (T_BUD_N) doesn't match net given by schematic (/Backplane connector J6500, strobe drivers, pull-ups/T_BUD_N)",
+            "items": [
+                {
+                    "description": "Pad 16 [T_BUD_N] of U10 on F.Cu",
+                    "pos": {
+                        "x": 87.325,
+                        "y": 128.8625
+                    },
+                    "uuid": "6c816492-cbed-434b-8666-fea6d6d68031"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (T_BDS_N) doesn't match net given by schematic (/Backplane connector J6500, strobe drivers, pull-ups/T_BDS_N)",
+            "items": [
+                {
+                    "description": "Pad 17 [T_BDS_N] of U10 on F.Cu",
+                    "pos": {
+                        "x": 87.975,
+                        "y": 128.8625
+                    },
+                    "uuid": "83dac0ee-5719-454f-9161-4e8d319b73ba"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (T_BAS_N) doesn't match net given by schematic (/Backplane connector J6500, strobe drivers, pull-ups/T_BAS_N)",
+            "items": [
+                {
+                    "description": "Pad 18 [T_BAS_N] of U10 on F.Cu",
+                    "pos": {
+                        "x": 88.625,
+                        "y": 128.8625
+                    },
+                    "uuid": "68348fa6-6515-4f82-968f-d1af38d15a97"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Field 'Description' differs (PCB: '', Schematic: 'address latch BA1..BA8')",
+            "items": [
+                {
+                    "description": "Footprint U1",
+                    "pos": {
+                        "x": 105.0,
+                        "y": 98.4
+                    },
+                    "uuid": "b5cdc661-664a-4560-953d-52a71e314e35"
+                }
+            ],
+            "severity": "warning",
+            "type": "footprint_symbol_field_mismatch"
+        },
+        {
+            "description": "Field 'Description' differs (PCB: '', Schematic: 'address latch BA9..BA16')",
+            "items": [
+                {
+                    "description": "Footprint U2",
+                    "pos": {
+                        "x": 113.6,
+                        "y": 98.4
+                    },
+                    "uuid": "61423ec0-5a32-4d8e-a306-186e6e0b10f0"
+                }
+            ],
+            "severity": "warning",
+            "type": "footprint_symbol_field_mismatch"
+        },
+        {
+            "description": "Field 'Description' differs (PCB: '', Schematic: 'data, VCC = BBB 3.3 V, 5 V tolerant B side; DIR = OEn (read: B->A)')",
+            "items": [
+                {
+                    "description": "Footprint U7",
+                    "pos": {
+                        "x": 68.0,
+                        "y": 126.0
+                    },
+                    "uuid": "341a9c05-1f82-4aa4-ab51-1fc2ea339216"
+                }
+            ],
+            "severity": "warning",
+            "type": "footprint_symbol_field_mismatch"
+        },
+        {
+            "description": "Field 'Description' differs (PCB: '', Schematic: 'data, VCC = BBB 3.3 V, 5 V tolerant B side; DIR = OEn (read: B->A)')",
+            "items": [
+                {
+                    "description": "Footprint U8",
+                    "pos": {
+                        "x": 77.0,
+                        "y": 126.0
+                    },
+                    "uuid": "c6a1de64-1c98-4b31-b78e-727fb71e5187"
+                }
+            ],
+            "severity": "warning",
+            "type": "footprint_symbol_field_mismatch"
+        },
+        {
+            "description": "Field 'Description' differs (PCB: '', Schematic: '_BWT delay 1 BCK while BUSEN = 0 (U6 off)')",
+            "items": [
+                {
+                    "description": "Footprint R17",
+                    "pos": {
+                        "x": 103.7,
+                        "y": 87.35
+                    },
+                    "uuid": "9de49182-ac08-42bc-bd66-5e0f7735ac8b"
+                }
+            ],
+            "severity": "warning",
+            "type": "footprint_symbol_field_mismatch"
+        },
+        {
+            "description": "Field 'Description' differs (PCB: '', Schematic: '_BWT delay 1 BCK while BUSEN = 0 (U6 off)')",
+            "items": [
+                {
+                    "description": "Footprint R18",
+                    "pos": {
+                        "x": 95.3,
+                        "y": 89.9
+                    },
+                    "uuid": "007acb7c-c0e8-43df-a94d-be2cc8d23947"
+                }
+            ],
+            "severity": "warning",
+            "type": "footprint_symbol_field_mismatch"
+        },
+        {
+            "description": "Field 'Description' differs (PCB: '', Schematic: 'PAGE register: BA17..BA31')",
+            "items": [
+                {
+                    "description": "Footprint U3",
+                    "pos": {
+                        "x": 122.2,
+                        "y": 98.4
+                    },
+                    "uuid": "af1e66bd-539e-4a12-b4f6-b61db0b65d89"
+                }
+            ],
+            "severity": "warning",
+            "type": "footprint_symbol_field_mismatch"
+        },
+        {
+            "description": "Pad net (WR_PAGE_N) doesn't match net given by schematic (/PAGE {slash} CTRL {slash} STATUS registers/WR_PAGE_N)",
+            "items": [
+                {
+                    "description": "Pad 11 [WR_PAGE_N] of U3 on B.Cu",
+                    "pos": {
+                        "x": 125.125,
+                        "y": 101.2625
+                    },
+                    "uuid": "c0c2204d-dde1-4703-9eb0-1af57169f9cf"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Field 'Description' differs (PCB: '', Schematic: 'PAGE register (high byte)')",
+            "items": [
+                {
+                    "description": "Footprint U4",
+                    "pos": {
+                        "x": 130.9,
+                        "y": 98.4
+                    },
+                    "uuid": "0ed8b503-e592-4dde-85a2-2e77c2ce7ba8"
+                }
+            ],
+            "severity": "warning",
+            "type": "footprint_symbol_field_mismatch"
+        },
+        {
+            "description": "Pad net (WR_PAGE_N) doesn't match net given by schematic (/PAGE {slash} CTRL {slash} STATUS registers/WR_PAGE_N)",
+            "items": [
+                {
+                    "description": "Pad 11 [WR_PAGE_N] of U4 on B.Cu",
+                    "pos": {
+                        "x": 133.825,
+                        "y": 101.2625
+                    },
+                    "uuid": "294673f6-2062-4e1e-824a-ebcc1da759cd"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(U4-Q7-Pad12))",
+            "items": [
+                {
+                    "description": "Pad 12 [<no net>] of U4 on B.Cu",
+                    "pos": {
+                        "x": 133.175,
+                        "y": 101.2625
+                    },
+                    "uuid": "425ce125-d0c7-4421-9975-060c928639f9"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Field 'Description' differs (PCB: '', Schematic: 'CTRL[7:0]: SDWA _SCKA _STRA _SCBA PP1(9374/9314: _CCPU) PP2 _RESET BA0F')",
+            "items": [
+                {
+                    "description": "Footprint U5",
+                    "pos": {
+                        "x": 139.5,
+                        "y": 98.4
+                    },
+                    "uuid": "2345be81-e5e5-4803-b96a-aed253d61142"
+                }
+            ],
+            "severity": "warning",
+            "type": "footprint_symbol_field_mismatch"
+        },
+        {
+            "description": "Pad net (WR_CTRL_N) doesn't match net given by schematic (/PAGE {slash} CTRL {slash} STATUS registers/WR_CTRL_N)",
+            "items": [
+                {
+                    "description": "Pad 11 [WR_CTRL_N] of U5 on B.Cu",
+                    "pos": {
+                        "x": 142.3625,
+                        "y": 95.475
+                    },
+                    "uuid": "a18ba50e-3e80-4710-9616-c7beec51a380"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Field 'Description' differs (PCB: '', Schematic: 'CTRL[15:8]: SER_N BERR_CLR_N FPRT RESET SLED LED BWTS0 BWTS1')",
+            "items": [
+                {
+                    "description": "Footprint U6",
+                    "pos": {
+                        "x": 78.0,
+                        "y": 98.4
+                    },
+                    "uuid": "9620fd47-ea91-4057-a7f2-4d095548dfee"
+                }
+            ],
+            "severity": "warning",
+            "type": "footprint_symbol_field_mismatch"
+        },
+        {
+            "description": "Pad net (WR_CTRL_N) doesn't match net given by schematic (/PAGE {slash} CTRL {slash} STATUS registers/WR_CTRL_N)",
+            "items": [
+                {
+                    "description": "Pad 11 [WR_CTRL_N] of U6 on B.Cu",
+                    "pos": {
+                        "x": 75.075,
+                        "y": 95.5375
+                    },
+                    "uuid": "7987faa0-43d7-4378-93a3-f614336ad1dd"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Field 'Description' differs (PCB: '', Schematic: 'STATUS[7:0]: SDRA _ITMB _INT4 _FAST LINE _FIN BERR panel BOOT')",
+            "items": [
+                {
+                    "description": "Footprint U9",
+                    "pos": {
+                        "x": 88.0,
+                        "y": 98.4
+                    },
+                    "uuid": "703a3d9f-3874-4d1d-8a8c-7b839e2ccd3a"
+                }
+            ],
+            "severity": "warning",
+            "type": "footprint_symbol_field_mismatch"
+        },
+        {
+            "description": "Pad net (RD_STAT_N) doesn't match net given by schematic (/PAGE {slash} CTRL {slash} STATUS registers/RD_STAT_N)",
+            "items": [
+                {
+                    "description": "Pad 19 [RD_STAT_N] of U9 on B.Cu",
+                    "pos": {
+                        "x": 85.1375,
+                        "y": 96.125
+                    },
+                    "uuid": "c9d5577e-c3c8-43e5-b273-e700056ee841"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Field 'Description' differs (PCB: '', Schematic: '1: CS5 & WE -> PAGE (RS 0) / CTRL (RS 1) clock at end of write; 2: CS5 & OE & RS 0 -> STATUS')",
+            "items": [
+                {
+                    "description": "Footprint U14",
+                    "pos": {
+                        "x": 128.0,
+                        "y": 86.4
+                    },
+                    "uuid": "d058468f-aca9-4883-b877-081b45a245ac"
+                }
+            ],
+            "severity": "warning",
+            "type": "footprint_symbol_field_mismatch"
+        },
+        {
+            "description": "Pad net (WR_PAGE_N) doesn't match net given by schematic (/PAGE {slash} CTRL {slash} STATUS registers/WR_PAGE_N)",
+            "items": [
+                {
+                    "description": "Pad 4 [WR_PAGE_N] of U14 on B.Cu",
+                    "pos": {
+                        "x": 130.8625,
+                        "y": 86.075
+                    },
+                    "uuid": "0c00f6eb-428a-4019-b6ae-3d43c1920761"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (WR_CTRL_N) doesn't match net given by schematic (/PAGE {slash} CTRL {slash} STATUS registers/WR_CTRL_N)",
+            "items": [
+                {
+                    "description": "Pad 5 [WR_CTRL_N] of U14 on B.Cu",
+                    "pos": {
+                        "x": 130.8625,
+                        "y": 86.725
+                    },
+                    "uuid": "f261d2c4-a79a-46e4-b347-e04636651fb9"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(U14A-O2-Pad6))",
+            "items": [
+                {
+                    "description": "Pad 6 [<no net>] of U14 on B.Cu",
+                    "pos": {
+                        "x": 130.8625,
+                        "y": 87.375
+                    },
+                    "uuid": "684ab91c-5b8b-4545-ace9-63eed82a803e"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(U14A-O3-Pad7))",
+            "items": [
+                {
+                    "description": "Pad 7 [<no net>] of U14 on B.Cu",
+                    "pos": {
+                        "x": 130.8625,
+                        "y": 88.025
+                    },
+                    "uuid": "26247252-233a-4105-b1e6-b394ca420fa0"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(U14B-O3-Pad9))",
+            "items": [
+                {
+                    "description": "Pad 9 [<no net>] of U14 on B.Cu",
+                    "pos": {
+                        "x": 125.1375,
+                        "y": 88.675
+                    },
+                    "uuid": "23dac2c3-0abb-4101-97f5-48733b4fba8b"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(U14B-O2-Pad10))",
+            "items": [
+                {
+                    "description": "Pad 10 [<no net>] of U14 on B.Cu",
+                    "pos": {
+                        "x": 125.1375,
+                        "y": 88.025
+                    },
+                    "uuid": "1b62fe52-7c7f-4c17-9e67-e859cbae008b"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(U14B-O1-Pad11))",
+            "items": [
+                {
+                    "description": "Pad 11 [<no net>] of U14 on B.Cu",
+                    "pos": {
+                        "x": 125.1375,
+                        "y": 87.375
+                    },
+                    "uuid": "a83f8bb1-e974-4a92-98d8-71345ea4e70d"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (RD_STAT_N) doesn't match net given by schematic (/PAGE {slash} CTRL {slash} STATUS registers/RD_STAT_N)",
+            "items": [
+                {
+                    "description": "Pad 12 [RD_STAT_N] of U14 on B.Cu",
+                    "pos": {
+                        "x": 125.1375,
+                        "y": 86.725
+                    },
+                    "uuid": "049feeff-5cb1-4b9d-8812-434625465211"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Field 'Description' differs (PCB: '', Schematic: 'keeps BUSY usable if U12 is not fitted (no timeout)')",
+            "items": [
+                {
+                    "description": "Footprint R2",
+                    "pos": {
+                        "x": 112.55,
+                        "y": 79.15
+                    },
+                    "uuid": "4d4579eb-4178-4a93-97bc-2f446bd540e5"
+                }
+            ],
+            "severity": "warning",
+            "type": "footprint_symbol_field_mismatch"
+        },
+        {
+            "description": "Field 'Description' differs (PCB: '', Schematic: '_BAS = 2nd BCK edge after REQ, _BDS = 3rd')",
+            "items": [
+                {
+                    "description": "Footprint U11",
+                    "pos": {
+                        "x": 126.0,
+                        "y": 70.4
+                    },
+                    "uuid": "a4520fdd-2b98-46c2-931d-b2a1209c21b7"
+                }
+            ],
+            "severity": "warning",
+            "type": "footprint_symbol_field_mismatch"
+        },
+        {
+            "description": "Pad net (SEQ0) doesn't match net given by schematic (/Intel -> Motorola glue logic/SEQ0)",
+            "items": [
+                {
+                    "description": "Pad 2 [SEQ0] of U11 on B.Cu",
+                    "pos": {
+                        "x": 124.375,
+                        "y": 67.5375
+                    },
+                    "uuid": "47c78f94-493f-426a-9f64-d5318e2a2c7e"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(U11-~{Q0}-Pad3))",
+            "items": [
+                {
+                    "description": "Pad 3 [<no net>] of U11 on B.Cu",
+                    "pos": {
+                        "x": 125.025,
+                        "y": 67.5375
+                    },
+                    "uuid": "a4c6c2df-72b2-4f9f-9298-ae92e04e8c92"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (SEQ0) doesn't match net given by schematic (/Intel -> Motorola glue logic/SEQ0)",
+            "items": [
+                {
+                    "description": "Pad 5 [SEQ0] of U11 on B.Cu",
+                    "pos": {
+                        "x": 126.325,
+                        "y": 67.5375
+                    },
+                    "uuid": "d9350c37-0674-4d73-8388-02aa40a829b1"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (SEQ1) doesn't match net given by schematic (/Intel -> Motorola glue logic/SEQ1)",
+            "items": [
+                {
+                    "description": "Pad 7 [SEQ1] of U11 on B.Cu",
+                    "pos": {
+                        "x": 127.625,
+                        "y": 67.5375
+                    },
+                    "uuid": "ca8c1ca4-74e9-4cb3-81bf-ec7db923a851"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (SEQ2) doesn't match net given by schematic (/Intel -> Motorola glue logic/SEQ2)",
+            "items": [
+                {
+                    "description": "Pad 10 [SEQ2] of U11 on B.Cu",
+                    "pos": {
+                        "x": 127.625,
+                        "y": 73.2625
+                    },
+                    "uuid": "46faba29-ac30-493d-84e1-30c6eeedc517"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (SEQ1) doesn't match net given by schematic (/Intel -> Motorola glue logic/SEQ1)",
+            "items": [
+                {
+                    "description": "Pad 12 [SEQ1] of U11 on B.Cu",
+                    "pos": {
+                        "x": 126.325,
+                        "y": 73.2625
+                    },
+                    "uuid": "16c29a0f-b38c-429e-8dcb-e0e7d92904d6"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (SEQ2) doesn't match net given by schematic (/Intel -> Motorola glue logic/SEQ2)",
+            "items": [
+                {
+                    "description": "Pad 13 [SEQ2] of U11 on B.Cu",
+                    "pos": {
+                        "x": 125.675,
+                        "y": 73.2625
+                    },
+                    "uuid": "625096d5-b2d0-40ab-8131-42c5aa1a23e5"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(U11-~{Q3}-Pad14))",
+            "items": [
+                {
+                    "description": "Pad 14 [<no net>] of U11 on B.Cu",
+                    "pos": {
+                        "x": 125.025,
+                        "y": 73.2625
+                    },
+                    "uuid": "71792954-90c0-49f6-b554-edbd472e52bf"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (SEQ3) doesn't match net given by schematic (/Intel -> Motorola glue logic/SEQ3)",
+            "items": [
+                {
+                    "description": "Pad 15 [SEQ3] of U11 on B.Cu",
+                    "pos": {
+                        "x": 124.375,
+                        "y": 73.2625
+                    },
+                    "uuid": "d1a00d7b-13a4-4d51-9b88-8ee73b771276"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Field 'Description' differs (PCB: '', Schematic: 'timeout: counts BCK while REQ_AS; Q6 high after 64 BCK = 4 us')",
+            "items": [
+                {
+                    "description": "Footprint U12",
+                    "pos": {
+                        "x": 135.0,
+                        "y": 70.4
+                    },
+                    "uuid": "0ca4b0ff-6927-40e3-9126-10c1776515e6"
+                }
+            ],
+            "severity": "warning",
+            "type": "footprint_symbol_field_mismatch"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(U12-Q11-Pad1))",
+            "items": [
+                {
+                    "description": "Pad 1 [<no net>] of U12 on B.Cu",
+                    "pos": {
+                        "x": 137.8625,
+                        "y": 68.125
+                    },
+                    "uuid": "65228056-6c65-460c-98ec-b5e4263f711d"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(U12-Q5-Pad2))",
+            "items": [
+                {
+                    "description": "Pad 2 [<no net>] of U12 on B.Cu",
+                    "pos": {
+                        "x": 137.8625,
+                        "y": 68.775
+                    },
+                    "uuid": "d45fbf19-201f-41e2-b7e3-effcc2a0a82c"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(U12-Q4-Pad3))",
+            "items": [
+                {
+                    "description": "Pad 3 [<no net>] of U12 on B.Cu",
+                    "pos": {
+                        "x": 137.8625,
+                        "y": 69.425
+                    },
+                    "uuid": "bc1022db-a7e5-4f91-9469-a04fd840e017"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(U12-Q3-Pad5))",
+            "items": [
+                {
+                    "description": "Pad 5 [<no net>] of U12 on B.Cu",
+                    "pos": {
+                        "x": 137.8625,
+                        "y": 70.725
+                    },
+                    "uuid": "e9f809d1-0a2a-4a3b-b230-3d35f67506b9"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(U12-Q2-Pad6))",
+            "items": [
+                {
+                    "description": "Pad 6 [<no net>] of U12 on B.Cu",
+                    "pos": {
+                        "x": 137.8625,
+                        "y": 71.375
+                    },
+                    "uuid": "ce913b01-807f-4acd-af99-0d32a2ca4592"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(U12-Q1-Pad7))",
+            "items": [
+                {
+                    "description": "Pad 7 [<no net>] of U12 on B.Cu",
+                    "pos": {
+                        "x": 137.8625,
+                        "y": 72.025
+                    },
+                    "uuid": "6220d20b-499b-4d38-8a54-8ba8b00de229"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(U12-Q0-Pad9))",
+            "items": [
+                {
+                    "description": "Pad 9 [<no net>] of U12 on B.Cu",
+                    "pos": {
+                        "x": 132.1375,
+                        "y": 72.675
+                    },
+                    "uuid": "a203a517-1c1f-492e-b371-db2fcd1c6e19"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (REQ_N) doesn't match net given by schematic (/Intel -> Motorola glue logic/REQ_N)",
+            "items": [
+                {
+                    "description": "Pad 11 [REQ_N] of U12 on B.Cu",
+                    "pos": {
+                        "x": 132.1375,
+                        "y": 71.375
+                    },
+                    "uuid": "26b15732-c653-4c75-b978-33b77fc61929"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(U12-Q8-Pad12))",
+            "items": [
+                {
+                    "description": "Pad 12 [<no net>] of U12 on B.Cu",
+                    "pos": {
+                        "x": 132.1375,
+                        "y": 70.725
+                    },
+                    "uuid": "bcfc276d-7557-438f-9d16-e204b440f3c2"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(U12-Q7-Pad13))",
+            "items": [
+                {
+                    "description": "Pad 13 [<no net>] of U12 on B.Cu",
+                    "pos": {
+                        "x": 132.1375,
+                        "y": 70.075
+                    },
+                    "uuid": "06ac58a1-eaa1-4ad1-9034-b4e25a61c365"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(U12-Q9-Pad14))",
+            "items": [
+                {
+                    "description": "Pad 14 [<no net>] of U12 on B.Cu",
+                    "pos": {
+                        "x": 132.1375,
+                        "y": 69.425
+                    },
+                    "uuid": "549f6e7e-ed91-42d7-8c1b-60a3dd0ae685"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(U12-Q10-Pad15))",
+            "items": [
+                {
+                    "description": "Pad 15 [<no net>] of U12 on B.Cu",
+                    "pos": {
+                        "x": 132.1375,
+                        "y": 68.775
+                    },
+                    "uuid": "dc4b09fd-dbd8-4dd9-8f15-bb5a7f2e7e8f"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Field 'Description' differs (PCB: '', Schematic: 'FF1 BERR (set by timeout, cleared by CTRL bit 9); FF2 BR_W: 1 while CS0 idle, 0 from WE until CS0 ends')",
+            "items": [
+                {
+                    "description": "Footprint U13",
+                    "pos": {
+                        "x": 117.0,
+                        "y": 70.4
+                    },
+                    "uuid": "800619b9-4ee3-4f30-94a9-4989d29966f8"
+                }
+            ],
+            "severity": "warning",
+            "type": "footprint_symbol_field_mismatch"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(U13A-~{Q}-Pad6))",
+            "items": [
+                {
+                    "description": "Pad 6 [<no net>] of U13 on B.Cu",
+                    "pos": {
+                        "x": 119.8625,
+                        "y": 71.7
+                    },
+                    "uuid": "35a82421-ac9f-4db7-ab5c-3b753a636a19"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(U13B-~{Q}-Pad8))",
+            "items": [
+                {
+                    "description": "Pad 8 [<no net>] of U13 on B.Cu",
+                    "pos": {
+                        "x": 114.1375,
+                        "y": 72.35
+                    },
+                    "uuid": "a0bc2e8a-519e-485e-8286-ddb7c9dfaa39"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (CS0_I) doesn't match net given by schematic (/Intel -> Motorola glue logic/CS0_I)",
+            "items": [
+                {
+                    "description": "Pad 10 [CS0_I] of U13 on B.Cu",
+                    "pos": {
+                        "x": 114.1375,
+                        "y": 71.05
+                    },
+                    "uuid": "c18af129-fe80-42e0-9664-0ba7554b3a8f"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (WE_I) doesn't match net given by schematic (/Intel -> Motorola glue logic/WE_I)",
+            "items": [
+                {
+                    "description": "Pad 11 [WE_I] of U13 on B.Cu",
+                    "pos": {
+                        "x": 114.1375,
+                        "y": 70.4
+                    },
+                    "uuid": "7dad6415-3157-4902-9278-af1cd45f2be8"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Field 'Description' differs (PCB: '', Schematic: 'X = OEn & WEn; REQ_AS = REQ & SER_N; NO_DSACK = _DSACK0 & _DSACK1')",
+            "items": [
+                {
+                    "description": "Footprint U15",
+                    "pos": {
+                        "x": 108.0,
+                        "y": 60.4
+                    },
+                    "uuid": "422b313c-ac49-4a5d-9c22-7fad28ea4610"
+                }
+            ],
+            "severity": "warning",
+            "type": "footprint_symbol_field_mismatch"
+        },
+        {
+            "description": "Pad net (X_OEWE) doesn't match net given by schematic (/Intel -> Motorola glue logic/X_OEWE)",
+            "items": [
+                {
+                    "description": "Pad 3 [X_OEWE] of U15 on B.Cu",
+                    "pos": {
+                        "x": 107.35,
+                        "y": 57.5375
+                    },
+                    "uuid": "28b6f1e4-9176-43ea-9200-4093e3e1d861"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (REQ) doesn't match net given by schematic (/Intel -> Motorola glue logic/REQ)",
+            "items": [
+                {
+                    "description": "Pad 4 [REQ] of U15 on B.Cu",
+                    "pos": {
+                        "x": 108.0,
+                        "y": 57.5375
+                    },
+                    "uuid": "ce88f000-af74-408a-ac4f-9386090a9deb"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (NO_DSACK) doesn't match net given by schematic (/Intel -> Motorola glue logic/NO_DSACK)",
+            "items": [
+                {
+                    "description": "Pad 8 [NO_DSACK] of U15 on B.Cu",
+                    "pos": {
+                        "x": 109.95,
+                        "y": 63.2625
+                    },
+                    "uuid": "8fcb435e-6379-435c-84f9-3abfb6f7c354"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(U15-Pad11))",
+            "items": [
+                {
+                    "description": "Pad 11 [<no net>] of U15 on B.Cu",
+                    "pos": {
+                        "x": 108.0,
+                        "y": 63.2625
+                    },
+                    "uuid": "cd53c3dc-a5a8-44b8-9a5b-e8cccd71f836"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Field 'Description' differs (PCB: '', Schematic: 'REQ = CS0 & (OE | WE); ALE = CS0 & ADV; BUSEN_N')",
+            "items": [
+                {
+                    "description": "Footprint U16",
+                    "pos": {
+                        "x": 117.0,
+                        "y": 60.4
+                    },
+                    "uuid": "5d25729f-1f74-4820-8c1f-907f969aa00e"
+                }
+            ],
+            "severity": "warning",
+            "type": "footprint_symbol_field_mismatch"
+        },
+        {
+            "description": "Pad net (REQ) doesn't match net given by schematic (/Intel -> Motorola glue logic/REQ)",
+            "items": [
+                {
+                    "description": "Pad 1 [REQ] of U16 on B.Cu",
+                    "pos": {
+                        "x": 114.1375,
+                        "y": 62.35
+                    },
+                    "uuid": "0e25012d-f19f-425f-a9b2-df72c9472378"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (X_OEWE) doesn't match net given by schematic (/Intel -> Motorola glue logic/X_OEWE)",
+            "items": [
+                {
+                    "description": "Pad 2 [X_OEWE] of U16 on B.Cu",
+                    "pos": {
+                        "x": 114.1375,
+                        "y": 61.7
+                    },
+                    "uuid": "5ad6880e-d828-4c4d-8e3d-5abcb3d6fbe8"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (REQ_N) doesn't match net given by schematic (/Intel -> Motorola glue logic/REQ_N)",
+            "items": [
+                {
+                    "description": "Pad 4 [REQ_N] of U16 on B.Cu",
+                    "pos": {
+                        "x": 114.1375,
+                        "y": 60.4
+                    },
+                    "uuid": "ed92fca3-e2f7-49c2-8929-a34470d66b2b"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Field 'Description' differs (PCB: '', Schematic: '_BUD = _BDS | BE0n (even byte = D15..8), _BLD = _BDS | BE1n; NOT_ACKED = _BAS idle | no _DSACK; BA0 = BE0n | BA0F')",
+            "items": [
+                {
+                    "description": "Footprint U17",
+                    "pos": {
+                        "x": 138.0,
+                        "y": 60.4
+                    },
+                    "uuid": "13fef46d-5a5d-47d4-81b3-70f5528fa49e"
+                }
+            ],
+            "severity": "warning",
+            "type": "footprint_symbol_field_mismatch"
+        },
+        {
+            "description": "Pad net (NOT_ACKED) doesn't match net given by schematic (/Intel -> Motorola glue logic/NOT_ACKED)",
+            "items": [
+                {
+                    "description": "Pad 8 [NOT_ACKED] of U17 on B.Cu",
+                    "pos": {
+                        "x": 135.1375,
+                        "y": 62.35
+                    },
+                    "uuid": "4f3cc7cf-4116-4ccf-83eb-10c283040dca"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (NO_DSACK) doesn't match net given by schematic (/Intel -> Motorola glue logic/NO_DSACK)",
+            "items": [
+                {
+                    "description": "Pad 9 [NO_DSACK] of U17 on B.Cu",
+                    "pos": {
+                        "x": 135.1375,
+                        "y": 61.7
+                    },
+                    "uuid": "31cf1f71-eb85-4386-9d49-f2463daa6a38"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Field 'Description' differs (PCB: '', Schematic: 'bus clocks, TO_N, WE, CS0')",
+            "items": [
+                {
+                    "description": "Footprint U18",
+                    "pos": {
+                        "x": 108.0,
+                        "y": 70.4
+                    },
+                    "uuid": "0288dadc-b40c-4d69-9554-fa2b15b5a334"
+                }
+            ],
+            "severity": "warning",
+            "type": "footprint_symbol_field_mismatch"
+        },
+        {
+            "description": "Pad net (OSC16) doesn't match net given by schematic (/Intel -> Motorola glue logic/OSC16)",
+            "items": [
+                {
+                    "description": "Pad 1 [OSC16] of U18 on B.Cu",
+                    "pos": {
+                        "x": 105.1375,
+                        "y": 72.35
+                    },
+                    "uuid": "f2e13e73-3d1c-4a5b-b931-85ee8fb04393"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (WE_I) doesn't match net given by schematic (/Intel -> Motorola glue logic/WE_I)",
+            "items": [
+                {
+                    "description": "Pad 10 [WE_I] of U18 on B.Cu",
+                    "pos": {
+                        "x": 110.8625,
+                        "y": 69.75
+                    },
+                    "uuid": "1b043a7b-ecb5-4f1a-8c38-e3fe5c48438b"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (CS0_I) doesn't match net given by schematic (/Intel -> Motorola glue logic/CS0_I)",
+            "items": [
+                {
+                    "description": "Pad 12 [CS0_I] of U18 on B.Cu",
+                    "pos": {
+                        "x": 110.8625,
+                        "y": 71.05
+                    },
+                    "uuid": "38276182-35fb-4149-8fd4-5bc7b8ff1ed7"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Field 'Description' differs (PCB: '', Schematic: 'BUSY = cycle running & not (_BAS & _DSACK) & no timeout -> GPMC WAIT0 (active high); stale _DSACK ignored')",
+            "items": [
+                {
+                    "description": "Footprint U19",
+                    "pos": {
+                        "x": 117.0,
+                        "y": 80.4
+                    },
+                    "uuid": "5cdd8ba4-d58d-4b7e-8e85-684343be79fd"
+                }
+            ],
+            "severity": "warning",
+            "type": "footprint_symbol_field_mismatch"
+        },
+        {
+            "description": "Pad net (NOT_ACKED) doesn't match net given by schematic (/Intel -> Motorola glue logic/NOT_ACKED)",
+            "items": [
+                {
+                    "description": "Pad 6 [NOT_ACKED] of U19 on B.Cu",
+                    "pos": {
+                        "x": 118.1375,
+                        "y": 81.35
+                    },
+                    "uuid": "1519df95-ce32-48c3-8585-0e809299a484"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Field 'Description' differs (PCB: '', Schematic: '_BWT1..4 wait-state lines: 4 BCK steps from the U26 choice (9374/9314 _DSACK)')",
+            "items": [
+                {
+                    "description": "Footprint U24",
+                    "pos": {
+                        "x": 116.0,
+                        "y": 88.4
+                    },
+                    "uuid": "1db372ef-e3f9-4844-8030-bfe2b860c4c2"
+                }
+            ],
+            "severity": "warning",
+            "type": "footprint_symbol_field_mismatch"
+        },
+        {
+            "description": "Pad net (BWT_Q0) doesn't match net given by schematic (/Intel -> Motorola glue logic/BWT_Q0)",
+            "items": [
+                {
+                    "description": "Pad 2 [BWT_Q0] of U24 on B.Cu",
+                    "pos": {
+                        "x": 112.825,
+                        "y": 85.925
+                    },
+                    "uuid": "387ec81b-5790-46a8-8ae1-fb7237aadf02"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (BWT_D) doesn't match net given by schematic (/Intel -> Motorola glue logic/BWT_D)",
+            "items": [
+                {
+                    "description": "Pad 4 [BWT_D] of U24 on B.Cu",
+                    "pos": {
+                        "x": 115.365,
+                        "y": 85.925
+                    },
+                    "uuid": "811918f0-5cfd-418b-9429-1897333a256a"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (BWT_Q0) doesn't match net given by schematic (/Intel -> Motorola glue logic/BWT_Q0)",
+            "items": [
+                {
+                    "description": "Pad 5 [BWT_Q0] of U24 on B.Cu",
+                    "pos": {
+                        "x": 116.635,
+                        "y": 85.925
+                    },
+                    "uuid": "70050eab-c647-4735-8d7c-fbecdad4c98c"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (BWT_Q1) doesn't match net given by schematic (/Intel -> Motorola glue logic/BWT_Q1)",
+            "items": [
+                {
+                    "description": "Pad 7 [BWT_Q1] of U24 on B.Cu",
+                    "pos": {
+                        "x": 119.175,
+                        "y": 85.925
+                    },
+                    "uuid": "05982aa0-6ad7-4eed-87a1-1010fbed038d"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (BWT_Q2) doesn't match net given by schematic (/Intel -> Motorola glue logic/BWT_Q2)",
+            "items": [
+                {
+                    "description": "Pad 10 [BWT_Q2] of U24 on B.Cu",
+                    "pos": {
+                        "x": 119.175,
+                        "y": 90.875
+                    },
+                    "uuid": "0147e029-36f6-43d8-ab05-cd8a0d379ab8"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (BWT_Q1) doesn't match net given by schematic (/Intel -> Motorola glue logic/BWT_Q1)",
+            "items": [
+                {
+                    "description": "Pad 12 [BWT_Q1] of U24 on B.Cu",
+                    "pos": {
+                        "x": 116.635,
+                        "y": 90.875
+                    },
+                    "uuid": "9769bb9e-cbfe-4143-84b2-7b6dc38f6978"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (BWT_Q2) doesn't match net given by schematic (/Intel -> Motorola glue logic/BWT_Q2)",
+            "items": [
+                {
+                    "description": "Pad 13 [BWT_Q2] of U24 on B.Cu",
+                    "pos": {
+                        "x": 115.365,
+                        "y": 90.875
+                    },
+                    "uuid": "d69d63f3-9439-44bd-a5ae-a0a602cf4344"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(U24-Q3-Pad15))",
+            "items": [
+                {
+                    "description": "Pad 15 [<no net>] of U24 on B.Cu",
+                    "pos": {
+                        "x": 112.825,
+                        "y": 90.875
+                    },
+                    "uuid": "c490b1fe-ff85-4f46-bd27-d395e18fdc1a"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Field 'Description' differs (PCB: '', Schematic: '_BWT1 delay: 1/2/3 BCK after _BAS or off (CTRL bits 14/15 = BWTS0/1)')",
+            "items": [
+                {
+                    "description": "Footprint U26",
+                    "pos": {
+                        "x": 126.0,
+                        "y": 80.4
+                    },
+                    "uuid": "b5ff460c-9d23-4892-b215-e6bc340973a8"
+                }
+            ],
+            "severity": "warning",
+            "type": "footprint_symbol_field_mismatch"
+        },
+        {
+            "description": "Pad net (SEQ3) doesn't match net given by schematic (/Intel -> Motorola glue logic/SEQ3)",
+            "items": [
+                {
+                    "description": "Pad 4 [SEQ3] of U26 on B.Cu",
+                    "pos": {
+                        "x": 123.1375,
+                        "y": 80.725
+                    },
+                    "uuid": "cce58d49-21bb-4e60-8cc2-f6e6d1b51903"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (SEQ2) doesn't match net given by schematic (/Intel -> Motorola glue logic/SEQ2)",
+            "items": [
+                {
+                    "description": "Pad 5 [SEQ2] of U26 on B.Cu",
+                    "pos": {
+                        "x": 123.1375,
+                        "y": 80.075
+                    },
+                    "uuid": "9c6262e6-e1fc-4b2b-95e0-ace8756075a8"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (SEQ1) doesn't match net given by schematic (/Intel -> Motorola glue logic/SEQ1)",
+            "items": [
+                {
+                    "description": "Pad 6 [SEQ1] of U26 on B.Cu",
+                    "pos": {
+                        "x": 123.1375,
+                        "y": 79.425
+                    },
+                    "uuid": "5d57b895-9cba-4673-abbd-a6b42d0b27ae"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (BWT_D) doesn't match net given by schematic (/Intel -> Motorola glue logic/BWT_D)",
+            "items": [
+                {
+                    "description": "Pad 7 [BWT_D] of U26 on B.Cu",
+                    "pos": {
+                        "x": 123.1375,
+                        "y": 78.775
+                    },
+                    "uuid": "e89386e3-90f3-4884-b10e-32a4a656f1be"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(U26-Zb-Pad9))",
+            "items": [
+                {
+                    "description": "Pad 9 [<no net>] of U26 on B.Cu",
+                    "pos": {
+                        "x": 128.8625,
+                        "y": 78.125
+                    },
+                    "uuid": "83092500-44df-4ce1-8fa0-1c682a67a4b8"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Field 'Description' differs (PCB: '', Schematic: 'BCK/_BCK/HBCKC 16 MHz (as the original); pin 1 = OE [verify datasheet]')",
+            "items": [
+                {
+                    "description": "Footprint X1",
+                    "pos": {
+                        "x": 108.0,
+                        "y": 80.4
+                    },
+                    "uuid": "c5f31294-f0f4-4647-8ce6-b3017a8f46f2"
+                }
+            ],
+            "severity": "warning",
+            "type": "footprint_symbol_field_mismatch"
+        },
+        {
+            "description": "Pad net (OSC16) doesn't match net given by schematic (/Intel -> Motorola glue logic/OSC16)",
+            "items": [
+                {
+                    "description": "Pad 3 [OSC16] of X1 on B.Cu",
+                    "pos": {
+                        "x": 109.05,
+                        "y": 81.225
+                    },
+                    "uuid": "49acb8bd-9b71-4794-a620-9315baeb2bb5"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Field 'Description' differs (PCB: '', Schematic: 'rev D: BBB on the top side, upside down, on 2x23 male headers (BBB ~11 mm up); mirrored footprint, P8 left / P9 right; M1-M4 standoffs')",
+            "items": [
+                {
+                    "description": "Footprint J7",
+                    "pos": {
+                        "x": 122.695,
+                        "y": 75.56
+                    },
+                    "uuid": "e59551ee-0383-4f61-aae3-308629dc4e77"
+                }
+            ],
+            "severity": "warning",
+            "type": "footprint_symbol_field_mismatch"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(J7A-P8_18-PadB18))",
+            "items": [
+                {
+                    "description": "PTH pad B18 [<no net>] of J7",
+                    "pos": {
+                        "x": 97.295,
+                        "y": 72.385
+                    },
+                    "uuid": "44e517d6-340e-48a2-9523-6ee9a33c6859"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(J7A-P8_20-PadB20))",
+            "items": [
+                {
+                    "description": "PTH pad B20 [<no net>] of J7",
+                    "pos": {
+                        "x": 97.295,
+                        "y": 74.925
+                    },
+                    "uuid": "085381af-d658-48f7-b8ad-309cea3fc68e"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(J7A-P8_21-PadB21))",
+            "items": [
+                {
+                    "description": "PTH pad B21 [<no net>] of J7",
+                    "pos": {
+                        "x": 99.835,
+                        "y": 77.465
+                    },
+                    "uuid": "b695c2a0-8aa6-46b4-82ab-bb1a1b84879c"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(J7A-P8_27-PadB27))",
+            "items": [
+                {
+                    "description": "PTH pad B27 [<no net>] of J7",
+                    "pos": {
+                        "x": 99.835,
+                        "y": 85.085
+                    },
+                    "uuid": "f80fba06-686d-40cf-bc09-b29b47db3c58"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(J7A-P8_28-PadB28))",
+            "items": [
+                {
+                    "description": "PTH pad B28 [<no net>] of J7",
+                    "pos": {
+                        "x": 97.295,
+                        "y": 85.085
+                    },
+                    "uuid": "eeced407-5f41-4b9a-92fe-5d7f41dbcab1"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(J7A-P8_29-PadB29))",
+            "items": [
+                {
+                    "description": "PTH pad B29 [<no net>] of J7",
+                    "pos": {
+                        "x": 99.835,
+                        "y": 87.625
+                    },
+                    "uuid": "321a7dd6-2429-47df-bcc6-a7dd55742112"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(J7A-P8_30-PadB30))",
+            "items": [
+                {
+                    "description": "PTH pad B30 [<no net>] of J7",
+                    "pos": {
+                        "x": 97.295,
+                        "y": 87.625
+                    },
+                    "uuid": "923188d6-6665-4d1b-99c6-05a46fa503be"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(J7A-P8_31-PadB31))",
+            "items": [
+                {
+                    "description": "PTH pad B31 [<no net>] of J7",
+                    "pos": {
+                        "x": 99.835,
+                        "y": 90.165
+                    },
+                    "uuid": "44836476-ba9a-45bc-bd5b-d4721363cc1f"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(J7A-P8_32-PadB32))",
+            "items": [
+                {
+                    "description": "PTH pad B32 [<no net>] of J7",
+                    "pos": {
+                        "x": 97.295,
+                        "y": 90.165
+                    },
+                    "uuid": "9f995017-1484-465b-a9d0-082b5224585b"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(J7A-P8_33-PadB33))",
+            "items": [
+                {
+                    "description": "PTH pad B33 [<no net>] of J7",
+                    "pos": {
+                        "x": 99.835,
+                        "y": 92.705
+                    },
+                    "uuid": "6ad41ca2-6d1f-4fb1-aa5e-e1bd010cc1c2"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(J7A-P8_34-PadB34))",
+            "items": [
+                {
+                    "description": "PTH pad B34 [<no net>] of J7",
+                    "pos": {
+                        "x": 97.295,
+                        "y": 92.705
+                    },
+                    "uuid": "a8797e31-0eaa-4864-a5ab-55403f0ccdeb"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(J7A-P8_35-PadB35))",
+            "items": [
+                {
+                    "description": "PTH pad B35 [<no net>] of J7",
+                    "pos": {
+                        "x": 99.835,
+                        "y": 95.245
+                    },
+                    "uuid": "8575119a-8841-4719-b078-e5d1c5ced49c"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(J7A-P8_36-PadB36))",
+            "items": [
+                {
+                    "description": "PTH pad B36 [<no net>] of J7",
+                    "pos": {
+                        "x": 97.295,
+                        "y": 95.245
+                    },
+                    "uuid": "430cc890-75df-45a0-beec-47478b84e517"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(J7A-P8_37-PadB37))",
+            "items": [
+                {
+                    "description": "PTH pad B37 [<no net>] of J7",
+                    "pos": {
+                        "x": 99.835,
+                        "y": 97.785
+                    },
+                    "uuid": "1a7ecea6-2083-46de-bd36-dc490d5c3912"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(J7A-P8_38-PadB38))",
+            "items": [
+                {
+                    "description": "PTH pad B38 [<no net>] of J7",
+                    "pos": {
+                        "x": 97.295,
+                        "y": 97.785
+                    },
+                    "uuid": "cbf893bd-9894-4915-a84a-c561ae1b73e2"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(J7A-P8_39-PadB39))",
+            "items": [
+                {
+                    "description": "PTH pad B39 [<no net>] of J7",
+                    "pos": {
+                        "x": 99.835,
+                        "y": 100.325
+                    },
+                    "uuid": "d559981c-115e-428d-895c-3d0c80bd79b9"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(J7A-P8_40-PadB40))",
+            "items": [
+                {
+                    "description": "PTH pad B40 [<no net>] of J7",
+                    "pos": {
+                        "x": 97.295,
+                        "y": 100.325
+                    },
+                    "uuid": "b8af1464-29e4-462c-9709-b49a112f8d62"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(J7A-P8_41-PadB41))",
+            "items": [
+                {
+                    "description": "PTH pad B41 [<no net>] of J7",
+                    "pos": {
+                        "x": 99.835,
+                        "y": 102.865
+                    },
+                    "uuid": "623b495c-835d-4f66-9fe0-ef968237adc2"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(J7A-P8_42-PadB42))",
+            "items": [
+                {
+                    "description": "PTH pad B42 [<no net>] of J7",
+                    "pos": {
+                        "x": 97.295,
+                        "y": 102.865
+                    },
+                    "uuid": "54569d45-bac8-41b4-be79-4ea0b81839e2"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(J7A-P8_43-PadB43))",
+            "items": [
+                {
+                    "description": "PTH pad B43 [<no net>] of J7",
+                    "pos": {
+                        "x": 99.835,
+                        "y": 105.405
+                    },
+                    "uuid": "f9cbe0c6-b78b-4c7b-8433-0bc138a51875"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(J7A-P8_44-PadB44))",
+            "items": [
+                {
+                    "description": "PTH pad B44 [<no net>] of J7",
+                    "pos": {
+                        "x": 97.295,
+                        "y": 105.405
+                    },
+                    "uuid": "6643daef-e2f7-45f6-bbe7-adf3ab27f100"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(J7A-P8_45-PadB45))",
+            "items": [
+                {
+                    "description": "PTH pad B45 [<no net>] of J7",
+                    "pos": {
+                        "x": 99.835,
+                        "y": 107.945
+                    },
+                    "uuid": "4669166d-730a-4ea9-8c08-51dacac012e2"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(J7A-P8_46-PadB46))",
+            "items": [
+                {
+                    "description": "PTH pad B46 [<no net>] of J7",
+                    "pos": {
+                        "x": 97.295,
+                        "y": 107.945
+                    },
+                    "uuid": "f68386d8-0abf-45f0-870c-d0e518979fe5"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(J7B-P9_7-PadC7))",
+            "items": [
+                {
+                    "description": "PTH pad C7 [<no net>] of J7",
+                    "pos": {
+                        "x": 148.095,
+                        "y": 59.685
+                    },
+                    "uuid": "ce4d5ec4-6d4c-492f-8038-e2bdfa2ab2af"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(J7B-P9_8-PadC8))",
+            "items": [
+                {
+                    "description": "PTH pad C8 [<no net>] of J7",
+                    "pos": {
+                        "x": 145.555,
+                        "y": 59.685
+                    },
+                    "uuid": "6968249e-1ddb-4403-b5bc-e3fd9dd90ab7"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(J7B-P9_9-PadC9))",
+            "items": [
+                {
+                    "description": "PTH pad C9 [<no net>] of J7",
+                    "pos": {
+                        "x": 148.095,
+                        "y": 62.225
+                    },
+                    "uuid": "17b2551b-72ae-49f6-a7f8-3c6162a66e33"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(J7B-P9_10-PadC10))",
+            "items": [
+                {
+                    "description": "PTH pad C10 [<no net>] of J7",
+                    "pos": {
+                        "x": 145.555,
+                        "y": 62.225
+                    },
+                    "uuid": "9dd5f08a-e11f-4842-812c-696c2320e21c"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (G_WAIT) doesn't match net given by schematic (/BeagleBone Black, input buffers, RTC, EEPROM/G_WAIT)",
+            "items": [
+                {
+                    "description": "PTH pad C11 [G_WAIT] of J7",
+                    "pos": {
+                        "x": 148.095,
+                        "y": 64.765
+                    },
+                    "uuid": "b08befb5-9030-4872-8e1b-0e2d7cf7087b"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(J7B-P9_16-PadC16))",
+            "items": [
+                {
+                    "description": "PTH pad C16 [<no net>] of J7",
+                    "pos": {
+                        "x": 145.555,
+                        "y": 69.845
+                    },
+                    "uuid": "b88d1962-1bdb-42c3-9975-31eed448bf85"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (I2C2_SCL) doesn't match net given by schematic (/BeagleBone Black, input buffers, RTC, EEPROM/I2C2_SCL)",
+            "items": [
+                {
+                    "description": "PTH pad C19 [I2C2_SCL] of J7",
+                    "pos": {
+                        "x": 148.095,
+                        "y": 74.925
+                    },
+                    "uuid": "be89535c-96c4-4448-8934-cf528b6b1b58"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (I2C2_SDA) doesn't match net given by schematic (/BeagleBone Black, input buffers, RTC, EEPROM/I2C2_SDA)",
+            "items": [
+                {
+                    "description": "PTH pad C20 [I2C2_SDA] of J7",
+                    "pos": {
+                        "x": 145.555,
+                        "y": 74.925
+                    },
+                    "uuid": "e4584385-3571-408d-9199-f82ed7c3b485"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (BBB_FP_SDRD) doesn't match net given by schematic (/BeagleBone Black, input buffers, RTC, EEPROM/BBB_FP_SDRD)",
+            "items": [
+                {
+                    "description": "PTH pad C21 [BBB_FP_SDRD] of J7",
+                    "pos": {
+                        "x": 148.095,
+                        "y": 77.465
+                    },
+                    "uuid": "3c25c305-3724-4a76-b8c5-aea692d105c5"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (BBB_ITMB_N) doesn't match net given by schematic (/BeagleBone Black, input buffers, RTC, EEPROM/BBB_ITMB_N)",
+            "items": [
+                {
+                    "description": "PTH pad C24 [BBB_ITMB_N] of J7",
+                    "pos": {
+                        "x": 145.555,
+                        "y": 80.005
+                    },
+                    "uuid": "191efb3c-2274-47f1-b6f9-46ddc1ca72c9"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(J7B-P9_25-PadC25))",
+            "items": [
+                {
+                    "description": "PTH pad C25 [<no net>] of J7",
+                    "pos": {
+                        "x": 148.095,
+                        "y": 82.545
+                    },
+                    "uuid": "ee7e9960-b731-4d87-a6e3-2364fe20e5cb"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (BBB_INT4_N) doesn't match net given by schematic (/BeagleBone Black, input buffers, RTC, EEPROM/BBB_INT4_N)",
+            "items": [
+                {
+                    "description": "PTH pad C26 [BBB_INT4_N] of J7",
+                    "pos": {
+                        "x": 145.555,
+                        "y": 82.545
+                    },
+                    "uuid": "f281064e-3f73-434e-b9ef-36a034bd5d45"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(J7B-P9_28-PadC28))",
+            "items": [
+                {
+                    "description": "PTH pad C28 [<no net>] of J7",
+                    "pos": {
+                        "x": 145.555,
+                        "y": 85.085
+                    },
+                    "uuid": "82bc90ba-d609-496a-99c4-6b342b8cf73d"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(J7B-P9_29-PadC29))",
+            "items": [
+                {
+                    "description": "PTH pad C29 [<no net>] of J7",
+                    "pos": {
+                        "x": 148.095,
+                        "y": 87.625
+                    },
+                    "uuid": "f51a2db0-f249-455a-a6b9-1dee0013f9c8"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (BBB_FP_FPCP_N) doesn't match net given by schematic (/BeagleBone Black, input buffers, RTC, EEPROM/BBB_FP_FPCP_N)",
+            "items": [
+                {
+                    "description": "PTH pad C30 [BBB_FP_FPCP_N] of J7",
+                    "pos": {
+                        "x": 145.555,
+                        "y": 87.625
+                    },
+                    "uuid": "56794662-6319-4f07-9dc7-088b043ba1fe"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(J7B-P9_31-PadC31))",
+            "items": [
+                {
+                    "description": "PTH pad C31 [<no net>] of J7",
+                    "pos": {
+                        "x": 148.095,
+                        "y": 90.165
+                    },
+                    "uuid": "ce19e60e-ab5b-40b2-87f0-266a42f036df"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(J7B-P9_32-PadC32))",
+            "items": [
+                {
+                    "description": "PTH pad C32 [<no net>] of J7",
+                    "pos": {
+                        "x": 145.555,
+                        "y": 90.165
+                    },
+                    "uuid": "99196d59-d4ac-4da3-b3da-3a5b4c655128"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(J7B-P9_33-PadC33))",
+            "items": [
+                {
+                    "description": "PTH pad C33 [<no net>] of J7",
+                    "pos": {
+                        "x": 148.095,
+                        "y": 92.705
+                    },
+                    "uuid": "02cd7f74-8249-433b-97ce-37fb478b1d64"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(J7B-P9_34-PadC34))",
+            "items": [
+                {
+                    "description": "PTH pad C34 [<no net>] of J7",
+                    "pos": {
+                        "x": 145.555,
+                        "y": 92.705
+                    },
+                    "uuid": "d1e91cbf-2300-4067-b6e4-be0bbf3da734"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(J7B-P9_35-PadC35))",
+            "items": [
+                {
+                    "description": "PTH pad C35 [<no net>] of J7",
+                    "pos": {
+                        "x": 148.095,
+                        "y": 95.245
+                    },
+                    "uuid": "42adc0a4-ebd9-49f5-a0c0-b9d6f3989ab1"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(J7B-P9_36-PadC36))",
+            "items": [
+                {
+                    "description": "PTH pad C36 [<no net>] of J7",
+                    "pos": {
+                        "x": 145.555,
+                        "y": 95.245
+                    },
+                    "uuid": "aa79c899-88f8-4dad-8fb2-f503d1970840"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(J7B-P9_37-PadC37))",
+            "items": [
+                {
+                    "description": "PTH pad C37 [<no net>] of J7",
+                    "pos": {
+                        "x": 148.095,
+                        "y": 97.785
+                    },
+                    "uuid": "09980fd3-edec-4b2c-87a4-c3b61d486eed"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(J7B-P9_38-PadC38))",
+            "items": [
+                {
+                    "description": "PTH pad C38 [<no net>] of J7",
+                    "pos": {
+                        "x": 145.555,
+                        "y": 97.785
+                    },
+                    "uuid": "d533b393-d0b0-468e-97c4-7557d3322ec0"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(J7B-P9_39-PadC39))",
+            "items": [
+                {
+                    "description": "PTH pad C39 [<no net>] of J7",
+                    "pos": {
+                        "x": 148.095,
+                        "y": 100.325
+                    },
+                    "uuid": "e0688100-dec8-4382-9794-dfbea6751a16"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(J7B-P9_40-PadC40))",
+            "items": [
+                {
+                    "description": "PTH pad C40 [<no net>] of J7",
+                    "pos": {
+                        "x": 145.555,
+                        "y": 100.325
+                    },
+                    "uuid": "f50a808e-60e4-45a1-bd69-0e1af3bef663"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (BBB_SDRA) doesn't match net given by schematic (/BeagleBone Black, input buffers, RTC, EEPROM/BBB_SDRA)",
+            "items": [
+                {
+                    "description": "PTH pad C41 [BBB_SDRA] of J7",
+                    "pos": {
+                        "x": 148.095,
+                        "y": 102.865
+                    },
+                    "uuid": "990b75f6-52c9-43eb-92d9-4ce14e4c10ac"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (BBB_FAST_N) doesn't match net given by schematic (/BeagleBone Black, input buffers, RTC, EEPROM/BBB_FAST_N)",
+            "items": [
+                {
+                    "description": "PTH pad C42 [BBB_FAST_N] of J7",
+                    "pos": {
+                        "x": 145.555,
+                        "y": 102.865
+                    },
+                    "uuid": "3c957ebd-615d-46d6-9ab5-86a81ebeb792"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(J7-PadM1))",
+            "items": [
+                {
+                    "description": "PTH pad M1 [<no net>] of J7",
+                    "pos": {
+                        "x": 143.65,
+                        "y": 113.025
+                    },
+                    "uuid": "a1840e70-2832-4c64-85c3-8fc5facdb0fc"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(J7-PadM2))",
+            "items": [
+                {
+                    "description": "PTH pad M2 [<no net>] of J7",
+                    "pos": {
+                        "x": 146.825,
+                        "y": 46.985
+                    },
+                    "uuid": "b4a1b878-16b5-4418-be22-27ce6093a9bc"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(J7-PadM3))",
+            "items": [
+                {
+                    "description": "PTH pad M3 [<no net>] of J7",
+                    "pos": {
+                        "x": 98.565,
+                        "y": 46.985
+                    },
+                    "uuid": "2990c11d-1488-4eb2-b1d5-b5cef3e25af0"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(J7-PadM4))",
+            "items": [
+                {
+                    "description": "PTH pad M4 [<no net>] of J7",
+                    "pos": {
+                        "x": 101.74,
+                        "y": 113.025
+                    },
+                    "uuid": "7170d17e-a4b3-4076-8239-d55a7745561e"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Field 'Description' differs (PCB: '', Schematic: 'RTC backup cell: CR2032 with leads on a JST PH plug (PHR-2), pin 1 = +')",
+            "items": [
+                {
+                    "description": "Footprint J8",
+                    "pos": {
+                        "x": 91.0,
+                        "y": 57.0
+                    },
+                    "uuid": "c603dcfa-d949-4f6b-9f93-4eeed6e12487"
+                }
+            ],
+            "severity": "warning",
+            "type": "footprint_symbol_field_mismatch"
+        },
+        {
+            "description": "Field 'Description' differs (PCB: '', Schematic: 'GPMC control idle while the pins are not yet muxed')",
+            "items": [
+                {
+                    "description": "Footprint R3",
+                    "pos": {
+                        "x": 95.0,
+                        "y": 86.0
+                    },
+                    "uuid": "faa0e681-b712-4a95-85cd-b578bbb83756"
+                }
+            ],
+            "severity": "warning",
+            "type": "footprint_symbol_field_mismatch"
+        },
+        {
+            "description": "Field 'Description' differs (PCB: '', Schematic: 'GPMC control idle while the pins are not yet muxed')",
+            "items": [
+                {
+                    "description": "Footprint R4",
+                    "pos": {
+                        "x": 135.55,
+                        "y": 74.8
+                    },
+                    "uuid": "7275cb41-fd73-48c0-98b2-9761c0704959"
+                }
+            ],
+            "severity": "warning",
+            "type": "footprint_symbol_field_mismatch"
+        },
+        {
+            "description": "Field 'Description' differs (PCB: '', Schematic: 'GPMC control idle while the pins are not yet muxed')",
+            "items": [
+                {
+                    "description": "Footprint R5",
+                    "pos": {
+                        "x": 108.95,
+                        "y": 54.9
+                    },
+                    "uuid": "bb1f1f50-d3fb-4d13-8291-1230d69eebd4"
+                }
+            ],
+            "severity": "warning",
+            "type": "footprint_symbol_field_mismatch"
+        },
+        {
+            "description": "Field 'Description' differs (PCB: '', Schematic: 'GPMC control idle while the pins are not yet muxed')",
+            "items": [
+                {
+                    "description": "Footprint R6",
+                    "pos": {
+                        "x": 92.95,
+                        "y": 90.3
+                    },
+                    "uuid": "e0423755-f023-4f18-b701-53ec17499cde"
+                }
+            ],
+            "severity": "warning",
+            "type": "footprint_symbol_field_mismatch"
+        },
+        {
+            "description": "Field 'Description' differs (PCB: '', Schematic: 'GPMC control idle while the pins are not yet muxed')",
+            "items": [
+                {
+                    "description": "Footprint R7",
+                    "pos": {
+                        "x": 110.6,
+                        "y": 66.0
+                    },
+                    "uuid": "ea0bc2a2-6aab-4d88-8752-3295d9dbd410"
+                }
+            ],
+            "severity": "warning",
+            "type": "footprint_symbol_field_mismatch"
+        },
+        {
+            "description": "Field 'Description' differs (PCB: '', Schematic: 'backplane disabled until the BBB drives BUSEN')",
+            "items": [
+                {
+                    "description": "Footprint R8",
+                    "pos": {
+                        "x": 129.15,
+                        "y": 63.55
+                    },
+                    "uuid": "995f4b8c-2e17-4785-8847-197553624293"
+                }
+            ],
+            "severity": "warning",
+            "type": "footprint_symbol_field_mismatch"
+        },
+        {
+            "description": "Field 'Description' differs (PCB: '', Schematic: 'CK32K pull-up to 5 V')",
+            "items": [
+                {
+                    "description": "Footprint R9",
+                    "pos": {
+                        "x": 76.95,
+                        "y": 82.55
+                    },
+                    "uuid": "f83f66e3-42a9-4c01-aac6-be99711a3c4c"
+                }
+            ],
+            "severity": "warning",
+            "type": "footprint_symbol_field_mismatch"
+        },
+        {
+            "description": "Pad net (RTC_32K) doesn't match net given by schematic (/BeagleBone Black, input buffers, RTC, EEPROM/RTC_32K)",
+            "items": [
+                {
+                    "description": "Pad 1 [RTC_32K] of R9 on B.Cu",
+                    "pos": {
+                        "x": 76.125,
+                        "y": 82.55
+                    },
+                    "uuid": "5ed1288a-b248-4cea-95fd-e0966f8c4a31"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (RTC_32K) doesn't match net given by schematic (/BeagleBone Black, input buffers, RTC, EEPROM/RTC_32K)",
+            "items": [
+                {
+                    "description": "Pad 1 [RTC_32K] of R10 on B.Cu",
+                    "pos": {
+                        "x": 86.525,
+                        "y": 103.7
+                    },
+                    "uuid": "3c722748-0cb9-41b1-bdbb-b5f03b0c52d4"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (RTC_INT_N) doesn't match net given by schematic (/BeagleBone Black, input buffers, RTC, EEPROM/RTC_INT_N)",
+            "items": [
+                {
+                    "description": "Pad 1 [RTC_INT_N] of R11 on B.Cu",
+                    "pos": {
+                        "x": 62.625,
+                        "y": 54.0
+                    },
+                    "uuid": "62411876-35d3-4b5c-b3f0-5f541543035a"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (EE_WP) doesn't match net given by schematic (/BeagleBone Black, input buffers, RTC, EEPROM/EE_WP)",
+            "items": [
+                {
+                    "description": "Pad 1 [EE_WP] of R12 on B.Cu",
+                    "pos": {
+                        "x": 80.075,
+                        "y": 52.65
+                    },
+                    "uuid": "57dba634-e730-4912-b5cd-8f0dd3498fb6"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Field 'Description' differs (PCB: '', Schematic: '5 V -> BBB inputs; VCC = BBB 3.3 V so the BBB is never back-powered')",
+            "items": [
+                {
+                    "description": "Footprint U20",
+                    "pos": {
+                        "x": 138.0,
+                        "y": 80.4
+                    },
+                    "uuid": "731542e6-1f15-4021-975e-ce10815d5afc"
+                }
+            ],
+            "severity": "warning",
+            "type": "footprint_symbol_field_mismatch"
+        },
+        {
+            "description": "Pad net (BBB_SDRA) doesn't match net given by schematic (/BeagleBone Black, input buffers, RTC, EEPROM/BBB_SDRA)",
+            "items": [
+                {
+                    "description": "Pad 3 [BBB_SDRA] of U20 on B.Cu",
+                    "pos": {
+                        "x": 139.625,
+                        "y": 83.2625
+                    },
+                    "uuid": "942f9a26-906a-4f5d-8bc3-933fda9d31c7"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (BBB_FP_SDRD) doesn't match net given by schematic (/BeagleBone Black, input buffers, RTC, EEPROM/BBB_FP_SDRD)",
+            "items": [
+                {
+                    "description": "Pad 5 [BBB_FP_SDRD] of U20 on B.Cu",
+                    "pos": {
+                        "x": 138.325,
+                        "y": 83.2625
+                    },
+                    "uuid": "6252572a-ae2f-42a1-ac90-3b3c94cbfe01"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (BBB_FP_FPCP_N) doesn't match net given by schematic (/BeagleBone Black, input buffers, RTC, EEPROM/BBB_FP_FPCP_N)",
+            "items": [
+                {
+                    "description": "Pad 7 [BBB_FP_FPCP_N] of U20 on B.Cu",
+                    "pos": {
+                        "x": 137.025,
+                        "y": 83.2625
+                    },
+                    "uuid": "de06dbf6-cd0a-47dd-93cd-944330a097c0"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (BBB_FAST_N) doesn't match net given by schematic (/BeagleBone Black, input buffers, RTC, EEPROM/BBB_FAST_N)",
+            "items": [
+                {
+                    "description": "Pad 9 [BBB_FAST_N] of U20 on B.Cu",
+                    "pos": {
+                        "x": 135.725,
+                        "y": 83.2625
+                    },
+                    "uuid": "1c466af0-1d74-4158-91b4-b6b29d527fcd"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (G_WAIT) doesn't match net given by schematic (/BeagleBone Black, input buffers, RTC, EEPROM/G_WAIT)",
+            "items": [
+                {
+                    "description": "Pad 12 [G_WAIT] of U20 on B.Cu",
+                    "pos": {
+                        "x": 135.725,
+                        "y": 77.5375
+                    },
+                    "uuid": "c32a6db8-e48a-436e-be96-dfef103c8a27"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(U20-1Y2-Pad14))",
+            "items": [
+                {
+                    "description": "Pad 14 [<no net>] of U20 on B.Cu",
+                    "pos": {
+                        "x": 137.025,
+                        "y": 77.5375
+                    },
+                    "uuid": "3046f7ea-2328-44bc-8226-25bfa49d4b5d"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (BBB_INT4_N) doesn't match net given by schematic (/BeagleBone Black, input buffers, RTC, EEPROM/BBB_INT4_N)",
+            "items": [
+                {
+                    "description": "Pad 16 [BBB_INT4_N] of U20 on B.Cu",
+                    "pos": {
+                        "x": 138.325,
+                        "y": 77.5375
+                    },
+                    "uuid": "57597c92-0ed8-4ab5-9f09-5f44cf596f90"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (BBB_ITMB_N) doesn't match net given by schematic (/BeagleBone Black, input buffers, RTC, EEPROM/BBB_ITMB_N)",
+            "items": [
+                {
+                    "description": "Pad 18 [BBB_ITMB_N] of U20 on B.Cu",
+                    "pos": {
+                        "x": 139.625,
+                        "y": 77.5375
+                    },
+                    "uuid": "47bf0dfe-60a8-4e59-8779-19a046e02bb8"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Field 'Description' differs (PCB: '', Schematic: 'RTC; 32 kHz open-drain output (on by default, 6 V tolerant) -> backplane CK32K')",
+            "items": [
+                {
+                    "description": "Footprint U22",
+                    "pos": {
+                        "x": 72.0,
+                        "y": 57.0
+                    },
+                    "uuid": "9ee5debd-8e9c-4ae5-9c41-f9425872cb37"
+                }
+            ],
+            "severity": "warning",
+            "type": "footprint_symbol_field_mismatch"
+        },
+        {
+            "description": "Pad net (RTC_32K) doesn't match net given by schematic (/BeagleBone Black, input buffers, RTC, EEPROM/RTC_32K)",
+            "items": [
+                {
+                    "description": "Pad 1 [RTC_32K] of U22 on B.Cu",
+                    "pos": {
+                        "x": 67.35,
+                        "y": 61.445
+                    },
+                    "uuid": "cf2a0bf4-9857-4bda-87ea-910d9f3bbdbb"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (RTC_INT_N) doesn't match net given by schematic (/BeagleBone Black, input buffers, RTC, EEPROM/RTC_INT_N)",
+            "items": [
+                {
+                    "description": "Pad 3 [RTC_INT_N] of U22 on B.Cu",
+                    "pos": {
+                        "x": 67.35,
+                        "y": 58.905
+                    },
+                    "uuid": "51443c09-cada-4a56-a923-1371744b0cca"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(U22-~{RST}-Pad4))",
+            "items": [
+                {
+                    "description": "Pad 4 [<no net>] of U22 on B.Cu",
+                    "pos": {
+                        "x": 67.35,
+                        "y": 57.635
+                    },
+                    "uuid": "46d7c606-6678-46cb-8596-db19fdde54d5"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (I2C2_SDA) doesn't match net given by schematic (/BeagleBone Black, input buffers, RTC, EEPROM/I2C2_SDA)",
+            "items": [
+                {
+                    "description": "Pad 15 [I2C2_SDA] of U22 on B.Cu",
+                    "pos": {
+                        "x": 76.65,
+                        "y": 60.175
+                    },
+                    "uuid": "2b75e1ad-c765-40d1-b715-7d0b10e814a4"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (I2C2_SCL) doesn't match net given by schematic (/BeagleBone Black, input buffers, RTC, EEPROM/I2C2_SCL)",
+            "items": [
+                {
+                    "description": "Pad 16 [I2C2_SCL] of U22 on B.Cu",
+                    "pos": {
+                        "x": 76.65,
+                        "y": 61.445
+                    },
+                    "uuid": "ad3f459b-b777-4688-807f-d618fe701ade"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Field 'Description' differs (PCB: '', Schematic: 'cape ID EEPROM at 0x54 + ScopeID/serial data')",
+            "items": [
+                {
+                    "description": "Footprint U23",
+                    "pos": {
+                        "x": 84.0,
+                        "y": 57.0
+                    },
+                    "uuid": "956cb8e0-ba3d-4114-bbcd-90800eeec7c9"
+                }
+            ],
+            "severity": "warning",
+            "type": "footprint_symbol_field_mismatch"
+        },
+        {
+            "description": "Pad net (I2C2_SDA) doesn't match net given by schematic (/BeagleBone Black, input buffers, RTC, EEPROM/I2C2_SDA)",
+            "items": [
+                {
+                    "description": "Pad 5 [I2C2_SDA] of U23 on B.Cu",
+                    "pos": {
+                        "x": 81.525,
+                        "y": 58.905
+                    },
+                    "uuid": "c2af04b2-1131-4947-a155-08f94be8515b"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (I2C2_SCL) doesn't match net given by schematic (/BeagleBone Black, input buffers, RTC, EEPROM/I2C2_SCL)",
+            "items": [
+                {
+                    "description": "Pad 6 [I2C2_SCL] of U23 on B.Cu",
+                    "pos": {
+                        "x": 81.525,
+                        "y": 57.635
+                    },
+                    "uuid": "2d12acee-250e-46ff-b49e-6bbdaa25a646"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (EE_WP) doesn't match net given by schematic (/BeagleBone Black, input buffers, RTC, EEPROM/EE_WP)",
+            "items": [
+                {
+                    "description": "Pad 7 [EE_WP] of U23 on B.Cu",
+                    "pos": {
+                        "x": 81.525,
+                        "y": 56.365
+                    },
+                    "uuid": "5e7906b7-d3f3-49c0-842f-9c31267842c0"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Field 'Description' differs (PCB: '', Schematic: 'front-panel supply')",
+            "items": [
+                {
+                    "description": "Footprint F2",
+                    "pos": {
+                        "x": 66.0,
+                        "y": 88.0
+                    },
+                    "uuid": "e8b308ca-726b-4283-9b1a-42b77741b65e"
+                }
+            ],
+            "severity": "warning",
+            "type": "footprint_symbol_field_mismatch"
+        },
+        {
+            "description": "Field 'Description' differs (PCB: '', Schematic: 'to front panel (original CPU-board J2 pinout, docs/07 §7.1); rev D: right angle, opening toward the left edge; check keying vs. the ribbon')",
+            "items": [
+                {
+                    "description": "Footprint J2",
+                    "pos": {
+                        "x": 63.78,
+                        "y": 78.86
+                    },
+                    "uuid": "a17a7379-898e-4c26-9791-63d98b95341f"
+                }
+            ],
+            "severity": "warning",
+            "type": "footprint_symbol_field_mismatch"
+        },
+        {
+            "description": "Pad net (FP_CPFP_N) doesn't match net given by schematic (/Front panel/FP_CPFP_N)",
+            "items": [
+                {
+                    "description": "PTH pad 3 [FP_CPFP_N] of J2",
+                    "pos": {
+                        "x": 63.78,
+                        "y": 76.32
+                    },
+                    "uuid": "4b1959a5-92e0-494e-8021-e24908eb1b7c"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (FP_FPRT_N) doesn't match net given by schematic (/Front panel/FP_FPRT_N)",
+            "items": [
+                {
+                    "description": "PTH pad 5 [FP_FPRT_N] of J2",
+                    "pos": {
+                        "x": 63.78,
+                        "y": 73.78
+                    },
+                    "uuid": "ca4241f8-9653-4794-ba85-25eb409f827a"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (FP_RESET_N) doesn't match net given by schematic (/Front panel/FP_RESET_N)",
+            "items": [
+                {
+                    "description": "PTH pad 6 [FP_RESET_N] of J2",
+                    "pos": {
+                        "x": 61.24,
+                        "y": 73.78
+                    },
+                    "uuid": "ededb48a-77a9-4a6d-bdcd-5f25d218a608"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (FP_CK4M) doesn't match net given by schematic (/Front panel/FP_CK4M)",
+            "items": [
+                {
+                    "description": "PTH pad 9 [FP_CK4M] of J2",
+                    "pos": {
+                        "x": 63.78,
+                        "y": 68.7
+                    },
+                    "uuid": "a34fae0e-7066-4b44-8042-bcd25e2009ef"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (FP_SCKD_N) doesn't match net given by schematic (/Front panel/FP_SCKD_N)",
+            "items": [
+                {
+                    "description": "PTH pad 10 [FP_SCKD_N] of J2",
+                    "pos": {
+                        "x": 61.24,
+                        "y": 68.7
+                    },
+                    "uuid": "9c00c56f-5a62-4a88-ad24-aa8e84bce610"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (FP_SDWD) doesn't match net given by schematic (/Front panel/FP_SDWD)",
+            "items": [
+                {
+                    "description": "PTH pad 13 [FP_SDWD] of J2",
+                    "pos": {
+                        "x": 63.78,
+                        "y": 63.62
+                    },
+                    "uuid": "6ea0799e-afaa-4a77-834f-72c6540e28be"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (FP_SFPR_N) doesn't match net given by schematic (/Front panel/FP_SFPR_N)",
+            "items": [
+                {
+                    "description": "PTH pad 15 [FP_SFPR_N] of J2",
+                    "pos": {
+                        "x": 63.78,
+                        "y": 61.08
+                    },
+                    "uuid": "7ce63a48-b579-4caa-9e9f-ca1c39f5e2ef"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (FP_SLED_N) doesn't match net given by schematic (/Front panel/FP_SLED_N)",
+            "items": [
+                {
+                    "description": "PTH pad 16 [FP_SLED_N] of J2",
+                    "pos": {
+                        "x": 61.24,
+                        "y": 61.08
+                    },
+                    "uuid": "faf0d8dc-977c-47dd-a347-f17466bc8221"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (FP_PU18) doesn't match net given by schematic (/Front panel/FP_PU18)",
+            "items": [
+                {
+                    "description": "PTH pad 18 [FP_PU18] of J2",
+                    "pos": {
+                        "x": 61.24,
+                        "y": 58.54
+                    },
+                    "uuid": "295201f5-c4b4-4ebe-976b-b6e503ce68d9"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (FP_PU19) doesn't match net given by schematic (/Front panel/FP_PU19)",
+            "items": [
+                {
+                    "description": "PTH pad 19 [FP_PU19] of J2",
+                    "pos": {
+                        "x": 63.78,
+                        "y": 56.0
+                    },
+                    "uuid": "1640e24b-ddd2-48a9-b634-20a1ba3ccc64"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Field 'Description' differs (PCB: '', Schematic: 'panel series')",
+            "items": [
+                {
+                    "description": "Footprint RN10",
+                    "pos": {
+                        "x": 67.0,
+                        "y": 68.05
+                    },
+                    "uuid": "8ea5b6e9-82a5-4d9b-8516-7a0eee20effc"
+                }
+            ],
+            "severity": "warning",
+            "type": "footprint_symbol_field_mismatch"
+        },
+        {
+            "description": "Pad net (T_FP_SCKD_N) doesn't match net given by schematic (/Front panel/T_FP_SCKD_N)",
+            "items": [
+                {
+                    "description": "Pad 1 [T_FP_SCKD_N] of RN10 on B.Cu",
+                    "pos": {
+                        "x": 68.2,
+                        "y": 68.95
+                    },
+                    "uuid": "3afa9fb2-4e5e-47df-a91b-388488b2188b"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (T_FP_SDWD) doesn't match net given by schematic (/Front panel/T_FP_SDWD)",
+            "items": [
+                {
+                    "description": "Pad 2 [T_FP_SDWD] of RN10 on B.Cu",
+                    "pos": {
+                        "x": 67.4,
+                        "y": 68.95
+                    },
+                    "uuid": "cc829f6a-da5c-4817-a1af-c277575f5338"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (T_FP_SFPR_N) doesn't match net given by schematic (/Front panel/T_FP_SFPR_N)",
+            "items": [
+                {
+                    "description": "Pad 3 [T_FP_SFPR_N] of RN10 on B.Cu",
+                    "pos": {
+                        "x": 66.6,
+                        "y": 68.95
+                    },
+                    "uuid": "cd404561-2889-4ebe-a372-d4eade25eae8"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (T_FP_CPFP_N) doesn't match net given by schematic (/Front panel/T_FP_CPFP_N)",
+            "items": [
+                {
+                    "description": "Pad 4 [T_FP_CPFP_N] of RN10 on B.Cu",
+                    "pos": {
+                        "x": 65.8,
+                        "y": 68.95
+                    },
+                    "uuid": "5ea6b7dc-886c-4e64-99c7-d3eaf91e6109"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (FP_CPFP_N) doesn't match net given by schematic (/Front panel/FP_CPFP_N)",
+            "items": [
+                {
+                    "description": "Pad 5 [FP_CPFP_N] of RN10 on B.Cu",
+                    "pos": {
+                        "x": 65.8,
+                        "y": 67.15
+                    },
+                    "uuid": "25c50b12-c84b-4351-9290-ca6f264f3d27"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (FP_SFPR_N) doesn't match net given by schematic (/Front panel/FP_SFPR_N)",
+            "items": [
+                {
+                    "description": "Pad 6 [FP_SFPR_N] of RN10 on B.Cu",
+                    "pos": {
+                        "x": 66.6,
+                        "y": 67.15
+                    },
+                    "uuid": "b25dfbd1-b087-494a-96ae-82daa18444b2"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (FP_SDWD) doesn't match net given by schematic (/Front panel/FP_SDWD)",
+            "items": [
+                {
+                    "description": "Pad 7 [FP_SDWD] of RN10 on B.Cu",
+                    "pos": {
+                        "x": 67.4,
+                        "y": 67.15
+                    },
+                    "uuid": "e40520c6-03fc-4f55-9d96-6d6048abd3e6"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (FP_SCKD_N) doesn't match net given by schematic (/Front panel/FP_SCKD_N)",
+            "items": [
+                {
+                    "description": "Pad 8 [FP_SCKD_N] of RN10 on B.Cu",
+                    "pos": {
+                        "x": 68.2,
+                        "y": 67.15
+                    },
+                    "uuid": "c42b6bb5-7153-4121-8464-3646f3bdb100"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Field 'Description' differs (PCB: '', Schematic: 'panel series')",
+            "items": [
+                {
+                    "description": "Footprint RN11",
+                    "pos": {
+                        "x": 68.75,
+                        "y": 80.1
+                    },
+                    "uuid": "2191f7cb-ddd6-44de-a074-3c7c8066f175"
+                }
+            ],
+            "severity": "warning",
+            "type": "footprint_symbol_field_mismatch"
+        },
+        {
+            "description": "Pad net (T_FP_CK4M) doesn't match net given by schematic (/Front panel/T_FP_CK4M)",
+            "items": [
+                {
+                    "description": "Pad 1 [T_FP_CK4M] of RN11 on B.Cu",
+                    "pos": {
+                        "x": 69.95,
+                        "y": 81.0
+                    },
+                    "uuid": "30ed288b-7b04-4b61-90ac-e20e874e56ff"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (FP_SLED_N) doesn't match net given by schematic (/Front panel/FP_SLED_N)",
+            "items": [
+                {
+                    "description": "Pad 5 [FP_SLED_N] of RN11 on B.Cu",
+                    "pos": {
+                        "x": 67.55,
+                        "y": 79.2
+                    },
+                    "uuid": "0416a4b2-ded3-4537-aa61-48a883d36d30"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (FP_RESET_N) doesn't match net given by schematic (/Front panel/FP_RESET_N)",
+            "items": [
+                {
+                    "description": "Pad 6 [FP_RESET_N] of RN11 on B.Cu",
+                    "pos": {
+                        "x": 68.35,
+                        "y": 79.2
+                    },
+                    "uuid": "1c6ca70e-1fab-41fd-a8eb-1c6e553b51fc"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (FP_FPRT_N) doesn't match net given by schematic (/Front panel/FP_FPRT_N)",
+            "items": [
+                {
+                    "description": "Pad 7 [FP_FPRT_N] of RN11 on B.Cu",
+                    "pos": {
+                        "x": 69.15,
+                        "y": 79.2
+                    },
+                    "uuid": "a35184a9-91ac-4efd-922c-bc539d289cf2"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (FP_CK4M) doesn't match net given by schematic (/Front panel/FP_CK4M)",
+            "items": [
+                {
+                    "description": "Pad 8 [FP_CK4M] of RN11 on B.Cu",
+                    "pos": {
+                        "x": 69.95,
+                        "y": 79.2
+                    },
+                    "uuid": "ce373028-e97b-4d5b-b0fd-a174979a646d"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Field 'Description' differs (PCB: '', Schematic: 'panel inputs + J2-18 pull-ups (as the original)')",
+            "items": [
+                {
+                    "description": "Footprint RN12",
+                    "pos": {
+                        "x": 86.65,
+                        "y": 75.25
+                    },
+                    "uuid": "30a6e02f-844d-4321-abea-dcc163507a84"
+                }
+            ],
+            "severity": "warning",
+            "type": "footprint_symbol_field_mismatch"
+        },
+        {
+            "description": "Pad net (FP_PU18) doesn't match net given by schematic (/Front panel/FP_PU18)",
+            "items": [
+                {
+                    "description": "Pad 4 [FP_PU18] of RN12 on B.Cu",
+                    "pos": {
+                        "x": 85.75,
+                        "y": 74.05
+                    },
+                    "uuid": "3e28b65f-56e5-4d2d-adb8-3d665dba969f"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Field 'Description' differs (PCB: '', Schematic: 'panel held in reset while BUSEN = 0')",
+            "items": [
+                {
+                    "description": "Footprint RN13",
+                    "pos": {
+                        "x": 58.45,
+                        "y": 73.35
+                    },
+                    "uuid": "13886cf4-c623-4db0-8b4d-122c5b3d571f"
+                }
+            ],
+            "severity": "warning",
+            "type": "footprint_symbol_field_mismatch"
+        },
+        {
+            "description": "Pad net (FP_RESET_N) doesn't match net given by schematic (/Front panel/FP_RESET_N)",
+            "items": [
+                {
+                    "description": "Pad 1 [FP_RESET_N] of RN13 on B.Cu",
+                    "pos": {
+                        "x": 57.55,
+                        "y": 74.55
+                    },
+                    "uuid": "d09158a6-5db5-4c23-b015-446837c6f65d"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (FP_FPRT_N) doesn't match net given by schematic (/Front panel/FP_FPRT_N)",
+            "items": [
+                {
+                    "description": "Pad 2 [FP_FPRT_N] of RN13 on B.Cu",
+                    "pos": {
+                        "x": 57.55,
+                        "y": 73.75
+                    },
+                    "uuid": "67c3f4db-352e-493d-bb8e-3e1b0ab5033d"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (FP_SLED_N) doesn't match net given by schematic (/Front panel/FP_SLED_N)",
+            "items": [
+                {
+                    "description": "Pad 3 [FP_SLED_N] of RN13 on B.Cu",
+                    "pos": {
+                        "x": 57.55,
+                        "y": 72.95
+                    },
+                    "uuid": "c5e373d6-eede-4a71-82ab-c5ded49fe486"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad net (FP_PU19) doesn't match net given by schematic (/Front panel/FP_PU19)",
+            "items": [
+                {
+                    "description": "Pad 4 [FP_PU19] of RN13 on B.Cu",
+                    "pos": {
+                        "x": 57.55,
+                        "y": 72.15
+                    },
+                    "uuid": "91bcef07-3331-4757-b880-71a007316d01"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Field 'Description' differs (PCB: '', Schematic: 'BBB-side defaults while the BBB boots')",
+            "items": [
+                {
+                    "description": "Footprint RN14",
+                    "pos": {
+                        "x": 111.4,
+                        "y": 75.6
+                    },
+                    "uuid": "a4b18393-d5bb-490b-a957-b0e86fd2d37f"
+                }
+            ],
+            "severity": "warning",
+            "type": "footprint_symbol_field_mismatch"
+        },
+        {
+            "description": "Field 'Description' differs (PCB: '', Schematic: 'BBB 3.3 V -> panel 5 V CMOS (68HC05 inputs)')",
+            "items": [
+                {
+                    "description": "Footprint U21",
+                    "pos": {
+                        "x": 72.0,
+                        "y": 74.0
+                    },
+                    "uuid": "6baac08d-8e39-4cae-b586-521be7fc0ee5"
+                }
+            ],
+            "severity": "warning",
+            "type": "footprint_symbol_field_mismatch"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(U21-Y7-Pad11))",
+            "items": [
+                {
+                    "description": "Pad 11 [<no net>] of U21 on B.Cu",
+                    "pos": {
+                        "x": 69.1375,
+                        "y": 76.925
+                    },
+                    "uuid": "5c2ea92d-8a8c-4d11-819e-1045db13971b"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(U21-Y6-Pad12))",
+            "items": [
+                {
+                    "description": "Pad 12 [<no net>] of U21 on B.Cu",
+                    "pos": {
+                        "x": 69.1375,
+                        "y": 76.275
+                    },
+                    "uuid": "6ae72b5e-71a5-4794-a822-a9edc2985eba"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Pad missing net given by schematic (unconnected-(U21-Y5-Pad13))",
+            "items": [
+                {
+                    "description": "Pad 13 [<no net>] of U21 on B.Cu",
+                    "pos": {
+                        "x": 69.1375,
+                        "y": 75.625
+                    },
+                    "uuid": "a806e1c8-ad20-4391-a8c7-030330c86d4f"
+                }
+            ],
+            "severity": "warning",
+            "type": "net_conflict"
+        },
+        {
+            "description": "Field 'Description' differs (PCB: '', Schematic: '5 V present')",
+            "items": [
+                {
+                    "description": "Footprint D2",
+                    "pos": {
+                        "x": 66.0,
+                        "y": 92.0
+                    },
+                    "uuid": "297d7e19-8e5a-4d6d-95bd-23c79b7e6eda"
+                }
+            ],
+            "severity": "warning",
+            "type": "footprint_symbol_field_mismatch"
+        },
+        {
+            "description": "Field 'Description' differs (PCB: '', Schematic: 'status, CTRL bit 13 low = on')",
+            "items": [
+                {
+                    "description": "Footprint D3",
+                    "pos": {
+                        "x": 66.0,
+                        "y": 95.0
+                    },
+                    "uuid": "895245d4-626b-476e-bb22-e478347247fc"
+                }
+            ],
+            "severity": "warning",
+            "type": "footprint_symbol_field_mismatch"
+        },
+        {
+            "description": "Field 'Description' differs (PCB: '', Schematic: 'BBB (up to 1 A) + logic')",
+            "items": [
+                {
+                    "description": "Footprint F1",
+                    "pos": {
+                        "x": 129.3,
+                        "y": 133.25
+                    },
+                    "uuid": "986e228e-3f55-4e88-b7d0-8423654e1059"
+                }
+            ],
+            "severity": "warning",
+            "type": "footprint_symbol_field_mismatch"
+        }
+    ],
+    "source": "lc584gpmc.kicad_pcb",
+    "unconnected_items": [],
+    "violations": [
+        {
+            "description": "Footprint 'DIN41612_C_3x32_Male_Horizontal_THT' does not match copy in library 'Connector_DIN'",
+            "items": [
+                {
+                    "description": "Footprint J1",
+                    "pos": {
+                        "x": 139.37,
+                        "y": 144.7
+                    },
+                    "uuid": "a4bb316d-58e4-425a-9a95-9a9ab9afa826"
+                }
+            ],
+            "severity": "warning",
+            "type": "lib_footprint_mismatch"
+        },
+        {
+            "description": "Footprint 'BEAGLEBONEBLACK_FLIP' does not match copy in library 'lc584gpmc'",
+            "items": [
+                {
+                    "description": "Footprint J7",
+                    "pos": {
+                        "x": 122.695,
+                        "y": 75.56
+                    },
+                    "uuid": "e59551ee-0383-4f61-aae3-308629dc4e77"
+                }
+            ],
+            "severity": "warning",
+            "type": "lib_footprint_mismatch"
+        }
+    ]
+}

@@ -1,0 +1,19 @@
+   2 mV/div (x5, gain 2d23) through /1: mean 0.84, rms 4.76, range -46..59, beyond 4 rms 99
+      share of the power: 0-0.1 MHz 3 %, 0.1-1 MHz 2 %, 1-5 MHz 7 %, 5-15 MHz 31 %, 15-30 MHz 23 %, 30-50 MHz 34 %
+      largest lines: 12.000 MHz 2.37, 39.999 MHz 2.09, 24.001 MHz 1.49, 8.000 MHz 1.20, 44.000 MHz 1.10, 28.000 MHz 0.46 (amplitude, counts)
+      8 records of 20,000 samples: peaks -110 to +105 counts from the mean
+   2 mV/div (x5, gain 2d23) through /10: mean -2.29, rms 3.00, range -15..11, beyond 4 rms 5
+      share of the power: 0-0.1 MHz 6 %, 0.1-1 MHz 2 %, 1-5 MHz 8 %, 5-15 MHz 19 %, 15-30 MHz 28 %, 30-50 MHz 37 %
+      largest lines: 0.017 MHz 0.42, 39.999 MHz 0.33, 1.562 MHz 0.23, 12.000 MHz 0.22, 12.500 MHz 0.21, 0.055 MHz 0.21 (amplitude, counts)
+      8 records of 20,000 samples: peaks -14 to +16 counts from the mean
+   5 mV/div (x2, gain 2da8) through /1: mean 0.20, rms 2.23, range -26..25, beyond 4 rms 109
+      share of the power: 0-0.1 MHz 2 %, 0.1-1 MHz 2 %, 1-5 MHz 8 %, 5-15 MHz 28 %, 15-30 MHz 21 %, 30-50 MHz 39 %
+      largest lines: 39.999 MHz 1.07, 12.000 MHz 1.01, 24.001 MHz 0.38, 8.000 MHz 0.37, 12.500 MHz 0.20, 48.000 MHz 0.20 (amplitude, counts)
+      8 records of 20,000 samples: peaks -41 to +46 counts from the mean
+   5 mV/div (x2, gain 2da8) through /10: mean -0.99, rms 1.57, range -8..5, beyond 4 rms 1
+      share of the power: 0-0.1 MHz 3 %, 0.1-1 MHz 2 %, 1-5 MHz 8 %, 5-15 MHz 19 %, 15-30 MHz 29 %, 30-50 MHz 38 %
+      largest lines: 50.000 MHz 0.20, 25.000 MHz 0.18, 39.999 MHz 0.16, 0.044 MHz 0.12, 12.500 MHz 0.12, 0.002 MHz 0.11 (amplitude, counts)
+      8 records of 20,000 samples: peaks -7 to +7 counts from the mean
+> lc584 fe | rc 0 | front end 0 (record ch1): 107e00 / front end 1 (record ch3): 407e00 / front end 2 (record ch2): 107e00 / front end 3 (record ch4): 407e00 / calibrator latch: 00
+   ch1 -10..-2 (-5.61) ch2 -84..-77 (-80.90) ch3 -84..-76 (-80.08) ch4 -84..84 (0.15)
+   gain 2475, offset 20a8; errors 0; 14 s

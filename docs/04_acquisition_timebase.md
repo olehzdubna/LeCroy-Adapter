@@ -95,6 +95,8 @@ set 1 in ctor), 1 **SEXTCK** (external clock), 0 **SEXTREF** (external 10 MHz re
 
 FD (dump `a19c0`): fields DFD7, DFD6, DFD5, DFD43, DFD21, DFD0. Output = 2 GHz / N;
 TBCK = TSCK = output / 32, further divided by 1/2/4 according to ENPP. DFD43 = 3 means "FD_MTB".
+On the instrument a digitizer samples every 250 ps · N · C, with C = 1, 2, 4 for ENPP 0, 1, 2. The C digitizers
+of an input sample in turn, one clock (250 ps · N) apart (measured, docs/12 §11.10).
 
 **FD code table** (divisors at `0xa31f8`, codes at `0xa3206`, 14 entries):
 
@@ -230,8 +232,11 @@ Persistence-map/display helper; not needed to capture waveforms (guess).
 
   This matches manual Ch.3 (2/4/8 GS/s). `c13cc` special case: at p = T0/2 in mode 2 the hardware
   ratio is forced to 1 and **ENPP is set to 1** (literal code). The +0x48 latency flag is set. It
-  reports "Sample period too fast for the ADCs" if p·4·4 < 2 ns. The ENPP=1 at 8 GS/s is open:
-  perhaps two 4 GS/s pairs on the same input through the HSY430 switchyard (guess).
+  reports "Sample period too fast for the ADCs" if p·4·4 < 2 ns. Measured on the instrument (docs/12
+  §11.10, §11.12): ENPP 1 gives the four digitizers two sampling phases, one clock apart (records 1 and 3
+  together, 2 and 4 together); ENPP 2 gives four. At 8 GS/s the two phases are 250 ps apart, and the DI delay
+  DACs give the 125 ps: with digitizers 3 and 4 set 125 ps late the input is sampled every 125 ps. Which
+  digitizers the firmware delays was not read.
   digitizerInSel (`c0624`, serial device _TRAD 0x3441_8000, `192b50` flags 0x3A): OR of
   per-channel rows at `0xc0a08`. Config 10 → 0x66, configs 0–3 → 0xA5 (0xAA / 0x55 also occur).
   The alternative board class `c017c` uses 0xAA / 0x55 / 0x5A / 0x66 selected by channel mask.
@@ -398,20 +403,76 @@ Readout entry points: `cd5bc` → `d1f08` → `b9190` (MulSeg_Readout) → `bcdd
 
 ---------------------------------------------------------------------------------------------
 
-## 6. Minimal sequence for new software (derived; untested)
+## 6. Minimal sequence for new software (ran on the instrument 2026-12-13)
 
-1. Detect board: 0x23490007 == 0x96; MTC init (DRAM add inc = 1, RST pulse); detect MAMs/MNX.
-2. Init MCG: CS.ENPHDET = 1, others 0; init MTB (CD probe 0x80 → A-flag; CLR, SS = 0, counters 0).
-   Force-write all shadows once.
-3. Select channels: digitizerInSel (serial 0x34418000) 0x66 / 0xA5; MCG CS.ENPP = combine.
-4. Compute period (quantise §3.1) → FD code (+ MTB FD) → write in the `c1270` order.
-5. Compute pre/post blocks (§3.2) → MTB PE / PO.
-6. Program trigger (MST429, see trigger report); arm MAMs (CS 0x3D, 0x06, 0x10; SR bit0 first MAM).
-7. Start: MTB CLR=0, MCG MC=0, MTB SS|=1, MCG SS=1.
-8. Wait for _ITMB (L6) or poll MTB ST (bit4) / MCG ST (_TRIGD, _ACQ = 0).
-9. Read the trigger time (RAMPSP = 0 → TShi/TSlo/IT/RT, MCG RT). Read the MAM EA/ST stop address.
-10. Transfer MAM → buffer via MTC (§5.2). Read 16-bit words from 0x28000000 + ch·0x800000.
-11. Stop: MCG SS = 0. Re-arm for AUTO/NORMAL.
+- Reference: `sw/model/lc584.c` (`lc584_init`, `lc584_acq_arm`, `lc584_acq_stop`, `lc584_acq_transfer`). Results:
+  docs/12 §11.3 and §11.4.
+- Scope: 4 channels, 100 MS/s, no trigger; software stops the acquisition. Blocks are 64 samples.
+- All register accesses are byte accesses. "← 2 bytes" means the most significant byte first, at the lower address.
+
+**Set-up, once:**
+1. Detect the board (docs/12 §11.2). MTC428: RST ← 0F, then 00; DRAM add inc ← 01.
+2. Buffer test on each channel. Each MNX427: Mode ← 03, wait 8 µs, Mode ← 80; Format test; Mode ← 80, 00. Then the
+   same reset through the broadcast address.
+3. MAM presence test on each chip (docs/chips/lc584/mam424_hmm436.md §4). Then through the two write-all
+   addresses: SA and MD ← 0, SR ← 04 twice, TC ← 08.
+4. MCG426: CS ← 04 (ENPHDET).
+5. MTB411: CD ← 80 and read it back (bit 7 set = MTB411A), then CD ← 88 (00 on the plain part). SS, PE, MD, MA,
+   PO, T1, T2 (T3, T4 on the A part), FD and DV ← 0. CLR ← 0. MCG MC ← 0.
+6. MCG ST bit 4 gives the base period: 1 = 250 ps, 0 = 500 ps.
+7. Serial: HSY path word ← EDEEF5F6 (32 bits), digitizerInSel ← 66 (8 bits).
+8. Analog set-up (docs/12 §11.4): CALOSC_BEEP ← 00. Then per channel:
+   - digitizer trims: all eight fields ← 0x200; the four delays ← 90;
+   - front-end gain DAC ← 0x1000, offset DAC ← 0x1FFF;
+   - front-end word ← 0x107600 (frames 0, 2) or 0x407600 (frames 1, 3).
+
+**Acquisition of N samples with the trigger point at sample D:**
+1. seglen = ceil(N/64) + 3 blocks; pre = ceil(D/64); post = ceil((N − D)/64) + 1.
+2. MCG FD ← EE, then the divider code (72 for 10 ns at the 250 ps base, 30 at 500 ps).
+3. MTB PE ← pre − 1 (2 bytes), PO ← post − 2 (4 bytes), CTS ← 0.
+4. MAM chips a, through write-all: CS ← 3D, OA ← 0, SA ← 0, MD ← seglen, CS ← 06, SR ← 05, CS ← 10.
+   Chips b: SR ← 04, CS ← 10.
+5. Start: MTB CLR ← 0, MCG MC ← 0, MTB SS ← 01, MCG SS ← 01.
+6. Wait at least N sample periods.
+7. Stop: MCG SS ← 00. The stop block is EA (2 bytes at +4) of channel D, path d, chip a. Then MTB CLR ← 0, MCG MC ← 0.
+8. Place the record. It starts back = post·64 + D − 21 samples before the start of the stop block (21 = the
+   4-channel latency of 22, less 1).
+   - Q = ceil(back/64); read start block rs = (stop − Q) modulo seglen; skip = 64·Q − back.
+9. Readout set-up:
+   - MTC428 mode ← 00. MNX427 broadcast: Mode ← 80, 08; Compute ← 61; MnMx ← 01.
+   - Buffer window: read word 0 of channel A and write it back. The transfer stores from the buffer address
+     accessed last.
+   - MAM chips a: CS ← 3D, OA ← 0, SA ← rs, MD ← seglen − rs, CS ← 06, SR ← 05, CS ← 10, SR ← 05.
+   - MAM chips b: the same with SA ← 0, MD ← 7FFF, SR ← 04.
+   - MAM chips a: SA ← 0, MD ← seglen. The counter reloads these when it reaches the end of the ring.
+10. Skip: MNX Compute ← 41 (gate closed); MTC428 hmm addr ← F0, mode ← 10, scan cntr ← skip (2 bytes).
+11. Store: MNX Compute ← 61; MTC428 mode ← 30; scan cntr ← N, in counts of 0x3FFF or less.
+    - After each mode or count write, wait until bit 7 of MTC428 +4 reads 0.
+12. Results: N words per channel from buffer word 0, the signed ADC code in the high byte. MNX427 Min (+8) and
+    Max (+A) per channel. MNX broadcast Mode ← 88.
+
+- Ran for N = 64 to 100,000. The skip count is exact to the sample (docs/12 §11.3).
+- A skip count of 0 was not tried. The driver moves D by one sample when the skip would be 0.
+- The calibration square wave is recorded on all four channels with this set-up (docs/12 §11.4).
+- A square wave on the channel 1 BNC is recorded with the same set-up, through ÷10 and ÷100 (docs/12 §11.5).
+- The CAL BNC output on the channel 2 BNC is recorded too. It is in the buffer of record channel 3 (docs/12
+  §11.6).
+- The same signal on the channel 3 BNC is in the buffer of record channel 2 (docs/12 §11.7), and on the
+  channel 4 BNC in that of record channel 4 (docs/12 §11.8).
+- With a two-channel path word of the switchyard an input fills two adjacent buffers, with a one-channel word
+  all four (docs/12 §11.9). The interleave clock was not set for this.
+- With MCG ENPP 1 or 2 the same sequence samples these buffers in turn: 100, 200 and 400 MS/s for the input
+  with N = 40, 20, 10. The order at one index is record 2, 1 (4, 3) for two buffers and 2, 4, 1, 3 for four
+  (docs/12 §11.10).
+- With another divider code in MCG FD the same sequence runs at 500 and 800 MS/s, 1 and 2 GS/s on all four
+  channels (N = 8, 5, 4, 2; ENPP 0). The block counts and the latency value 22 stayed as at 100 MS/s (docs/12
+  §11.11).
+- With N = 1 (FD code 0x01) and ENPP 2 or 1 one input is sampled at 4 or 8 GS/s. The 16 delay DACs have to be
+  set for it: 125 ps between the digitizers at 8 GS/s, and the four ADCs of each one aligned. The host did
+  that and merged the four buffers (docs/12 §11.12).
+- Not done yet: calibrated offset and gain trims (at 2 GS/s the four ADCs of a digitizer differ by up to
+  4 counts), the trigger and its time measurement, the latency value for each rate, the delay calibration
+  and the merge of the buffers in the firmware.
 
 ---------------------------------------------------------------------------------------------
 
@@ -419,11 +480,12 @@ Readout entry points: `cd5bc` → `d1f08` → `b9190` (MulSeg_Readout) → `bcdd
 
 * CPU-board decode of the 0x23xx_xxxx / 0x28xx_xxxx windows versus the 0x34xx window (see 06);
   0x23400000, 0x23450000 and 0x234B0000 have no users found.
-* Meaning of MCG CS.ENPP = 1 at 8 GS/s, and of the latency table `0xa3214`.
+* Which digitizers the firmware delays at 8 GS/s (ENPP 1 gives two clock phases only, §3.1), and the meaning
+  of the latency table `0xa3214`.
 * MTB registers MD, MA, EDEACL, ITTEP, and the exact meanings of the ST bits; how IT/RT combine into
   ps (TDC calibration constants, `bf248`).
-* MTC428 command 3 and the "BUFF add" register (no setter found). Whether the transfer can run
-  concurrently with re-arm.
+* MTC428 command 3 stores (§6 step 11), and "BUFF add" reads the bytes stored [measured 2026-12-13]. Whether the
+  transfer can run concurrently with re-arm is open.
 * Source of the trigger offset (vfunc +0x14 on `8bed8`) used in the delay computation.
 * Which model byte `0x3a9f21` corresponds to LC584 AL/AM/AXL memory options.
 * `192e64(0x44)` called on MTB ST bit4 (interrupt acknowledge?).

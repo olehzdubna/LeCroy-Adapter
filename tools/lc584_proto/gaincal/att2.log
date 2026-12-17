@@ -1,0 +1,22 @@
+== /10 against /1
+   /10 against /1, x1, gain 28a8, CAL 2333: big 197.590 and 197.552 from -99.8; small 20.044 (19.750 .. 20.347); gaps -0.56 -> 9.8581, 9.8561; plain ratio 9.8581
+   /10 against /1, x1, gain 28a8, CAL 2333: big 197.522 and 197.482 from -92.0; small 20.060 (19.918 .. 20.387); gaps -0.44 -> 9.8463, 9.8443; plain ratio 9.8463
+   /10 against /1, x1, gain 0000, CAL 3999: big 208.312 and 208.357 from -104.6; small 21.134 (20.765 .. 21.360); gaps -0.54 -> 9.8567, 9.8588; plain ratio 9.8567
+   /10 against /1, x1, gain 0000, CAL 3999: big 208.477 and 208.482 from -97.5; small 21.166 (20.997 .. 21.362); gaps -0.40 -> 9.8496, 9.8498; plain ratio 9.8496
+   /10 against /1, x1, gain 1000, CAL 3333: big 188.203 and 188.218 from -94.7; small 19.100 (18.803 .. 19.310); gaps -0.59 -> 9.8536, 9.8544; plain ratio 9.8536
+   /10 against /1, x1, gain 1000, CAL 3333: big 188.423 and 188.423 from -87.4; small 19.122 (18.793 .. 19.317); gaps -0.46 -> 9.8540, 9.8540; plain ratio 9.8540
+   /10 against /1, x1, gain 2c82, CAL 21eb: big 161.267 and 161.195 from -80.9; small 16.377 (16.255 .. 16.470); gaps -0.34 -> 9.8473, 9.8429; plain ratio 9.8473
+   /10 against /1, x1, gain 2c82, CAL 21eb: big 161.125 and 161.090 from -73.5; small 16.363 (16.247 .. 16.515); gaps -0.33 -> 9.8466, 9.8445; plain ratio 9.8466
+   /10 = 9.8511 (9.8451 .. 9.8578)
+== /100 against /10
+   /100 against /10, x1, gain 28a8, CAL 3fff: big 199.998 and 200.023 from -100.2; small 20.313 (20.050 .. 20.680); gaps -0.55 -> 9.8457, 9.8469; plain ratio 9.8457
+   /100 against /10, x1, gain 28a8, CAL 3fff: big 199.995 and 199.978 from -93.5; small 20.304 (20.065 .. 20.657); gaps -0.46 -> 9.8499, 9.8491; plain ratio 9.8499
+   /100 against /10, x5, gain 1400, CAL 3999: big 182.918 and 182.852 from -92.0; small 18.571 (18.177 .. 18.920); gaps -0.58 -> 9.8497, 9.8461; plain ratio 9.8497
+   /100 against /10, x5, gain 1400, CAL 3999: big 183.030 and 182.997 from -85.3; small 18.579 (18.135 .. 18.883); gaps -0.50 -> 9.8516, 9.8498; plain ratio 9.8516
+   /100 against /10, x1, gain 2c82, CAL 3333: big 164.198 and 164.207 from -82.3; small 16.674 (16.550 .. 16.810); gaps -0.33 -> 9.8476, 9.8481; plain ratio 9.8476
+   /100 against /10, x1, gain 2c82, CAL 3333: big 164.008 and 164.032 from -74.5; small 16.655 (16.493 .. 16.920); gaps -0.34 -> 9.8472, 9.8486; plain ratio 9.8472
+   /100 against /10 = 9.8484 (9.8463 .. 9.8507); /100 = 97.017
+> lc584 fe | rc 0 | front end 0 (record ch1): 107e00 / front end 1 (record ch3): 407e00 / front end 2 (record ch2): 107600 / front end 3 (record ch4): 407600 / calibrator latch: 00
+   ch1 -10..105 (48.01) ch2 -4..5 (0.57) ch3 -84..84 (0.01) ch4 -17..-6 (-12.34)
+   gain 251f, offset 258e; errors 0; 642 s
+exit 0

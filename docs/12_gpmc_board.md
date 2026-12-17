@@ -1,7 +1,8 @@
 # 12 — BBB GPMC board, rev D (GPMC + 74-series logic, no CPLD/FPGA; LC584, 9374 and 9314)
 
-Status: **rev D designed, 2026-11-27: schematic, logic simulation, routed PCB (DRC clean) and fab files (§9); not
-built yet.** Rev C is built and runs in the user's 9304 and 9374.
+Status: **rev D built; first bring-up 2026-12-12 in the user's 9314 and LC584 (§11).** Designed 2026-11-27:
+schematic, logic simulation, routed PCB (DRC clean) and fab files (§9). Rev C is built and runs in the user's 9304
+and 9374.
 
 **Revision names (2026-11-26).** The board ordered on 2026-10-25 says "rev C" on its silkscreen and on the root
 schematic sheet. The docs used to call it rev D after its sub-sheet titles. It is now **rev C** everywhere, and
@@ -181,8 +182,9 @@ BUSEN = 1, then release `_RESET` through CTRL bit 6.
 
 ### 4.1 Bit-serial window (replaces GALs SEVERE/SAVEUR, docs/07 §5.5)
 1. PAGE = 0x1A20 (0x3440_0000), CTRL.SER_N = 0.
-2. A CS0 write to the device base (e.g. +0x3000 for 0x3440_3000) latches BA16..12. In serial mode
-   it finishes at once with no `_BAS`.
+2. A CS0 write to the device base (e.g. +0x3000 for 0x3440_3000) latches the address. BA16..12 select the
+   device; the LC584 also decodes BA11..10 for its DACs and DDS at 0x3441_B000..BC00. In serial mode the write
+   finishes at once with no `_BAS`.
 3. Per bit, two CTRL writes: {SDWA = bit, `_SCKA` = 0}, then {SDWA = bit, `_SCKA` = 1}. Receivers shift on
    the rising edge. For reads, read STATUS.SDRA.
 4. Strobe: CTRL `_STRA` = 0, then 1 (`_SCBA` the same way for 0x3440F000).
@@ -208,6 +210,11 @@ mixing GPIO writes with GPMC writes would not guarantee that.
 - **eMMC:** gpmc_ad0..7 are the eMMC data lines. Disable eMMC in the device tree and boot from µSD
   (erase the eMMC, or hold the boot button). Leave P8_20/P8_21 (eMMC CMD/CLK = gpmc_csn2/csn1) unused, so
   the eMMC never sees a clock while the AD bus toggles.
+  - **Measured with an eMMC BBB (§11.13): no interference.** The eMMC acts on its command line only, and
+    P8_20 stays high.
+  - The clock rule is not met yet: the µSD loader leaves a 400 kHz card clock running on P8_21. Stopping it
+    needs a firmware change [open, §11.13].
+  - The ROM tries the eMMC before the µSD. So the eMMC must hold no boot image.
 - **HDMI** keeps P8_27..46. Disable HDMI audio if P9_28/29/31 (McASP0) are used as spares. P9_25 is the
   audio oscillator; leave it open.
 - GPMC control lines have 10 k pull-ups to BBB 3.3 V, so nothing toggles before the pin-mux is set.
@@ -233,7 +240,7 @@ Result: **all 27 checks pass** (rev D, 2026-11-26, at every corner from 0.3× to
 | `_BWT1`-gated slave (9374/9314 style, rev C) | answers; 610 ns read |
 | Slow slave (300 ns) | honoured |
 | No slave | cycle ends after 4.24 µs (rev D, 64 BCK; rev C 8.26 µs), BERR = 1, STATUS bit 6 = 1, cleared by CTRL bit 9 |
-| Serial mode | CS0 access without `_BAS`, 400 ns; `_SCKA` pulse and SDWA from CTRL; BA16..12 kept across CS5 writes |
+| Serial mode | CS0 access without `_BAS`, 400 ns; `_SCKA` pulse and SDWA from CTRL; address kept across CS5 writes |
 
 Faults the simulation found and that are now fixed in the design:
 - SER_N/BERR_CLR_N floated while U6 was disabled → added the pull array.
@@ -425,13 +432,31 @@ ERJ-3GEY0R00V C122704.
     left 2 connections open, the 3V3 and +5V links between neighbouring J7 pins (P9_3–4, P9_5–6); the finisher added
     them, without rip-up. DRC: 0 errors, 0 unconnected. 59 silkscreen warnings, plus the J7 library mismatch
     (`BEAGLEBONEBLACK_FLIP`, silkscreen on F.Fab as in rev C).
-  - Plots (rev D): `lc584gpmc_pcb_top.pdf`, `_bottom.pdf` (mirrored, seen from below), `_in2.pdf`.
+  - Plots (rev D1): `lc584gpmc_pcb_top.pdf`, `_bottom.pdf` (mirrored, seen from below), `_in2.pdf`.
+- `revd1.py` → **rev D1** (the user, 2026-12-14), applied to the routed board in place. No part is re-placed and no
+  track re-routed; `gen_pcb.py` and `route.sh` still give rev D.
+  - The left and right edges get a cut-out 3 mm wide and 30 mm high, up from the bottom edge (y 120–150). There
+    the board is 94 mm wide (x 53–147), the width of J1's mounting flanges (its F.Fab outline). Only the GND pours
+    were in those strips. J1's silkscreen outline, 0.26 mm outside the flanges, is trimmed to the new edges.
+  - J8, the battery connector, moves to the top side. It is flipped and turned so its pads stay in place (pin 1 VBAT
+    at x 91, pin 2 GND at x 93, y 57). The housing ends 0.4 mm short of the BBB's edge.
+  - Bottom-side labels:
+    - U14 and U26 lay on top of each other between the two chips. U26 is now above its chip, U14 below its own.
+    - R3, R18, C20 and U1 lay on the BBB header pads. R3, C20 and U1 are now above their parts, R18 below.
+    - R6 moves to the left of R6, to make room for R18's label.
+  - Silkscreen clean-up (the user, the same day): the 38 other labels on a pad, another label or a silkscreen line
+    move next to their own parts. A search for clear spots placed them, three by hand. C17 and R17 have no room
+    for 1 mm text, so their labels are 0.8 mm high.
+  - DRC: 0 errors, 0 unconnected, no silkscreen warnings (rev D: 59). Two library mismatches: J7 as before, and J1
+    for its trimmed silkscreen. The schematic-parity entries are the same 260 naming differences as in rev D.
 - `hw/lc584gpmc_revC/fab/` (2026-10-25, rev C, as ordered; the rev C design is `hw/lc584gpmc_revC/`): `lc584gpmc_revC_gerbers.zip` (gerbers, Excellon drills, job file), placement
   `lc584gpmc_cpl_top.csv`, `drc_final.json` and a `README.md` with the order parameters.
-- `hw/lc584gpmc_revD/fab/` (2026-11-27, rev D, not ordered): `lc584gpmc_revD_gerbers.zip` (silkscreen clipped at the mask
+- `hw/lc584gpmc_revD/fab/` (2026-11-27, rev D, built): `lc584gpmc_revD_gerbers.zip` (silkscreen clipped at the mask
   openings), placement `lc584gpmc_cpl_top.csv` / `_bottom.csv` (SMD on both sides), `drc_final.json` (with the
   schematic-parity check: naming differences only) and a `README.md` with the order and assembly notes. The board's
   title block says rev D (set in gen_pcb.py), so the job file does too.
+- `hw/lc584gpmc_revD/fab/revD1/` (2026-12-14, rev D1, not ordered): the same set of files for rev D1, `lc584gpmc_revD1_gerbers.zip`.
+  J8 is in the top placement file now. The title block says rev D1 (set in `revd1.py`).
 - `lib/lc584gpmc.pretty/BEAGLEBONEBLACK.kicad_mod`: the user's footprint. **Pads B1–46 = P8, C1–46 = P9** (confirmed by the user 2026-10-24); M1–M4 are the standoff holes.
   `BEAGLEBONEBLACK_FLIP.kicad_mod` (rev D) is the same footprint mirrored in local y, for the BBB upside down on the top side.
 
@@ -440,18 +465,1988 @@ ERJ-3GEY0R00V C122704.
 2. WAIT polarity bit and access-time rules in TRM §7.1.2.3. First test: logic analyser clipped on the chips with an empty
    backplane (expect BERR after 8 µs on rev C, 4 µs on rev D), then the real acq board.
 3. **Rev D PCB:** placed and routed with the rev D netlist and the user's mechanics, DRC clean; fab files in
-   `hw/lc584gpmc_revD/fab/` (§9, 2026-11-27).
+   `hw/lc584gpmc_revD/fab/` (§9, 2026-11-27). **Rev D1** (2026-12-14) adds the 3 × 30 mm side cut-outs at J1, J8 on
+   the top side and a cleaned-up silkscreen; its fab files are in `hw/lc584gpmc_revD/fab/revD1/` (§9).
    Still to do or check:
    - review the routing by eye. The supply tracks were checked on 2026-11-27 with a DC solve of the copper. All supply
      nets are 0.4 mm traces with no plane. At typical load (BBB 0.5 A, panel 0.2 A, logic 0.14 A) the BBB's VDD_5V is
      146 mV below F1, where rev C, which runs, has 185 mV. At 1 A BBB plus 0.5 A panel it is 280 mV, with about 20 °C
      rise on the outer layers. BBB_3V3 drops 7 mV;
-   - clean up the silkscreen;
+   - clean up the silkscreen (done in rev D1, §9);
    - rev D: the BBB height on the user's headers (about 11 mm) and the M3 standoffs to match;
    - rev D: J1's board-edge distance (5.3 mm to row a) against the real connector and the shield;
    - J1 position against the acquisition-board card guide.
 
 4. Still from rev B: J1 mechanics, J2 keying, `_FIN`/`_FAST`/LINE direction, and the missing timebase 1/6 sheet.
 5. PP1/PP2 (CTRL bits 4/5) are the register-window and buffer-memory-window selects into MTC428-1 (docs/06 §3.1).
-   Which is which, and the active level, is settled at bring-up by the 0x2349_0007 signature read (0x96).
-   Keep both inactive for serial cycles, and never set both at once until the decode is known.
+   **Answered 2026-12-12 (§11.2):**
+   - PP1 = 1, PP2 = 0 opens the register window.
+   - PP1 = 1, PP2 = 1 opens the buffer window.
+   - Neither select alone, nor PP = 00, reaches the buffer.
+
+   So PP1 acts as "acquisition-board access" and PP2 as "buffer rather than registers". Keep PP = 00 for serial
+   cycles.
+6. **BBB with eMMC (§11.13):** stop the card clock and take P8_20/P8_21 off the MMC function in `adapter_init()`;
+   keep P9_24/P9_26 off DCAN1 before `ad init`. No fault was seen without these.
+
+## 11. Rev D bring-up (2026-12-12)
+
+### 11.1 In the 9314 (the "9304" of docs/18)
+- **Assembly faults found and fixed by the user:** three shorted address pins, and an open RN2 joint on BCK. With
+  BCK missing at J1 c14, everything answered except the DACs. The MCL404 is clocked by BCK, so it never refreshed
+  its sample-and-holds: writes were acknowledged and had no effect, and the zeros drifted.
+- **R15 must stay off** in the 9314 (B31 = VCT). It goes back on for the LC584.
+- **Works:**
+  - the 4 µs time-out: unanswered cycles take about 5–6 µs each, firmware included, with the GPMC time-out off;
+  - `id` (9304 class 0) and `init9304` with the saved calibration;
+  - memory sizing (65,536 points per channel);
+  - DAC offsets (±2 div ≈ ±50 counts);
+  - the relays on all four channels, the front panel, and the DS3231 and EEPROM on the board;
+  - bus throughput: 563 ns per 16-bit read, 938 ns per 8-bit read.
+- **`_BWT1` delay select:** before the BCK repair, MTB411 reads with WAIT read `ff` at 1 BCK and correctly at 2 or
+  3 BCK. Since the repair, memory sizing passes only at 3 BCK, matching the rev C bodge. Use 3 BCK on this
+  instrument.
+- **Open:**
+  - With BCK at the main board, MTB411 reads are only stable around 600 ns into the cycle. Rev C was stable from
+    320 ns (docs/16 §3.3a).
+  - 3 BCK makes it worse than 1 BCK.
+  - `acq` fails ("EA unreadable"), because `m93xx_mtb_read()` samples at 400 ns.
+  - Short pulses were seen on J1 b13–b15 (BA9–BA7) during a read loop. Not yet placed against `_BAS`.
+
+### 11.2 In the LC584 (R15 refitted)
+- **R15 is required:** with B31 open, nothing in the register window answered. The MTC428 needs HBCKC.
+- **Bit-serial reads answer:**
+
+  | Device | Read |
+  |---|---|
+  | straps (0x3440_5000) | 00 |
+  | DIP switch (0x3440_6000) | 02 |
+  | overload word (0x3440_4000) | 80ff |
+  | MST429A status (0x3440_1000) | 00 |
+  | ADC end of conversion (0x3440_2000) | 1 |
+
+- **PP1 = 1 (PP2 = 0) selects the register window**; PP2 alone, or neither, leaves it silent.
+- **MTC428 (0x2349_0000):**
+  - 8-bit on BD15..8: 16-bit reads give ff in the low byte. Odd registers read through BA0F.
+  - +06 = 0x1d. Its high nibble 1 marks the later programming, for which the firmware's board detect writes 0x0A to
+    +08 and reads it back instead of checking +07 = 0x96 (docs/02).
+  - +08 reads back 0x0A and 0x05; +07 reads 00.
+- **MCG426:** status (0x2344_0000) = 0x12.
+- **PCD8584** (0x2341_0600, bus 6): the own-address register reads back 0x55 and 0x2A.
+- **ID EEPROM** (bus 6, device 0x50), page 0: "9614", then "9614-3 E", with bytes 19 0a d1 07 (probably
+  25-10-2001). So this is a 9614-3 acquisition board, rev E.
+- **Front panel (J2):** answers version 0c, the same protocol as the 93xx panels.
+- **`model_detect()`** now follows this: the 93xx probes first, then the LC584 check with PP1 = 1. The 0x0A write
+  test runs only if PP1 gates the MTC428's answer, and the old value is restored. Host test `test_identify_lc584`.
+- **MCG426 write/read (docs/14 §7 step 4):** control +1 (odd, BA0F) takes 30 and 08; divider +2 takes 55 and aa.
+  Both were restored to 00.
+- **Buffer window: PP1 = 1 and PP2 = 1.** PP = 00, 10 and 01 leave 0x2800_0000 silent.
+  - All four channels (0x2800_0000 + ch × 0x80_0000) pass the firmware's 0x0000/5500/AA00/FF00 test.
+  - Each channel holds its own data, at +0x10 and at +0x100000.
+  - Data is in the high byte; the low byte reads 00.
+  - A 16-bit read takes 955 ns with WAIT (2.1 MB/s); an 8-bit register read takes 1063 ns.
+- **Buffer reads return the previous access's word:**
+  - A read gives the word fetched by the previous read; after a write it gives the written word.
+  - A second read of the same address is right, and a sequential block is shifted by one.
+  - It is the MTC428's read latch, not adapter timing. With fixed sampling, nothing drives the bus before about
+    500 ns, and at 600 ns the same shifted data comes back as with WAIT.
+  - So a driver reads once more than it needs and drops the first word, or reads a random address twice.
+- **Open:** the HBCKC frequency the original CPU board drives.
+
+### 11.3 First acquisition in the LC584 (2026-12-13)
+- **Every chip in the register window is a byte port on BD15..8.**
+  - A 16- or 32-bit register is 2 or 4 byte registers, most significant byte at the lower address.
+  - A 16-bit write stores its upper byte only: `wh 1234` to a MAM424 SA reads back `1200`. Two byte writes store
+    both: `12` to +0 and `56` to +1 read back `12 56`.
+  - `_BUD`, `_BLD` and `_BDS` have no receiver on the acquisition board (docs/hw_notes.md). On the original CPU
+    board the bus sizer splits a word access into byte cycles. Here the driver does it (`m93xx_write_be()`).
+- **MAM424:** all 32 answer (4 channels × 4 paths × chips a and b).
+  - SA and MD keep 15 bits: BE EF DE AD written to +0..+3 reads back 3e ef 5e ad.
+  - The write-all address 0x2301_F300 + 0x20 × chip reaches the 16 chips of that letter. Checked by writing SA
+    through it and reading every position.
+- **MNX427:** byte registers; an odd address repeats the even byte. The Format test (ff 55 aa 00) passes on all
+  four. Min (+8) and Max (+A) are results, as signed codes; they read 00 until a transfer has run.
+- **MTB411A** (CD keeps bit 7). Its registers read with the normal WAIT cycle, unlike the MTB411 of the 9314 (§11.1).
+  Status 0e idle, fa while it runs without a trigger.
+- **MCG426:** status 12 idle, so the base period is 250 ps (S2EDGE = 1); 1b while it runs.
+- **Overload word (0x3440_4000):** the high byte reads 80. The low byte is no status. It read ff, 60, 12, 0a, df
+  and 09 in one session, and it changes with the serial frames sent before the read (§11.4). It reads ff after
+  `_RESET`, which is where the firmware takes its "HSY fitted" bit 7 from.
+- **Acquisition of 10,000 samples per channel at 100 MS/s**, stopped by software after 50 ms, no trigger. The
+  sequence is docs/04 §6.
+
+  | Item | Value |
+  |---|---|
+  | ring the MAMs record into | 160 blocks of 64 samples |
+  | MTB411 PE / PO | 78 / 78 |
+  | MAM EA while running | counts round the ring (0x78, then 0x99) |
+  | stop block (EA) | 0x54, the same on all 16 paths |
+  | readout start block / samples skipped | 0x56 / 13 |
+  | MTC428 busy flag | clear at the first read after each command, and 2 ms after the count of 10,000 |
+  | MTC428 BUFF add after the transfer | 0x4E20 = 2 × 10,000 |
+  | buffer words changed | exactly 10,000 per channel, from word 0 |
+  | MAM EA after the transfer | 0x52 = 0x56 + (13 + 10,000) / 64, modulo the ring |
+
+- **Data:** the ADC code is in the high byte, signed (the MNX427 minimum and maximum only fit the data as
+  signed numbers). The low byte reads 00.
+  - Nothing sets up the front end or the digitizer trims yet, so there is no signal.
+  - Each channel shows its four interleaved ADCs at four fixed levels, for example channel A: 09 e8 fd ef, repeating
+    with ±1 count of noise.
+- **Software:** the run above was driven write by write from a host script (`tools/lc584_proto/`). `lc584_init()`
+  and `lc584_acq()` in `sw/model/lc584.c` send the same writes. Host tests `test_lc584_init` and `test_lc584_acq`
+  run them against a model of the chips in `sw/host/mock9304.c`. Shell: `lc584 init`, `lc584 acq [n] [dump]`.
+- **The C version on the instrument (firmware 1213-1359, the same day):**
+  - `lc584 init` passes after `_RESET`. MAM status reads 08 there (type bit set), and the overload word 80ff again.
+  - Records of 64, 1,000, 10,000, 40,000 and 100,000 samples. The last two need several transfer counts.
+  - Each time exactly N words change per channel: markers in the 16 words after the record stay.
+  - The MNX427 minimum and maximum equal those of the buffer contents on all four channels.
+  - The stop block differs from run to run (77, 97, 34, 127, 62, 154 of 160). The four ADC levels come out in the
+    same order every time, so the record always starts on the same ADC.
+  - Moving the trigger point by 1, 2 and 3 samples (skip 12, 11, 10 instead of 13) rotates that order by 1, 2 and
+    3 places. The skip count is exact to the sample.
+- **Open:** the trigger. The front ends and the digitizer trims are in §11.4.
+
+### 11.4 Front ends, digitizer trims and the calibration square wave in the LC584 (2026-12-13)
+- **Result:** the internal calibration square wave shows in the records of all four channels.
+  - At 4.7 MHz and 100 MS/s: 100 to 120 counts peak to peak with flat tops. The four ADCs of a channel agree
+    within 1 to 3.5 counts on the top and on the base.
+  - Log: `tools/lc584_proto/stageC_2026-12-13.txt`. Chip notes: docs/chips/lc584/ (front_end, precision_dac,
+    ham435_digitizer, ad9850, calosc_beep).
+  - The four records, the first 1.3 µs of each:
+
+    ![The calibration square wave, 4.7 MHz, in all four records at 100 MS/s](img/lc584_cal_square_wave.png)
+- **Which frame reaches which record** (HSY path word EDEEF5F6, digitizerInSel 66):
+
+  | Front-end frame | Gain, offset DAC | Routing bit used | Record |
+  |---|---|---|---|
+  | 0 (0x3441_0000) | A/B (0x3441_B000) address 1, 2 | out0 | channel 1 |
+  | 1 (0x3441_1000) | A/B address 5, 6 | out2 | channel 3 |
+  | 2 (0x3441_2000) | C/D (0x3441_B400) address 1, 2 | out0 | channel 2 |
+  | 3 (0x3441_3000) | C/D address 5, 6 | out2 | channel 4 |
+
+  - Digitizer trim frame k (0x3440_8000 + k × 0x1000) belongs to record channel k + 1.
+  - The channel 1 BNC is on frame 0 (§11.5). The other three BNCs are open.
+- **Digitizer trims** (80 bits per channel: gain and offset of the four ADCs, 10 bits each):
+  - With every field at 0x200 the four ADC levels of a channel come together. Channel 1 went from 9, −24, −4, −17
+    to 1.1, 0.9, 1.5, 0.4.
+  - Offset: −31.3 counts at 0x000, +31.6 at 0x3FF, so 0.062 counts per step. The size fits the nominal curve of
+    docs/03 §1.1; the sign in the raw record is the opposite.
+  - Gain: ×0.84 at 0x000, ×0.91 at 0x100, ×1.11 at 0x300, ×1.21 at 0x3FF, measured on a level of −16 counts.
+  - The fields a, b, c, d move sample 3, 0, 1, 2 of every four in an `lc584 acq` record. So the ADCs sample in
+    the order a, b, c, d.
+  - Delays: all 16 set to 90, the nominal middle. No effect is visible at 100 MS/s.
+- **Front-end word** (24 bits; bit map in front_end.md §3.1):
+  - After `_RESET` the latches hold 0 and the hybrid outputs are off: the offset DAC doesn't reach the record.
+  - Normal word: 0x107600 (frames 0, 2) and 0x407600 (frames 1, 3): 1 MΩ path, DC, ÷1, ×1, full bandwidth.
+  - Calibration position: 0x107402 / 0x407402 (amplifier clamped, 1 MΩ path bit off). The relay order of
+    front_end.md §3.2 was used both ways on all four, with no fault.
+  - The 50 Ω bit (ctrl8) was never set. It stays off until an overload watch runs.
+- **Front-end DACs:**
+  - Offset: −0.0228 counts per step in the normal position and +0.0227 in the calibration position. The sign
+    changes with the position.
+  - Gain: a higher code gives more gain. The calibrator pedestal (below) was 34 counts at code 0x0000, 45 at
+    0x1000, 75 at 0x1800 and 128 at 0x2000.
+  - Init values: gain 0x1000, offset 0x1FFF.
+- **Calibration signal:**
+  - CALOSC_BEEP (0x2346_0000) bit 4 switches it on. Every record then rises by 36 to 45 counts, with no edges.
+  - The source of the edges is the AD9850 DDS at 0x3441_BC00. It holds no frequency after `_RESET`.
+  - After the load of the tuning word for 1 MHz the rising edges are exactly 100.000 samples apart.
+  - The signal is AC-coupled with a time constant of about 0.9 µs. The tops droop at 1 MHz and are flat from
+    about 5 MHz. The original firmware runs it at 31.25 MHz (ad9850.md §5); that works too.
+  - It reaches the ADCs in every relay state: the 1 MΩ attenuator (÷1, ÷10, ÷100) and AC or DC coupling change
+    nothing. With the 1 MΩ path bit off it is about 6 % larger. With the front-end outputs off it is gone.
+  - So it enters inside the front end, after the input relays. The exact point is open.
+  - The other bits of the latch (7..5, 3, 1), the MTB411 DV divider and DAC E addresses 1 and 2 don't change the
+    records. Bit 0 (power shut-down) was never written.
+- **DDS load** (three write frames, as the firmware does it):
+  1. 1 bit of 0, strobe before and after;
+  2. 8 bits of 0, strobe after;
+  3. 40 bits: the tuning word with bit 0 first, then a zero control byte; strobe after and end of frame.
+  - Tuning word = (2³² − 1) × f / 125 MHz, rounded down: 0x020C49BA for 1 MHz, 0x09A02752 for 4.7 MHz,
+    0x3FFFFFFF for 31.25 MHz.
+- **Centring:** in the calibration position the offset DACs that centre the square wave were 0x14E5, 0x10AE, 0x136F
+  and 0x1604 (frames 0 to 3).
+
+  | Record | Front-end frame | Top | Base | Peak to peak |
+  |---|---|---|---|---|
+  | channel 1 | 0 | 56.4 | −63.8 | 120.2 |
+  | channel 2 | 2 | 45.0 | −54.9 | 99.9 |
+  | channel 3 | 1 | 50.0 | −54.2 | 104.3 |
+  | channel 4 | 3 | 47.0 | −62.7 | 109.6 |
+
+  - With no signal and all trims at the init values the records sit at −5.8, 0.4, 17.7 and −12.4 counts.
+- **Firmware 1213-1359 can't address 0x3441_B400, B800 and BC00:** its serial routine latched BA16..12 only. The
+  prototype sends those frames bit by bit through `ad ctrl` (`ser_raw()` in `tools/lc584_proto/lc.py`). Fixed in
+  `sw/bus/bus.c` (BA16..10), in firmware from 1213-1458 (§11.5).
+- **Software** (`sw/model/lc584.c`; on the adapter as firmware 1213-1458, §11.5, and 1213-1523, §11.6):
+  - `lc584_init()` now ends with: calibrator off, trims 0x200, delays 90, gain 0x1000, offset 0x1FFF, normal words.
+  - `lc584_fe_set()` writes a front-end word with the relay order; it refuses the 50 Ω bit.
+  - `lc584_dac()`, `lc584_di_trim()`, `lc584_di_delay()`.
+  - `lc584_calosc()` refuses bit 0. `lc584_nco_load()`; `lc584_cal(hz)` sets bit 4 and loads the DDS, 0 = off
+    (the order: §11.5).
+  - Shell:
+
+    | Command | Action |
+    |---|---|
+    | `lc584 cal <Hz>` or `off` | square wave on at that frequency (up to 31,250,000), or off |
+    | `lc584 calosc <byte>` | the calibrator latch |
+    | `lc584 fe` | print the four words and the latch |
+    | `lc584 fe <0..3> normal`, `cal` or `<hex word>` | set one front end |
+    | `lc584 gain <0..3> <code>`, `lc584 offset <0..3> <code>` | front-end DACs |
+    | `lc584 dac <0..2> <1..8> <code>` | any DAC channel: 0 = A/B, 1 = C/D, 2 = E |
+    | `lc584 trim <1..4> <gain> <offset>` | digitizer trims of one channel (or eight codes) |
+    | `lc584 delay <1..4> <0..3> <byte>` | one digitizer delay |
+
+  - Host tests: `test_lc584_init` checks the end state; `test_lc584_cal` checks the frame sequences, the DDS load
+    and the refusals, against models of the DDS, the DACs and the latch in `sw/host/mock9304.c`.
+- **Open:**
+  - the BNCs of the four channels (found since: §11.5 to §11.8);
+  - the bandwidth limit with a fast edge;
+  - the trigger, other sample rates and interleaving;
+  - the overload inputs: OVFEOR reads all ones.
+
+### 11.5 Firmware 1213-1458 and a signal on the channel 1 BNC of the LC584 (2026-12-13)
+- **Firmware 1213-1458** (the software of §11.4) runs on the adapter. `lc584 init` passes.
+  - The serial address fix works. `lc584 offset <k> 1bff` moves one record and leaves the others:
+
+    | Front end k | DAC | Record that moves | By (counts) |
+    |---|---|---|---|
+    | 2 | C/D (0x3441_B400) | channel 2 | +19.3 |
+    | 3 | C/D | channel 4 | +21.5 |
+    | 1 | A/B | channel 3 | +19.9 |
+
+  - `lc584 trim 2 200 180` moves record channel 2 by −7.8 counts. `lc584 delay` returns without error.
+  - `lc584 fe 0 cal` and `lc584 fe 0 normal` run the relay order; the levels come back.
+  - Not sent to the instrument: a calibrator byte with bit 0, and a front-end word with the 50 Ω bit. The host
+    tests cover both refusals.
+- **Signal:** a square wave of about 3 V and 1 kHz from a generator on the channel 1 BNC. Gain DAC 0x1000, offset
+  DAC 0x1FFF, 100 MS/s.
+- **Result: the channel 1 BNC is on front-end frame 0 and record channel 1, and the normal word connects it.**
+  Records 2 to 4 don't change.
+
+  | Word, frame 0 | Setting | Low | High | Step (counts) |
+  |---|---|---|---|---|
+  | 0x107600 | ÷1, DC | −6 | over range (+127) | – |
+  | 0x107E00 | ÷10, DC | −5.81 | 101.69 | 107.50 |
+  | 0x106E00 | ÷100, DC | −5.72 | 5.08 | 10.80 |
+  | 0x146E00 | ÷100, ×2 | −11.75 | 10.59 | 22.35 |
+  | 0x186E00 | ÷100, ×5 | −38.85 | 17.47 | 56.32 |
+  | 0x107A00 | ÷10, AC | −59.62 | 48.29 | 107.91 |
+
+  - Attenuator ÷10 to ÷100: 9.95. Gain steps: ×2 gives 2.07, ×5 gives 5.21.
+  - Sensitivity at ÷1, ×1: about 2.8 mV per count, if the source gives 3.0 V. (About 3.0 to 3.3 mV with the
+    scale of §11.8.)
+  - Gain DAC at ÷100: 8.23, 10.79, 18.31 and 29.67 counts at codes 0x0800, 0x1000, 0x1800 and 0x2000.
+  - AC coupling centres the square wave on the idle level (mean −5.74).
+  - Offset DAC 0x2833 at ÷10: low −53.62, high 53.92. That is −0.0228 counts per step, as at ÷1.
+  - Calibration position: the BNC signal is gone from the record. The normal word brings it back.
+  - A record of 100,000 samples reads in 0.7 s. Low time 500.73 µs; high for 49.92 % of the record.
+  - The 200 MHz and 25 MHz limits show no difference: the edges of this source take several µs.
+  - Details: front_end.md §3.4, precision_dac.md §6.
+- **The DDS needs calibrator bit 4 before its word.** `lc584 cal` of 1213-1458 loads the word first and sets the
+  bit after it. After a pause with the bit clear the records then show the DC level and no edges.
+
+  | Test | Records |
+  |---|---|
+  | bit clear for 0.1 s or 0.2 s, set again, no new load | square wave (3 of 3 each) |
+  | bit clear for 0.3 s | square wave in 1 of 3 |
+  | bit clear for 0.5 s to 20 s | DC level only |
+  | bit clear for 5 s, word loaded, bit set | DC level only |
+  | bit clear for 3 s, bit set, word loaded 0.4 ms to 300 ms later | square wave (3 of 3 each) |
+
+  - So the DDS loses its word about 0.3 s after the bit is cleared, and takes no word while it is in that state.
+  - An acquisition, a front-end frame or a register read with the bit clear has no part in it.
+  - What the bit switches at the DDS is open (calosc_beep.md §5).
+  - Fixed in `lc584_cal()`: bit 4, 10 ms wait if it was clear, then the word. The mock's DDS takes nothing with
+    the bit clear, so the host tests fail with the old order. On the adapter as firmware 1213-1523 (§11.6).
+  - With 1213-1458: `lc584 calosc 10` first, then `lc584 cal <Hz>`.
+- **Left on the instrument:** front end 0 at ÷10 DC (0x107E00), because 3 V is over range at ÷1; the other three
+  at the normal word; calibrator off.
+- **Open:** the bandwidth limit with a fast edge (the other BNCs: §11.6 to §11.8);
+  calibrated gain and offset.
+
+### 11.6 Firmware 1213-1523 and the CAL BNC on the channel 2 BNC of the LC584 (2026-12-13)
+- **Firmware 1213-1523** (the `lc584_cal()` order of §11.5) runs on the adapter. `lc584 init` passes.
+- **`lc584 cal` gives the square wave after a pause.** Front ends 1 and 3 in the normal position, no BNC signal:
+
+  | Step | Record 3 | Record 4 |
+  |---|---|---|
+  | first `lc584 cal 4700000` after `_RESET` | −20..127 | −58..118 |
+  | `lc584 cal off` | 14..21 | −17..−8 |
+  | off for 3 s, then `lc584 cal 10000000` | 0..115 | −26..83 |
+  | off for 10 s, then `lc584 cal 4700000` | −17..127 | −62..118 |
+
+- **Signal:** a cable from the CAL BNC to the channel 2 BNC. The 3 V square wave stays on channel 1.
+- **Result: the channel 2 BNC is on front-end frame 1.** Its samples are in the buffer at 0x2900_0000, which our
+  software calls record channel 3 (§11.4). Record channel 2 shows nothing.
+  - So frames 0 and 1 are the BNCs of channels 1 and 2. Frame 2 is channel 3 (§11.7) and frame 3 is
+    channel 4 (§11.8).
+  - The record numbers 2 and 3 of our software are swapped against the BNC numbers (channel 3: §11.7).
+- **The CAL BNC square wave comes from the MTB411 divider DV (+0x2C), not from the DDS.** Calibrator latch 0x00,
+  amplitude code 0x3FFF, front end 1 at ÷10 (0x407E00), records of 100,000 samples at 100 MS/s:
+
+  | DV | Period, samples | Frequency |
+  |---|---|---|
+  | 0x3E | one edge in the record | 500 Hz [inferred] |
+  | 0x3A | 100,000 | 1 kHz |
+  | 0x38 | 50,000 | 2 kHz |
+  | 0x2E | 20,000 | 5 kHz |
+  | 0x2A | 10,000 | 10 kHz |
+  | 0x28 | 5,000 | 20 kHz |
+  | 0x1E | 2,000 | 50 kHz |
+  | 0x1A | 1,000 | 100 kHz |
+  | 0x18 | 500 | 200 kHz |
+  | 0x0E | 200 | 500 kHz |
+  | 0x0A | 100 | 1 MHz |
+  | 0x08 | 50 | 2 MHz |
+  | 0x00 | 12.5 | 8 MHz |
+
+  - Every period is a whole number of samples (12.5 at DV = 0).
+  - **The square wave is locked to the sample clock.** Ten records each at 8 MHz and at 2 MHz: in 15 of the 20
+    the phase of the square wave falls on one point of the sample grid, within 1.5°. A free source would give
+    any phase. Inside one record the phase moves by less than 0.5°.
+  - Which clock DV divides is open. The 9374 manual gives BCK, the 16 MHz bus clock; here BCK comes from X1 on
+    the adapter. DV = 0 would be BCK ÷ 2. But then the sample clock would be locked to BCK as well.
+  - High for 50.00 % of the record. The step is 32 counts at every code (30 at 8 MHz).
+  - `lc584 init` writes DV = 0, so the BNC gives 8 MHz after it. At 100 MS/s an alias of a higher frequency is
+    not ruled out for this one code.
+  - Bit 4 of the latch and the DDS are not needed.
+- **Modes** (latch bits 7..5), with DV 0x3A and amplitude code 0x3FFF, bit 4 clear:
+
+  | Code | Latch | Name in the firmware | At the BNC |
+  |---|---|---|---|
+  | 0 | 0x00 | square wave | 1 kHz square wave, low 17.7, high 49.7 counts |
+  | 1 | 0x20 | 25 ns pulse | one pulse in the 1 ms record, 3 samples wide, up to the high level |
+  | 2 | 0x40 | trigger out | low level (no trigger runs) |
+  | 3 | 0x60 | ground level | low level |
+  | 4 | 0x80 | vcc level | high level |
+  | 5 | 0xA0 | test trigger | high level |
+  | 6 | 0xC0 | trigger enable | high level |
+
+  - The low level is the idle level of the record: 0 V.
+- **Amplitude: DAC E address 1** (`lc584 dac 2 1 <code>`). High level above the low level, front end 1 at ÷10:
+
+  | Code | 0x0000 to 0x2000 | 0x2400 | 0x2800 | 0x2C00 | 0x3000 | 0x3800 | 0x3FFF |
+  |---|---|---|---|---|---|---|---|
+  | Counts | 0 | 3.80 | 7.88 | 11.81 | 15.98 | 23.75 | 31.92 |
+
+  - 0.0039 counts per step above 0x2000. Codes below 0x2000 give no negative level.
+  - The square wave and the "vcc level" have the same high level.
+  - 0x3FFF is about 0.89 V into 1 MΩ, with the sensitivity of channel 1 (27.9 mV per count at ÷10, §11.5).
+    The firmware's nominal value is +1 V. The user's second scope gives 1.00 V; the scale was 12 % off (§11.8).
+  - After `_RESET` and `lc584 init` the BNC stays at 0 V in every mode: nothing writes this DAC.
+  - So the frames to DAC E arrive. Address 2 at 0x0000, 0x2000 and 0x3FFF changes no record.
+- **With bit 4 set and the DDS not loaded** the BNC signals shrink in the records:
+
+  | Record | Bit 4 clear: low, high | Bit 4 set: low, high |
+  |---|---|---|
+  | channel 1 (3 V square wave, ÷10) | −5.6, 101.3 | 38.2, 102.1 |
+  | channel 3 (CAL BNC, ÷10) | 17.7, 49.7 | 55.9, 69.3 |
+
+  - The low levels rise by about 40 counts, as every idle level does (§11.4). The high levels rise less.
+  - The cause is open. A BNC signal should be measured with the calibrator off.
+- **Left on the instrument:** the CAL BNC gives a 1 kHz square wave of about 0.9 V (latch 0x00, DV 0x3A, DAC E
+  address 1 = 0x3FFF, address 2 = 0x2000). Front ends 0, 1 and 2 at ÷10 DC, front end 3 at the normal word.
+- **Open:** the record numbers in the software (channels 3 and 4: §11.7, §11.8); the clock that DV
+  divides; a CAL BNC command in the firmware; the trigger modes of the BNC; the bandwidth limit, now with the
+  25 ns pulse.
+
+### 11.7 The CAL BNC on the channel 3 BNC, and the ripple on its signal (2026-12-13)
+
+- **Signal:** the same cable, moved from the channel 2 BNC to the channel 3 BNC. CAL BNC as §11.6 left it: 1 kHz
+  square wave, amplitude code 0x3FFF. 100000-sample records at 100 MS/s.
+- **Result: the channel 3 BNC is on front-end frame 2. Its samples are in record channel 2.**
+  - Record channel 2, front end 2 at ÷10: low 0.45, high 31.13, step 30.68 counts, high for 50.00 %.
+  - Record channel 3 (the channel 2 BNC, now open): 16.8 to 18.4, no signal.
+  - So frames 0, 1 and 2 are the BNCs of channels 1, 2 and 3, and the record numbers 2 and 3 of our software
+    are swapped against the BNC numbers. Frame 3 is channel 4 (§11.8).
+- **The level:** 30.68 counts on frame 2, 31.92 on frame 1 (§11.6), with both gain DACs at 0x1000.
+  - With 27.9 mV per count (§11.5) that is 0.86 V and 0.89 V. This scale assumes that the source on channel 1
+    gives 3.0 V. With 3.3 V the two values are 0.94 V and 0.98 V.
+  - The user's second scope gives 1.00 V for this level. §11.8 has the scale that follows from it.
+  - Nothing calibrates the gains or the amplitude DAC yet.
+- **The edge:** the level is 0.88 counts above its final value 40 to 200 ns after the rising edge, 0.38 counts
+  from 0.2 to 1 µs, and within 0.1 count after that.
+- **A raw record looks rough, with or without a signal:**
+
+  | Record | rms, level of each ADC taken out | Raw rms | Raw peak to peak | Levels of the four ADCs |
+  |---|---|---|---|---|
+  | channel 2, high level, ÷10 | 0.96 | 1.22 | 10 | 31.85, 31.29, 31.38, 29.87 |
+  | channel 2, low level, ÷10 | 0.96 | 1.30 | 9 | 1.67, 0.35, 0.31, −0.77 |
+  | channel 3, no signal, ÷10 | 0.85 | | 7 | |
+  | channel 4, no signal, ÷1 | 0.88 | | 9 | |
+
+  - The noise is about 1 count rms in every record. The four ADCs of a channel differ by 2 to 2.4 counts: the
+    digitizer trims are at mid-scale (§11.4).
+  - At ÷10 one count is about 28 mV. So a 0.9 V step shows a band about 170 mV wide (6 counts hold 99 % of the
+    samples). This is the digitizer, not the signal.
+- **Ripple on the CAL line: about 2.3 mV peak to peak at 32.06 kHz.** Front end 2 at ÷1 AC (0x107200, about
+  2.8 mV per count), steady levels of the BNC (codes 3 and 4 of §11.6), spectra of 6 to 12 records averaged:
+
+  | Line | 32 kHz | 64 kHz | 96 kHz | 128 kHz | 160 kHz | 192 kHz | 12.0 MHz | 40.0 MHz |
+  |---|---|---|---|---|---|---|---|---|
+  | Counts peak to peak | 0.44 | 0.27 | 0.17 | 0.11 | 0.07 | 0.05 | 0.19 | 0.10 |
+
+  - One period of 32 kHz, averaged over a record: 0.81 counts peak to peak. The same figure for an open channel
+    is 0.20 (noise).
+  - **The same at every level:** high level with codes 0x3FFF, 0x3000 and 0x2000, and ground level. So it does
+    not come from the amplitude DAC or its reference.
+  - The same with DV = 0x3A, 0x2A and 0x00, and with DC coupling.
+  - **Only in the channel with the cable:** the open channels 2 and 4 at ÷1 AC, in the same records, have 0.02
+    counts at 32 kHz.
+  - **The frequency is 32 000 Hz + 52 to 65 Hz** in four runs (from the phase step inside the records, the same
+    from the fourth harmonic). 100 MHz ÷ 3125 would give 0 ± 5 Hz. So the line is not derived from the sample
+    clock.
+  - Nothing at the mains rate: the means of 12 records spread by 0.06 to 0.09 counts (below 0.3 mV).
+  - **Shape** (12 harmonics fitted to one record): a pulse once per 31.2 µs. It rises in 2 to 5 µs (10 to
+    90 %), falls back in about 10 µs and stays flat for the rest of the period. About 2 mV peak to peak.
+  - **Another scope on the CAL signal shows more** (the user's reading): about 40 mV, period about 33 µs,
+    triangular, with a rising front of 3 to 5 µs. So it is the same waveform, 20 times larger than at the
+    channel 3 input. Most of it is then not between the centre pin and the shell of the BNC, but between the
+    grounds of the two instruments or picked up by the probe [inferred]. Test: the probe tip on its own ground
+    clip at the BNC shell.
+  - The user checked it: the 40 mV was grounding noise of that measurement.
+  - **Source: the colour CRT of the LC584** (the user, later the same day). With the CRT disabled the second
+    scope shows no ripple at all on the CAL signal. So the 32 kHz is noise of the line deflection and the
+    high-voltage circuit of the display, not of a supply regulator.
+  - The 2 mV in our record follows the cable (§11.8).
+  - **Our record with the CRT disabled: the line is gone** [measured]. Cable on the channel 2 BNC, front end 1
+    at ÷1 AC, ground level (8 records) and high level (6 records) of the BNC:
+    - 0.01 to 0.02 counts peak to peak at 32, 64, 96 and 128 kHz, the same as in the open channels. That is
+      below 0.06 mV. Before: 0.44, 0.27, 0.17, 0.11 on the channel 3 BNC, 0.18, 0.19, 0.17, 0.16 on channel 4.
+    - One period of 32 kHz, averaged: 0.19 counts, as in the open channels (0.20 and 0.22). Before: 0.81.
+    - The lines at 12.0 and 40.0 MHz are still in the cable channel: 0.08 and 0.05 counts (0.19 and 0.10 before,
+      on the channel 3 BNC). So they do not come from the CRT [inferred].
+    - The channel 2 BNC was not measured with the CRT on. The comparison is with the two other inputs.
+- **Left on the instrument:** as §11.6, with the cable on the channel 3 BNC.
+- **Open:** the BNC of channel 4 (found in §11.8); the digitizer trims of each ADC, which would
+  take the four-ADC pattern out; a finer range for the CAL signal (÷10 with ×5 and an offset).
+
+### 11.8 The CAL BNC on the channel 4 BNC, and the volt scale from its 1.00 V (2026-12-13)
+
+- **From the user's second scope:** the CAL signal is 1.00 V. The 40 mV ripple of §11.7 was grounding noise of
+  that measurement; its source is the CRT (§11.7).
+  - A later reading on a 12-bit scope: 0.998 to 1.002 V (the user). So the level at code 0x3FFF is 1.000 V
+    within 0.2 %.
+- **Signal:** the same cable, moved to the channel 4 BNC. CAL BNC unchanged: 1 kHz square wave, code 0x3FFF.
+- **Result: the channel 4 BNC is on front-end frame 3. Its samples are in record channel 4.** Front end 3 at ÷10
+  (0x407E00): low −12.44, high 21.21, step 33.65 counts (33.64 to 33.65 in three records), high for 50.00 %.
+  At ÷1 the record goes over range (−20 to 127).
+- **All four BNCs are found:**
+
+  | BNC | Front-end frame | Record channel of our software | Buffer | Seen in |
+  |---|---|---|---|---|
+  | 1 | 0 | 1 | 0x2800_0000 | §11.5 |
+  | 2 | 1 | 3 | 0x2900_0000 | §11.6 |
+  | 3 | 2 | 2 | 0x2880_0000 | §11.7 |
+  | 4 | 3 | 4 | 0x2980_0000 | here |
+
+- **Volt scale at ÷10, ×1, gain DAC 0x1000**, from the 1.00 V of the CAL signal:
+
+  | BNC | Counts for 1.00 V | mV per count |
+  |---|---|---|
+  | 2 | 31.92 | 31.3 |
+  | 3 | 30.68 | 32.6 |
+  | 4 | 33.65 | 29.7 |
+
+  - The three channels differ by up to 10 %: nothing calibrates the gains yet.
+  - This replaces the 27.9 mV per count of §11.5, which assumed 3.0 V for the source on channel 1. That source
+    gives 107.4 counts, so it is 3.2 to 3.5 V with the scales above. Channel 1 has no scale of its own yet.
+  - At ÷1 one count is then about 3.0 to 3.3 mV [inferred from the ÷10 step]. The millivolt figures of §11.7
+    used 2.8 and are 6 to 16 % low.
+  - Amplitude DAC (DAC E address 1): 0 V at 0x2000, 1.00 V at 0x3FFF, so 0.122 mV per step. That is the
+    nominal value of the firmware.
+- **The 32 kHz line follows the cable.** Ground level on the BNC, front ends 2 and 3 at ÷1 AC, 8 records:
+
+  | Record | 32 kHz | 64 kHz | 96 kHz | 128 kHz |
+  |---|---|---|---|---|
+  | channel 4 (has the cable now) | 0.18 | 0.19 | 0.17 | 0.16 |
+  | channel 2 (had it in §11.7, open now) | 0.01 | 0.02 | 0.01 | 0.01 |
+
+  - Counts peak to peak; each line is about 0.5 mV. Smaller at 32 kHz than in §11.7 (0.44), with flatter
+    harmonics. It fits a ground noise that depends on what is connected.
+- **Left on the instrument:** the CAL BNC gives the 1 kHz square wave of 1.00 V (latch 0x00, DV 0x3A, DAC E
+  address 1 = 0x3FFF). All four front ends at ÷10 DC. The cable is on the channel 4 BNC.
+- **Open:** the record numbers in the software (2 and 3 are crossed against the BNCs: §11.9); the scale of channel 1
+  (the CAL cable on its BNC would give it); gain calibration with the CAL signal; the digitizer trims of each
+  ADC; a CAL BNC command in the firmware.
+
+### 11.9 Two channels and one channel: the routing of the switchyard (2026-12-13)
+
+- **The user's explanation of the crossed records:** in the two-channel mode the memory of two adjacent buffers is
+  combined for one input, and the channel 1 and 2 BNCs are the inputs that keep the first buffer of each pair.
+- **Test:** the square wave on the channel 1 BNC, the CAL BNC at 10 kHz on the channel 4 BNC. Path word, select
+  value and front-end outputs from the firmware tables. Table and model: docs/chips/lc584/hsy425_inputsel.md §2.5.
+- **Result: an input fills two adjacent buffers with a two-channel path word, and all four with a one-channel
+  word.**
+
+  | Path word | Select | Record 1 | Record 2 | Record 3 | Record 4 |
+  |---|---|---|---|---|---|
+  | 0xEDEEF5F6 (four channels) | 0x66 | BNC 1 | BNC 3 | BNC 2 | BNC 4 |
+  | 0xE5FFFFE6 (channels 1 and 4) | 0x5A | BNC 1 | BNC 1 | BNC 4 | BNC 4 |
+  | 0xFFFFE6E6 (channel 1 alone) | 0xAA | BNC 1 | BNC 1 | BNC 1 | BNC 1 |
+  | 0xE5E5FFFF (channel 4 alone) | 0x55 | BNC 4 | BNC 4 | BNC 4 | BNC 4 |
+
+  - The path word does it. The select value alone, or both outputs of a front end, change nothing.
+  - The records of one input have their edges on the same sample ±1: no interleave clock was set.
+- **The four digitizers have the same gain within 0.6 %** on the same input. So the 10 % between the volt scales
+  of §11.8 comes from the front ends.
+- **So records 2 and 3 are not misnumbered.** The buffer order is that of the hardware. Which BNC a buffer holds
+  depends on the channel mode; 1, 3, 2, 4 is the four-channel case.
+- **Left on the instrument:** as §11.8 (four channels, CAL BNC back at 1 kHz).
+- **Open:** the two-channel modes with a signal on the BNC of channel 2 or 3; the interleave clock (MCG ENPP)
+  for 200 MS/s and more on a pair (both in §11.10); a channel-mode setting in the firmware.
+
+### 11.10 The interleave clock: one input on two and on four digitizers (2026-12-13)
+
+- **Set-up:** the square wave stays on the channel 1 BNC. The user moved the CAL BNC cable to the channel 2 BNC.
+  All front ends ÷10 DC, calibrator latch 00, firmware 1213-1523 (no new build).
+  - MCG CS is written from the host: 0x04, 0x14, 0x24 for ENPP 0, 1, 2. It reads back. `lc584 acq` does not
+    write CS, so the value stays in force.
+  - `lc584 acq` sets the divider code 0x72 (N = 40). For 0x30 (N = 20) and 0xEF (N = 10) the host ran the same
+    register sequence itself. At N = 40 both ways give the same records.
+  - The time between records comes from the phase of the 8 MHz line of the CAL BNC (DV = 0), three records for
+    each case, and from the edges of its 10 kHz square wave.
+- **Two more routings of the switchyard are measured** (model: docs/chips/lc584/hsy425_inputsel.md §2.5):
+  - A+B (path word 0xFFFFE5E6, select 0xAA, front-end outputs 1, 2, 0, 0): the channel 1 BNC is in records 1
+    and 2, the channel 2 BNC in records 3 and 4, as the model gave;
+  - B alone (0xFFFFE5E5, 0xAA, outputs 0, 3, 0, 0): the channel 2 BNC is in all four records. Its 1.00 V step
+    is 31.7, 31.5, 31.8, 31.3 counts there.
+- **Result: ENPP hands the MCG clock round the digitizers.** The clock period is T0·N, with T0 = 250 ps. With
+  ENPP 0 every digitizer samples on every clock, with ENPP 1 on every second clock, with ENPP 2 on every fourth.
+  The digitizers take turns, so an input that is on two or on four of them is still sampled once per clock.
+
+  | ENPP | N | Rate of a record | Record 2 | Record 3 | Record 4 | Rate of the input |
+  |---|---|---|---|---|---|---|
+  | 0 | 40 | 100 MS/s | −0.06 ns | +0.04 ns | −0.05 ns | 100 MS/s |
+  | 0 | 10 | 400 MS/s | −0.05 ns | +0.03 ns | −0.04 ns | 400 MS/s |
+  | 1 | 40 | 50 MS/s | −10.13 ns | +0.06 ns | −10.09 ns | 100 MS/s |
+  | 1 | 20 | 100 MS/s | −5.02 ns | +0.01 ns | −5.01 ns | 200 MS/s |
+  | 2 | 40 | 25 MS/s | −20.06 ns | +9.89 ns | −10.09 ns | 100 MS/s |
+  | 2 | 20 | 50 MS/s | −9.93 ns | +5.05 ns | −5.02 ns | 200 MS/s |
+  | 2 | 10 | 100 MS/s | −5.04 ns | +2.21 ns | −2.78 ns | 400 MS/s |
+
+  - The record columns give when a record takes the sample of one index, against record 1. Minus is earlier.
+    B alone, mean of three records (two in the second row).
+  - **ENPP 1:** records 1 and 3 sample together. Records 2 and 4 sample together too, one clock before them. So
+    each pair of a two-channel mode (1+2, 3+4) has one digitizer of each phase.
+  - **ENPP 2:** four phases, one clock apart. At one index the order is record 2, 4, 1, 3. Round the cycle this
+    is 1, 3, 2, 4: the order of the BNCs in the four-channel mode.
+  - The 10 kHz edges give the same order: the sample on the edge has gone further in the later record.
+  - The steps are right within 0.5 ns, and single records scatter by up to 0.4 ns. The method may do that:
+    harmonics of the square wave fold onto the 8 MHz line, and only records of the same phase share the error
+    [open].
+  - **On the pair of the channel 1 BNC** (A+B, ENPP 1, N = 40) record 2 is 10.1 ± 0.7 ns before record 1. This
+    is a fit over 11 edges; the edge of that source is slow (1.8 µs).
+- **ENPP does not raise the rate of an input. The rate is that of the MCG clock in every mode.** It gives the
+  input two or four buffers, so two or four times the record length at the same rate. One digitizer took
+  400 MS/s alone here. The interleave gives a higher rate only above the 2 GS/s of one digitizer.
+  - This fits the firmware, which takes ENPP from the channel mode at every rate (docs/04 §3.1) [read].
+- **The acquisition runs unchanged with ENPP 1 and 2:** MCG status 0x1B while running, MTB status 0xFA, all 16
+  memory paths stop on the same block, and the transfer gives the full records.
+  - The block counts and the latency value 22 were those of ENPP 0. The firmware has other latency values for
+    the interleaved modes (docs/04 §2.1). The trigger position was not checked here [open].
+- **By-products for the CAL BNC** (docs/chips/lc584/mtb411.md §3.5):
+  - its frequency follows neither the divider nor ENPP: the 10 kHz half period is 2500, 5000 and 10000 samples
+    at 50, 100 and 200 MS/s. The counts are exact, so it stays locked to the sample clock;
+  - DV = 0 is 8.000 MHz: 25.0000 samples per period at 200 MS/s and 50.0000 at 400 MS/s. It is no alias.
+- **Left on the instrument:** four channels (0xEDEEF5F6, 0x66), CS 0x04, divider code 0x72, CAL BNC at 1 kHz.
+  The square wave is in record 1, the CAL BNC (on the channel 2 BNC) in record 3.
+- **Open:** B+C; one record from the buffers of an input, with settings for channel mode, rate and ENPP in the
+  firmware (a new build); the firmware's latency values and the trigger position with ENPP 1 and 2; rates above
+  400 MS/s, where the delay trims of the ADCs will count (done: §11.11); the 8 GS/s case
+  (docs/chips/lc584/mcg426.md §6).
+
+### 11.11 2 GS/s on four channels (2026-12-13)
+
+- **Set-up:** four channels (path word 0xEDEEF5F6, select 0x66), MCG CS 0x04 (ENPP 0), all front ends ÷10 DC.
+  Digitizer trims 0x200 and delays 90, as `lc584 init` leaves them. Firmware 1213-1523 (no new build).
+  - The square wave stays on the channel 1 BNC (record 1), the CAL BNC on the channel 2 BNC (record 3). The
+    channel 3 and 4 BNCs are open.
+  - The host ran the register sequence of `lc584 acq` and changed one value in it: the divider code in MCG FD.
+    The block counts, the latency value 22 and the stop by hand after 50 ms stayed. MTB FD was not written; the
+    firmware uses it for the slow rates only (docs/chips/lc584/mcg426.md §3.4).
+  - Records of 20,000 samples, and of 40,000 at 2 GS/s.
+- **Result: every divider down to N = 2 works. Each of the four digitizers then runs at 2 GS/s**, the rate the
+  front panel names for four channels.
+
+  | N | FD code | Rate of a digitizer | Samples per 8 MHz period | Amplitude of the line, counts |
+  |---|---|---|---|---|
+  | 40 | 0x72 | 100 MS/s | 12.5000 | 19.79, 19.84 |
+  | 10 | 0xEF | 400 MS/s | 50.0000 | 19.72, 19.74 |
+  | 8 | 0x6C | 500 MS/s | 62.4999, 62.5002 | 19.76 |
+  | 5 | 0x6D | 800 MS/s | 100.0003, 99.9999 | 19.73, 19.72 |
+  | 4 | 0x6A | 1 GS/s | 125.0004, 125.0000 | 19.77 |
+  | 2 | 0x28 | 2 GS/s | 249.9997 to 250.0014 (four records) | 19.69 to 19.72 |
+
+  - The line is the CAL BNC at DV = 0 in record 3: 8.000 MHz, locked to the sample clock (§11.10). Its period
+    comes from the drift of its phase along the record. All 13 records are within 6 ppm of 500 / N samples.
+  - While running, MCG ST and CS read 0x1B and 0x04 and the MTB status 0xFA at every rate. All 16 memory paths
+    stop on the same block. The transfer through MTC428 and MNX427 gives the full records. 23 acquisitions with
+    the host sequence, 13 of them at 2 GS/s, without a fault.
+  - **The gain does not change with the rate:** the amplitude of the line stays within 0.8 %.
+  - **Nor does the noise:** 0.85 to 0.98 counts rms in the records without a line, at every rate, once the
+    levels of the four ADCs are taken out.
+- **The four ADCs of a digitizer get an alternating offset at 2 GS/s.** Level of sample 0, 1, 2, 3 of every
+  four against the mean of the record, counts:
+
+  | Record | 100 MS/s | 2 GS/s | 2 GS/s less 100 MS/s |
+  |---|---|---|---|
+  | 1 | +0.04 +0.02 +0.48 −0.53 | +1.37 −1.46 +1.89 −1.80 | +1.33 −1.48 +1.41 −1.27 |
+  | 2 | +1.27 −0.05 −0.05 −1.17 | −0.01 +1.08 −1.30 +0.23 | −1.28 +1.13 −1.25 +1.40 |
+  | 3 | −0.91 −0.19 +0.39 +0.71 | +0.54 −1.73 +1.83 −0.65 | +1.45 −1.54 +1.44 −1.36 |
+  | 4 | −0.90 −0.67 +1.77 −0.20 | −2.16 +0.41 +0.59 +1.16 | −1.26 +1.08 −1.18 +1.36 |
+
+  - Up to 1 GS/s the levels stay as at 100 MS/s within 0.3 counts. In record 1 the alternating part is 0.07,
+    0.13, 0.18 and 0.22 counts at 400, 500 and 800 MS/s and 1 GS/s. At 2 GS/s it is 1.1 to 1.5 counts in every
+    record.
+  - Its sign is one way in records 1 and 3 and the other way in records 2 and 4. These are the two pairs of
+    the interleave clock (§11.10). The cause is [open].
+  - It is the same with the front ends in the calibration position (fit below), so it comes from the
+    digitizers.
+  - So the offset fields of the trims (docs/chips/lc584/ham435_digitizer.md §2) need their own values at
+    2 GS/s. The step of 0.062 counts is fine enough.
+- **The internal calibration square wave at 2 GS/s.** Front ends in the calibration position (offset DACs
+  0x14E5, 0x10AE, 0x136F, 0x1604, gain 0x1000), then `lc584 cal`.
+  - **Frequencies with a whole odd number of samples per period** put every point of the waveform on all
+    four ADCs in turn:
+
+    | Command | Tuning word | Samples per period at 2 GS/s |
+    |---|---|---|
+    | `lc584 cal 4705882` | 0x09A33CCA | 425 |
+    | `lc584 cal 30769231` | 0x3F03F046 | 65 (32.5 at 1 GS/s) |
+    | `lc584 cal 31250000` | 0x3FFFFFFF | 64: every point is on one ADC only |
+
+    The records give 424.9997, 65.0000 and 64.0000 samples, so the DDS clock is locked to the sample clock.
+  - **Step:** 119 to 120, 99.3 to 99.7, 103.7 to 104.3 and 109.3 to 109.7 counts in records 1 to 4. The
+    amplitude of the 4.7 MHz line is the same as at 100 MS/s within 0.3 %.
+  - **Edges:** the rising edge takes 0.55 to 0.93 ns (10 to 90 %), one to two samples. The falling edge takes
+    1.5 to 2.0 ns.
+  - **Each ADC against the mean waveform of its digitizer** (fit of offset, gain and delay; three records at
+    30.8 MHz):
+
+    | Record | Offset of sample 0, 1, 2, 3, counts | Later by, ps |
+    |---|---|---|
+    | 1 | +1.53 −1.52 +2.06 −2.07 | +11 −15 +10 −6 |
+    | 2 | +0.14 +0.95 −1.33 +0.25 | +21 −22 +27 −26 |
+    | 3 | +0.93 −1.80 +1.73 −0.86 | +29 −24 +19 −25 |
+    | 4 | −2.16 +0.42 +0.54 +1.20 | +38 −29 +23 −31 |
+
+    - The offsets agree with the table above within 0.4 counts. The gains agree within ±1.4 %.
+    - **Samples 0 and 2 are late and samples 1 and 3 early, by 10 to 40 ps**, in all four records. By the field
+      order of the trims these are ADCs b, d and c, a (the order was measured at 100 MS/s). The three records
+      agree within 10 ps, and the records at 4.7 MHz give the same within 10 ps.
+    - The fit is of first order (the slope of the mean waveform), and the edge is one to two samples long. So
+      the times are rough. At 1 GS/s the same fit gives ±20 to ±65 ps from one record [open].
+    - The delay DACs reach −150 to +300 ps, so they can take this out. They were not moved here.
+- **The internal square wave reaches the four records at different times.** Edge at half level against
+  record 1, at 30.8 MHz and 2 GS/s:
+
+  | Edge | Record 2 (frame 2) | Record 3 (frame 1) | Record 4 (frame 3) |
+  |---|---|---|---|
+  | Rising | −0.78 ns | −0.44 ns | −1.25 ns |
+  | Falling | −0.73 ns | −0.47 ns | −1.11 ns |
+
+  - Minus is earlier. At 4.7 and 31.25 MHz and at 1 GS/s the values are the same within 0.15 ns.
+  - In the order of the front ends: frame 3 first, then frames 2, 1 and 0, about 0.4 ns apart.
+  - The four digitizers sample together within 0.1 ns (§11.10, ENPP 0). So the difference is on the way of the
+    signal, probably the run of the calibration line along the front ends [inferred].
+  - It does not disturb the trim of the four ADCs of one digitizer. For the time between channels the signal
+    needs these values as a correction.
+- **The CAL BNC has a slow edge.** At 2 GS/s its 8 MHz square wave rises in about 7.8 ns and falls in about
+  6.0 ns (10 to 90 %, with the cable and the ÷10 front end). For a fast edge the internal square wave is the
+  one to use.
+- **Left on the instrument:** as before the test. Four channels, CS 0x04, divider code 0x72, front ends ÷10 DC
+  (offset DACs 0x1FFF, gain 0x1000), calibrator off, CAL BNC at 1 kHz and 1.00 V.
+- **Open:** offset, gain and delay trims of the 16 ADCs for each rate (the frames of the delay DACs are still
+  not confirmed); the cause of the alternating offset; the latency value and the trigger position at each rate;
+  N = 16; N = 1 with ENPP 1 or 2 (4 GS/s, and the 8 GS/s case); a rate setting in the firmware (a new build).
+
+### 11.12 8 GS/s on one channel (2026-12-13)
+
+- **Set-up:** one input in all four records: path word 0xFFFFE6E6, select 0xAA, front end A with both outputs
+  (§11.9). Firmware 1213-1523 (no new build); the host ran the register sequence of `lc584 acq`.
+  - **Rate:** MCG FD code 0x01 (N = 1, a 4 GHz clock) with ENPP 1 or 2 in MCG CS (0x14, 0x24).
+  - **Order of the writes:** ENPP first, then FD (0xEE, 0x01). On the way back FD (0xEE, 0x72) first, then
+    ENPP 0. So N = 1 never runs with ENPP 0, where one digitizer would get 4 GS/s. The firmware refuses that
+    setting ("Sample period too fast for the ADCs", docs/04 §3.1). It was not tried.
+  - The block counts, the latency value 22 and the stop by hand stayed as at 100 MS/s. Records of 40,000
+    samples per buffer.
+  - **Signal for the timing:** the internal square wave of the DDS, front end A in the calibration position
+    (0x507402, offset DAC 0x14E5). `lc584 cal 30651341` gives the word 0x3EC62159: a period of 32,625.00 ps,
+    261 points of 125 ps. With this odd number every point of the waveform falls on all 16 ADCs in turn.
+  - **Method:** the phase of the 30.65 MHz line, taken for each ADC alone (every fourth sample of a record,
+    Hann window), gives the sampling time of that ADC. Three records agree within 3 to 6 ps.
+- **Result: N = 1 works.** The MCG runs (ST 0x1B, CS reads 0x14 or 0x24; MTB ST 0xFA), and the stop and the
+  transfer are as at the lower rates. More than 110 acquisitions at N = 1 ran without a fault.
+  - With ENPP 1 each digitizer samples at 2 GS/s, with ENPP 2 at 1 GS/s.
+  - The DDS line is within 0.2 ppm of its tuning word at every setting.
+- **Sampling time of records 2, 3 and 4 against record 1** (one buffer index, all delay DACs at 90; minus is
+  earlier):
+
+  | N | ENPP | Clock period | Record 2 | Record 3 | Record 4 |
+  |---|---|---|---|---|---|
+  | 2 | 0 | 500 ps | −31 ps | +46 ps | −21 ps |
+  | 2 | 1 | 500 ps | −511 ps | +47 ps | −482 ps |
+  | 2 | 2 | 500 ps | −1018 ps | +469 ps | −514 ps |
+  | 1 | 1 | 250 ps | −268 ps | +39 ps | −252 ps |
+  | 1 | 2 | 250 ps | −513 ps | +227 ps | −256 ps |
+
+  - These are the steps of §11.10 in clock periods: −1, 0, −1 for ENPP 1 and −2, +1, −1 for ENPP 2. On top the
+    digitizers differ by 20 to 50 ps (the line N = 2, ENPP 0).
+  - **So at N = 1 with ENPP 1 the clock gives two sampling phases only, 250 ps apart:** records 1 and 3
+    together, records 2 and 4 one clock before. That is 4 GS/s for the input. The 125 ps for 8 GS/s have to
+    come from the delay DACs of the digitizers.
+  - Inside a record the four ADCs alternate by ±8 to ±30 ps round their mean (N = 1, ENPP 1).
+  - At N = 2 with ENPP 2 the ADCs of a record lie −97 to +76 ps from their mean, in another pattern. Measured
+    once [open].
+  - For two inputs at 4 GS/s (ENPP 1, records 1 + 2 and 3 + 4) the table gives: record 2 is 268 ps before
+    record 1 and record 4 is 291 ps before record 3. That is 18 and 41 ps from the 250 ps wanted. A
+    two-channel word was not tried at N = 1.
+- **The delay DACs** (`lc584 delay <channel> <ADC> <code>`, 8 bits, all at 90 after `lc584 init`). Each of the
+  16 was moved from 90 to 160 alone, at N = 1 with ENPP 1:
+  - Channel N of the command is record N (digitizer N), as for the trim frames. ADC 0, 1, 2, 3 of the command
+    is sample 3, 0, 1, 2 of every four in the record. These are the ADCs a, b, c, d of the gain and offset
+    trims (§11.4).
+  - **One DAC moves one ADC**, by +158 to +169 ps. All other ADCs stay within 6.4 ps, the noise of the
+    measurement. A larger code samples later. Back at 90 the times return within 6 ps.
+  - **Curve**, mean of the 16 DACs against code 90:
+
+    | Code | 0 | 30 | 60 | 90 | 114 | 137 | 160 | 190 | 222 | 255 |
+    |---|---|---|---|---|---|---|---|---|---|---|
+    | Measured, ps | −112 | −101 | −66 | 0 | +56 | +111 | +164 | +222 | +274 | +305 |
+    | Lowest to highest of the 16, ps | 14 | 14 | 8 | – | 8 | 12 | 11 | 9 | 8 | 13 |
+    | Nominal curve of the firmware, ps | −150 | −100 | −50 | 0 | +41 | +83.5 | +125 | +180 | +240 | +300 |
+
+    - The slope is 2.2 to 2.4 ps per code from 60 to 160 and 1.6 to 1.9 up to 222. It falls to 0.35 at the low
+      end and to 0.95 at the high end. The whole range is 417 ps.
+    - Against the nominal curve (docs/03 §1.1) the middle is a third steeper and the low end is shorter.
+- **8 GS/s: N = 1, ENPP 1, and digitizers 3 and 4 set 125 ps late.** The targets for records 1 to 4 at one
+  index are 0, −250, +125, −125 ps. The order of the samples is then record 2, 4, 1, 3, as for ENPP 2
+  (§11.10), now 125 ps apart.
+  - **All delays at 90:** the 16 ADCs are 55 ps rms from these targets, 97 ps at most. The records are +58,
+    +39, −28, −69 ps off (mean taken out), the ADCs inside a record ±6 to ±29 ps.
+  - **Codes from the curves of the single DACs:** 2.9 ps rms, 6.2 ps at most. Five more passes (measure, then
+    correct each DAC by its error) stay at 0.8 to 1.7 ps rms and 1.8 to 4.1 ps at most. That is the noise of
+    the measurement.
+  - **The set of the last pass** (1.3 ps rms, 2.9 ps at most; records at −250.3, +124.4, −125.4 ps), codes in
+    decimal (the command takes hex):
+
+    | `lc584 delay` channel | ADC 0 | ADC 1 | ADC 2 | ADC 3 |
+    |---|---|---|---|---|
+    | 1 | 62 | 49 | 61 | 45 |
+    | 2 | 77 | 56 | 74 | 49 |
+    | 3 | 104 | 85 | 103 | 87 |
+    | 4 | 126 | 101 | 122 | 102 |
+
+    - Only the differences count. The codes 45 to 62 lie where the curve gets flat; all 16 could go up by
+      about 30 [not tried].
+  - **The same codes with another input** (calibration position; B alone 0xFFFFE5E5 + 0xAA, D alone
+    0xE5E5FFFF + 0x55): B 2.0 ps rms and 4.2 ps at most; D 5.8 ps rms and 10.4 ps at most (records −2, +2,
+    −6, +6 ps); A again 1.3 ps rms. So one set serves every input within about 10 ps.
+- **4 GS/s on one input: N = 1, ENPP 2.** This is the regular fastest setting of the firmware's one-channel
+  mode; 8 GS/s is its special case (docs/04 §3.1). The clock gives the four phases: targets 0, −500, +250,
+  −250 ps.
+  - All delays at 90: 26 ps rms, 41 ps at most. The records are within 12 ps; the ADCs inside a record
+    alternate by ±13 to ±36 ps.
+  - Calibrated the same way: 1.3 to 1.7 ps rms, 2.7 to 3.8 ps at most (records at −499.5, +250.0, −249.4 ps):
+
+    | `lc584 delay` channel | ADC 0 | ADC 1 | ADC 2 | ADC 3 |
+    |---|---|---|---|---|
+    | 1 | 93 | 75 | 92 | 74 |
+    | 2 | 103 | 78 | 104 | 75 |
+    | 3 | 103 | 81 | 105 | 85 |
+    | 4 | 93 | 80 | 91 | 81 |
+
+  - The two sets differ, so each interleave mode needs its own. The firmware keeps one set of curves per mode
+    ("no", "2c", "4c", docs/03 §1.1).
+- **The merged record** (four buffers of 40,000 in the order 2, 4, 1, 3; 158,688 samples = 608 periods of the
+  square wave):
+  - Internal square wave at 8 GS/s: step 117 counts, rising edge 0.64 ns (10 to 90 %), falling edge 1.41 ns.
+    At 2 GS/s the rising edge read 0.55 to 0.93 ns, by where the samples fell (§11.11).
+  - Edge time of each ADC against the mean (fit on the edges): −95 to +70 ps with the delays at 90, −10 to
+    +13 ps with the codes. The ADC of sample 3 in record 1 stays 12 ps late in every record taken. Probably
+    its response differs a little, which the line phase does not see [inferred].
+  - Single shots of the merged record. Top: one rising edge of the internal square wave, with the delays at 90
+    and with the codes above. Bottom: the CAL BNC's 25 ns pulse through the channel 2 BNC (÷10, ×2), with the
+    codes:
+
+    ![8 GS/s, one input: edges before and after the delay calibration; the CAL BNC pulse](img/lc584_8gs_one_channel.png)
+  - **Images.** A mismatch between the 16 ADCs puts copies of every harmonic of the signal at multiples of a
+    sixteenth of the sample rate from it. Sum of the 15 images of a harmonic against that harmonic:
+
+    | Harmonic of 30.65 MHz | 1 | 3 | 5 | 7 | 9 |
+    |---|---|---|---|---|---|
+    | 8 GS/s, delays 90 | −38.4 dB | −29.3 dB | −25.5 dB | −22.5 dB | −20.3 dB |
+    | 8 GS/s, codes | −45.1 dB | −42.3 dB | −40.2 dB | −39.1 to −40.0 dB | −36.8 to −39.7 dB |
+    | 4 GS/s, delays 90 | −41.9 dB | −35.8 dB | −32.1 dB | −29.4 dB | −27.3 dB |
+    | 4 GS/s, codes | −44.0 dB | −41.8 dB | −40.9 dB | −40.5 dB | −39 dB |
+
+    - With the delays at 90 the images grow with the frequency, as a timing error makes them. With the codes
+      they are flat near −40 dB. What is left is mostly the gain of the 16 ADCs, which differs by −1.3 to
+      +1.0 %. Their offsets (−2.6 to +3.2 counts) add fixed lines. The gain and offset trims were all at 0x200.
+  - Noise on the flat parts, with the offsets and gains taken out: 0.95 to 1.0 counts rms, as at the lower
+    rates.
+  - On the edges the samples scatter by 6.4 to 7.5 counts rms round the mean waveform. One record of one
+    digitizer shows the same, and neighbouring samples move together (correlation +0.93). So it is jitter of
+    the DDS square wave against the sample clock, about 70 ps rms, and not of the sampling [inferred].
+- **A signal through a BNC at 8 GS/s.** B alone (0xFFFFE5E5, 0xAA), front end B at ÷10 DC ×2 (0x547E00), offset
+  DAC 0x1FFF, the cable from the CAL BNC on the channel 2 BNC. Taken with the 8 GS/s codes, which were made
+  with front end A and the internal signal, and with all delays at 90.
+  - The calibrator has to be off (latch 0x00 and `lc584 cal off`): its signal reaches the ADCs in every relay
+    state (§11.4). A first try with it on was of no use. With it off no DDS line is left (0.05 counts at
+    most).
+  - The CAL BNC signal is locked to the sample clock (§11.6): 8 MHz is 1000 points per period and 2 MHz is
+    4000. So the periods of one record laid over each other give the waveform at 125 ps per point, with a
+    noise of 0.1 to 0.3 counts. A point then comes from the same one or two ADCs every time, and the ADC
+    offsets make a pattern of 16 or 8 points (up to 3.4 counts). It was taken from the flat parts and
+    subtracted.
+  - **Record timing from this signal.** On an edge a wrong record time shows as a ripple of four points (0.03
+    counts per ps). Each record against its target:
+
+    | Delays | Record 1 | Record 2 | Record 3 | Record 4 |
+    |---|---|---|---|---|
+    | all 90 | +66 ps | +38 ps | −31 ps | −73 ps |
+    | 8 GS/s codes | +4 ps | −6 ps | −2 ps | +4 ps |
+
+    - Mean of four signals (the square wave at 8 and 2 MHz, the pulse at both). A single record is within
+      12 ps of it.
+    - With all at 90 this is the error that the DDS line gave (+58, +39, −28, −69 ps). **So the codes made
+      with the internal signal through front end A hold for a BNC signal through front end B:** 55 ps rms
+      becomes 4 ps.
+    - The largest step between neighbouring points on the edge is 4.3 to 4.5 counts with the codes and 8.9 to
+      9.1 counts with all at 90. The step of the signal is 64 counts.
+  - **The CAL BNC edge at 125 ps per point** (÷10 ×2, with the cable), in % of the step against the time after
+    half level:
+
+    | Time, ns | −1 | −0.5 | 0 | 0.5 | 1 | 2 | 3 | 5 | 10 | 20 | 30 |
+    |---|---|---|---|---|---|---|---|---|---|---|---|
+    | Rising, % | 8 | 27 | 50 | 66 | 71 | 72 | 76 | 85 | 91 | 97 | 100 |
+    | Falling, % left | 92 | 72 | 48 | 32 | 28 | 29 | 23 | 15 | 9 | 3 | 1 |
+
+    - A fast part of about 70 % of the step (10 to 60 % in 1.1 to 1.2 ns), a flat stretch from 1 to 2 ns, then
+      a slow part of 20 to 30 ns. Both edges, both frequencies and the pulse show the same.
+    - 10 to 90 % is 10.3 to 10.7 ns. §11.11 gave 7.8 and 6.0 ns at 2 GS/s; the value depends on where the top
+      is taken on the slow part.
+    - The internal square wave has no slow part, and it does not pass the ÷10 attenuator. Whether the slow
+      part comes from the CAL driver, the cable or the compensation of the attenuator is [open]. The same
+      signal through ÷1 with a lower CAL level would tell [not done].
+  - **Square wave:** step 64.3 to 64.4 counts for 1.00 V; high for 251.0 of 500 ns at 2 MHz and for 63.8 of
+    125 ns at 8 MHz.
+  - **25 ns pulse** (latch 0x20): with DV 0x08 (2 MHz) it is 26.4 ns wide at half level and reaches the level
+    of the square wave. With DV 0x00 (8 MHz) it is 11.05 ns wide and reaches 88 % of it. Why the width
+    follows DV is [open].
+  - Noise of single samples against the mean waveform at this gain: 1.3 counts rms.
+- **Left on the instrument:** as before the test. Four channels (0xEDEEF5F6, 0x66), CS 0x04, divider code
+  0x72, front ends ÷10 DC (offset DACs 0x1FFF, gain 0x1000), trims 0x200, all 16 delays at 90, calibrator off,
+  CAL BNC at 1 kHz and 1.00 V. `lc584 acq` runs as before.
+- **Open:**
+  - Which digitizers the firmware delays for 8 GS/s, and its targets for each mode [not read]. The choice
+    here (digitizers 3 and 4 late) keeps the order 2, 4, 1, 3 of ENPP 2.
+  - The codes are in a host script only. A channel mode with its rate, the merge of the buffers and a delay
+    calibration in the firmware need a new build.
+  - How the codes hold over time and temperature: they were checked on the same day only.
+  - Gain and offset trims of the 16 ADCs at these rates; they set the −40 dB of the images.
+  - The latency value and the trigger position at N = 1.
+  - N = 16; the ADC pattern at N = 2 with ENPP 2; a two-channel word at N = 1 (4 GS/s on two inputs).
+  - The slow part of the CAL BNC edge; the width of the pulse against DV.
+
+### 11.13 A BeagleBone Black with eMMC on the adapter (2026-12-13)
+
+- **Question:** does the eMMC disturb the GPMC bus? The first BBB has no eMMC (the user). The second one has:
+  192.168.1.43. It runs the same µSD image, firmware 1213-1523, on the adapter in the
+  LC584.
+  - The eMMC hangs on gpmc_ad0..7 (data), gpmc_csn1 (clock, P8_21) and gpmc_csn2 (command, P8_20) (§5).
+  - On the adapter AD0..7 carry BA1..8 at ALE, PAGE, CTRL, STATUS (SDRA on AD0) and the byte data of the
+    acquisition board, BD15..8 (§3, §4). So every bus cycle uses these eight lines.
+- **Result: no interference found.** Every result below is that of the first BBB.
+- **Boot [measured: registers and RAM read, nothing written]:**
+  - CONTROL_STATUS (0x44E1_0040) = 0x0040033C: SYSBOOT[4:0] = 11100. The ROM tries MMC1 (the eMMC) first, then
+    MMC0 (µSD), UART0, USB0. S2 was not held.
+  - The loader in the internal RAM (0x402F_0400) is the `MLO` of our µSD card: of 109,056 bytes 19 differ, all
+    near the end (its variables [inferred]). So the ROM got no boot image from the eMMC and went on to the
+    µSD. What the eMMC holds was not read.
+  - The image header at 0x8200_0000 names "RTEMS adaptertest 1213-1523".
+- **The eMMC port as the loader leaves it [measured before `ad init`]:**
+  - Pads: gpmc_ad0..7 = 0x31 (mmc1_dat, pull-up, receiver on), gpmc_csn1 and gpmc_csn2 = 0x32 (mmc1_clk,
+    mmc1_cmd). The loader sets these on every BBB [read: U-Boot `board/ti/am335x/mux.c`].
+  - Controller MMCHS1 (0x481D_8000): module clock on, bus power on (HCTL 0x0B00), and the **card clock on at
+    400 kHz** (SYSCTL 0x000E3C07: CEN = 1, divider 240). The command, argument and response registers are 0:
+    no command with an answer since the controller reset. PSTATE 0x01F70000: CMD and DAT3..0 are high.
+  - BUSEN is 0 until `ad init`, so the adapter drives nothing to the instrument while the ROM and the loader
+    use AD0..7 as MMC lines (§2) [not measured].
+- **After `ad init` [measured]:**
+  - gpmc_ad0..15 are on the GPMC (0x28, pull off). The pads of P8_20/P8_21 stay on the MMC function, and the
+    card clock runs on (SYSCTL unchanged after all tests).
+  - The RTEMS device tree disables mmc2 (§5). That keeps the RTEMS driver away; it does not undo the loader's
+    set-up.
+- **So the eMMC gets a 400 kHz clock all the time, which §5 wanted to avoid.** It still can't answer
+  [inferred]: an eMMC acts on its command line only, and CMD stays high. With no command it stays idle and
+  leaves its data lines released, whatever the AD bus does on them.
+- **Bus tests with the eMMC present [measured]:**
+
+  | Test | Result | First BBB |
+  |---|---|---|
+  | STATUS after `ad init`, `ad reset 0` (50 reads) | ae / be (LINE toggles) | the same |
+  | `id` | MTC428 +06 = 0x1d, +08 takes 0x0A: "LC584 9614-3 board" | the same (§11.2) |
+  | Bit-serial reads, 200 each | straps 00, DIP 02, overload 80ff, MST429A 00: 200 of 200 | the same (§11.2) |
+  | ADC end of conversion, 2000 reads | 2000 ones | 1 (§11.2) |
+  | Buffer: 0000/5500/AA00/FF00 and a walking one on BD15..8 (= AD7..0), 4 channels | 48 of 48 | passes (§11.2) |
+  | Buffer: address walk BA1..BA20, 4 channels | 84 of 84 | – |
+  | Buffer: random addresses and data | 26,624 words, 0 wrong, 0 BERR | – |
+  | `lc584 init` | all eight steps, 11 runs (4 after `_RESET`) | passes |
+  | `lc584 acq`, no signal: mean of records 2, 3, 4 | 0.3..0.65, 17.9..18.1, −12.5..−12.25 | 0.34, 17.66, −12.43 |
+  | Calibration square wave 4.7 MHz (§11.4), records 1, 2 | −74..73, −68..66 | −71..73, −66..67 |
+  | The same, records 3, 4 | −65..67, −74..79 | −63..67, −76..76 |
+  | 8-bit register read, 256 at the MCG426 | 1063 ns, 1074 ns | 1063 ns (§11.2) |
+  | 16-bit buffer read, 4096 words | 1001 to 1002 ns | 955 ns (§11.2) |
+  | 16-bit buffer write, 65,536 words | 966 ns | – |
+
+  - The no-signal means cover about 1400 acquisitions. One record taken straight after the front ends came
+    back from the calibration position was 0.6 lower in records 2 and 4.
+  - The square-wave figures are the minimum and maximum of two records each.
+- **The buffer read is 47 ns slower than the one figure of §11.2.** Not an eMMC effect [inferred]:
+  - 1002 ns is 16 periods of HBCKC (62.5 ns, from X1 on the adapter). 1063 ns is 17 periods. 955 ns is a mix
+    of 15 and 16.
+  - So the MTC428 seems to time its answer on HBCKC, and a few ns of loop time choose between two grid values.
+    The 955 ns came from an earlier firmware build.
+  - The GPMC counts its own clock and waits for WAIT (P9_11). The eMMC lines take no part in that.
+  - A figure from the first BBB with firmware 1213-1523 would settle it [open].
+- **Record 1 is no reference here:** the generator of §11.5 is still on the channel 1 BNC (about 3 V, 1 kHz).
+  - At ÷1 the record reads −6 (low) or over range (high). At ÷10 the high level is 98..106, as in §11.5. In the
+    calibration position (BNC off) the record is quiet, −13..−4.
+  - A record of 100 µs holds one level, or one edge. Over 100 s (1347 acquisitions) it was low for about 13 s,
+    then high for 13 s, with 3 s of edges between: a beat of 34 s. The acquisitions run on the 1 ms tick of the
+    firmware, and the generator is 29 ppm away from it [inferred].
+- **Other findings [measured before `ad init`]:**
+  - P9_24 and P9_26 (`_ITMB`, `_INT4`) are DCAN1 pins from boot until `ad init` (pads 0x32, 0x12). The RTEMS
+    BSP sets them for its CAN driver [read: `bsps/arm/beagle/can/dcan_am335x.c`]. P9_26 is then an output
+    against U20. `ad init` makes both GPIO inputs (0x2F). This is the same on any BBB.
+  - P9_41 is 0x27: the clkout2 hog is off, so the adapter device tree is in use.
+  - GPMC CS0 before `ad init` holds the reset values (CONFIG7 0xF48).
+- **Slip:** `bench 23490006 10000 b` read 65,536 bytes upward from the MTC428 and ended with BERR (the count is
+  hex). Reads only; the flag was clear afterwards, and `lc584 init` passed after it.
+- **State left:** as `lc584 init` leaves it (front ends ÷1 DC, calibrator off, PP1 = 1).
+- **Open:**
+  - A firmware change in `adapter_init()`: stop the card clock (CEN, or the module clock of MMCHS1) and make
+    P8_20/P8_21 GPIO inputs with pull-up. Another one keeps P9_24/P9_26 off DCAN1 from the start. Both need a
+    new build.
+  - A boot image on the eMMC would start before the µSD, unless S2 is held. Keep the eMMC without one.
+  - Long runs with a warm instrument; the 9314; a BBB with another eMMC type.
+
+### 11.14 Gain calibration with the CAL signal: the channel 2 input (2026-12-13/14)
+
+- **Set-up:** the second BBB (192.168.1.43), firmware 1213-1523, no new build. Host scripts send the shell
+  commands `lc584 fe`, `gain`, `offset`, `trim`, `dac`, `calosc` and `acq`.
+  - The CAL BNC is cabled to the channel 2 BNC: front end 1, record channel 3 (§11.8). Four channels, 100 MS/s,
+    records of 100,000 samples (1 ms). The CRT is off (§11.7).
+  - Reference: the CAL level at code 0x3FFF of DAC E address 1 is 1.000 V within 0.2 % (§11.8). Every volt
+    figure below is a ratio to it.
+  - Scale: 32 ADC counts are one division, so a setting of v volts per division wants 32 / v counts per volt.
+  - After a power-up: `ad init`, `ad reset 0`, `id`, `lc584 init`; then the front-end words 0x107E00, 0x407E00,
+    0x107600, 0x407600, `lc584 calosc 0`, `wb 2343002c 3a` (DV = 1 kHz), `lc584 dac 2 2 2000` and
+    `lc584 dac 2 1 3fff`.
+  - **Warm-up:** the gain of the channel is 0.40 % high 5 minutes after power-on and 0.17 % high after 11
+    minutes. After about 22 minutes it moves less than 0.005 % per minute. All figures are from a warm
+    instrument.
+- **Method:**
+  - The signal is the pair of steady levels of the CAL BNC: latch 0x60 (ground) and 0x80 (the level of DAC E
+    address 1). One record at each level; the step between the two means is the reading.
+  - Before a step the offset DAC puts the ground level at minus half the step. So the step lies in the middle
+    of the ADC range. Most steps are 160 counts high (5 divisions).
+  - **A step is read at four places 2 counts apart** (ground level 3 and 1 counts under and over that place)
+    and the four are averaged. The reason is the pattern of the ADCs (below).
+  - **After a change of the amplitude DAC the script waits 4 s.** The reason is the creep of the level (below).
+  - **Ratio of two steps by tiles:** the offset DAC puts the small step n times end to end over the span of
+    the big one. The big step is read before and after. The ratio is n plus the sum of the gaps between the
+    tiles, divided by the mean small step.
+    - Both steps use the same part of the ADC range, so the curve of the ADCs drops out. The size of the offset
+      steps does not count either: every level is measured.
+    - Each ratio is run from four starting places 2 counts apart.
+  - "Hybrid sensitivity" below is counts per volt at the input of the hybrid: the value at the BNC times the
+    attenuator factor.
+- **How good a reading is [measured]:**
+  - The same step read again at once: within 0.01 counts.
+  - **The ADCs have a pattern that repeats every 8 counts.** A step of 160 to 200 counts changes by up to
+    ±0.1 % when its two ends move by a few counts (scans in steps of 1 count over 16 counts, gain codes 0x251F
+    and 0x28A8). Places 8 counts apart read alike.
+    - The four ADCs of the record move differently with the place: ADC d from +0.15 to −0.19 %.
+    - Four places 2 counts apart give the mean of all 16 places within 0.01 %.
+    - A test with places 8 counts apart showed nothing: it met the same phase of the pattern each time.
+  - Along the range a step of 20 counts changes by −2.3 to +1.6 % (0.4 counts) with its place. The tiles
+    take that out.
+  - Noise in a record at the highest gain (×5, gain 0x3000, 17,600 counts/V), ground level on the BNC: 4.4
+    counts rms at ÷1 (0.25 mV), with single peaks up to 42 counts, and 3.1 counts rms at ÷10.
+    - At ÷1 there are lines at 12.000 MHz (0.11 mV amplitude), 24, 20, 40 and 28 MHz. At ÷10 they are gone.
+      So they come in on the cable, as the rare peaks do. The amplifier alone has about 0.17 mV rms.
+    - At ×1 and gain 0x1000 the record has 0.97 counts rms: the floor of the digitizer.
+- **The CAL source: DAC E address 1 and the DV output [measured]:**
+  - Zero: steps at codes 0x2010 to 0x2100 lie on a line that crosses zero at code 8191.8. With 1.000 V at
+    0x3FFF one code is 0.12208 mV. Codes up to 0x2000 give the ground level.
+  - The ground level itself is 0.36 mV lower while the code is above 0x2000.
+  - **Levels**, each as a ratio to a larger one (tiles, 4 starting places, 2 readings each, gain 0x28A8):
+
+    | Code | Level, mV | Against the line, % | Measured as | Single runs |
+    |---|---|---|---|---|
+    | 0x3FFF | 1000.00 | (reference) | | |
+    | 0x2FFF | 500.86 | +0.18 | 0x3FFF / 1.9966, 2 tiles through ÷10 | 1.9961 to 1.9968 (8) |
+    | 0x2800 | 250.55 | +0.20 | 0x3FFF / 3.9912, 4 tiles through ÷10 | 3.9904 to 3.9920 (8) |
+    | 0x2333 | 100.206 | +0.20 | 0x3FFF / 9.9794, 10 tiles through ÷10 | 9.9768 to 9.9834 (8) |
+    | 0x2199 | 49.965 | +0.02 | 0x2333 / 2.0055, 2 tiles through ÷1 | 2.0053 to 2.0058 (8) |
+    | 0x20CD | 25.098 | +0.18 | 0x2333 / 3.9926, 4 tiles through ÷1 | 3.9912 to 3.9940 (8) |
+    | 0x2052 | 10.130 | +0.93 | 0x2333 / 9.8925, 10 tiles through ÷1 | 9.8901 to 9.8960 (8) |
+
+    - "Against the line": the line from zero at code 8191.8 to 1.000 V at 0x3FFF.
+    - So the levels from 25 mV to 0.5 V are 0.2 % above that line, and the 10 mV level 0.9 % (0.76 code). The
+      scripts use the measured levels, not the line.
+    - 0x2199 is on the line. Bit 9 of the DAC weighs about 1.3 codes too much: the steps of one code into
+      0x2200, 0x2600, 0x2A00 and 0x2E00 measure 2.2 to 2.35 codes, the other carries 0.4 to 1.5.
+    - The step into 0x3000 is 1.2 ± 0.4 codes. So the bend between 0.5 V and 1 V is not the weight of bit 12.
+      Its cause is [open].
+  - **The level creeps after a change of the code:**
+
+    | Change, after 20 s at the first code | 1 s | 2 s | 4 s |
+    |---|---|---|---|
+    | 0x3FFF to 0x2333: step against the settled one, % | +0.10 | +0.05 | +0.005 |
+    | 0x2333 to 0x3FFF | −0.065 | −0.04 | −0.015 |
+
+    - A change of the attenuator relay alone leaves nothing (within ±0.02 %).
+    - Without the wait the second big step of a level run read 0.045 to 0.05 % under the first. With 4 s the
+      two ratios of a run agree within 0.03 %, with no order.
+  - **The square wave against the steady levels:** the plateaus of the 1 kHz square wave, from 50 µs after an
+    edge, give the steady step within 0.1 % (+0.03 to +0.07 % through ÷10, +0.02 to +0.10 % through ÷1). So
+    the steady levels stand for the square wave.
+- **The four ADCs of the digitizer (record 3)**, ÷1, ×1, gain 0x1000, a step of 157 counts [measured]:
+
+  | | ADC a | b | c | d | Spread |
+  |---|---|---|---|---|---|
+  | Step, all trims 0x200 | 158.68 | 154.85 | 157.73 | 157.24 | 3.83 (2.4 %) |
+  | Gain code found | 0x1E3 | 0x22D | 0x1F6 | 0x1FF | |
+  | Offset code found | 0x1FA | 0x208 | 0x203 | 0x1F9 | |
+  | Step with these codes | 157.14 | 157.10 | 157.13 | 157.10 | 0.04 (0.03 %) |
+
+  - The middle of the step: 0.99 counts apart before, 0.04 after.
+  - Three passes with the measured trim slopes (ham435_digitizer.md §2.3). The mean gain and the mean level of
+    the four stay as they were.
+  - A run with single-place readings gave the same codes within one step (gain b 0x22E, offset c 0x204).
+  - With these codes the four ADCs agree within 0.02 to 0.04 % in the settings from 5 mV to 200 mV/div. The
+    codes are for 100 MS/s (§11.11).
+- **Attenuators [measured]:** one CAL level through both positions at one gain code, 10 tiles.
+
+  | Run | ÷10 | ÷100 against ÷10 | ÷100 |
+  |---|---|---|---|
+  | 2026-12-13: 8 and 6 runs, single-place readings, no wait | 9.8511 | 9.8484 | 97.02 |
+  | 2026-12-14 morning: 6 and 6 runs, the same way | 9.8555 | 9.8482 | 97.06 |
+  | 2026-12-14: 8 and 8 runs, four starting places, 4 s wait | **9.8530** | **9.8499** | **97.05** |
+
+  - The last run has two set-ups for each ratio: gain 0x1017 with level 0x3333 and gain 0x27F2 with 0x2333
+    for ÷10; gain 0x27C4 with 0x3FFF at ×1 and gain 0x18D3 with 0x3333 at ×5 for ÷100 against ÷10.
+  - Its 8 runs lie within 9.845 to 9.858 for ÷10 and within 9.841 to 9.858 for the second ratio.
+    There is no order by place or set-up (sd 0.05 %). So each mean is good to about 0.02 %, and ÷100 to
+    0.03 %, if that scatter is noise. On channel 4 it is not: the ÷10 runs come back one by one, and the factors
+    are good to about 0.05 % and 0.1 % (§11.16).
+  - **Check without tiles:** the step of 0x2333 through ÷1 over the step of 0x3FFF through ÷10, at one gain
+    code, each averaged over 16 places: 0.98690 at gain 0x251F and 0.98722 at 0x28A8. With the level ratio
+    9.9794 of the table above that is ÷10 = 9.850, −0.03 % from the tile figure.
+    - With single-place readings and no wait the same check stood 0.08 to 0.11 % off.
+  - Both factors are under the nominal 10 and 100, by 1.5 % and 2.9 %. The instrument keeps its own factors for
+    each channel in the EEPROM (front_end.md §3.3). They were not read [open].
+  - **The ÷10 path has a slow tail.** On the square wave through ÷10 the step is 0.5 % short from 5 to 20 µs
+    after the edges and 0.1 % short from 20 to 50 µs. From 50 µs on it is within 0.07 % of the steady step.
+    Through ÷1 there is no tail (within 0.1 % from 5 µs on). So it is the frequency compensation of the ÷10
+    divider of this channel [inferred].
+- **The gain DAC and the gain steps [measured]**, hybrid sensitivity in divisions per volt:
+
+  | Gain code | ×1 | Nominal ×1 | ×2 | ×5 | Level through | Zero-offset code, ×1 |
+  |---|---|---|---|---|---|---|
+  | 0x0000 | 8.15 | 8.4 | 16.18 | 41.80 | ÷1 | 9126 |
+  | 0x0400 | 8.15 | 8.45 | 16.18 | 41.82 | ÷1 | 9125 |
+  | 0x0800 | 8.16 | 8.55 | 16.21 | 41.88 | ÷1 | 9127 |
+  | 0x0C00 | 8.33 | 8.8 | 16.53 | 42.70 | ÷1 | 9119 |
+  | 0x1000 | 9.82 | 10 | 19.52 | 50.34 | ×1 ÷1; ×2 ÷1; ×5 ÷10 | 9086 |
+  | 0x1400 | 13.80 | 13.33 | 27.34 | 70.65 | ×1 ÷1; ×2 ÷1; ×5 ÷10 | 8993 |
+  | 0x1800 | 17.68 | 18.45 | 35.12 | 90.78 | ×1 ÷1; ×2 ÷1; ×5 ÷10 | 8917 |
+  | 0x1C00 | 25.10 | 25.53 | 49.66 | 128.56 | ×1 ÷1; ×2 ÷10; ×5 ÷10 | 8878 |
+  | 0x2000 | 32.26 | 35.33 | 64.08 | 165.69 | ×1 ÷1; ×2 ÷10; ×5 ÷10 | 8832 |
+  | 0x2400 | 44.69 | 48.89 | 88.85 | 229.50 | ÷10 | 8811 |
+  | 0x2800 | 59.53 | 67.66 | 118.15 | 305.40 | ÷10 | 8789 |
+  | 0x2C00 | 80.22 | 93.64 | 159.24 | 410.75 | ÷10 | 8774 |
+  | 0x3000 | 107.97 | 110 | 213.91 | 551.30 | ÷10 | 8761 |
+  | 0x3400 | 116.47 | 117 | 230.91 | 596.80 | ÷10 | 8756 |
+  | 0x3800 | 117.30 | 117.5 | 232.59 | 599.50 | ÷10 | 8755 |
+  | 0x3C00 | 117.39 | 117.8 | 232.46 | 601.26 | ÷10 | 8755 |
+  | 0x3FFF | 117.39 | 118 | 232.53 | 601.64 | ÷10 | 8754 |
+
+  - ×1 runs from 261 to 3757 counts per volt, a factor of 14.4. The DAC acts between 0x0C00 and 0x3400; outside
+    that the gain is flat.
+  - The nominal curve is the one in the original firmware (docs/03 §1.1; its points are one code lower). The
+    hybrid is within 5.5 % of it up to 0x1C00 and within 2 % from 0x3000 up. From 0x2000 to 0x2C00 it is 9 to
+    14 % under it.
+  - **×2 = 1.984** (1.979 to 1.988) and **×5 = 5.125** (5.106 to 5.136), the same at all 17 codes. The 2.07
+    and 5.21 of §11.5 are from a step of 11 counts on channel 1; a step that small is good to a few percent.
+  - The levels of this table have codes between the measured ones and are taken from the line. So the table
+    is good to about 0.3 %. The eight top points of ×1, taken through ÷1 as well, agree within 0.35 %.
+  - Between two points one gain code is 0.03 % (0.016 % under 0x1000). The curve is not a straight line in the
+    logarithm there: a code taken that way is up to 3 % off. The codes of the next table were tuned by
+    measurement.
+- **The offset DAC [measured]:** −61.9 µV per step at the input of the hybrid, the same at every gain code
+  (−62.4 to −61.7) and gain step (×2 −61.8, ×5 −61.4). So ±0.507 V in all, times the attenuator factor at
+  the BNC.
+  - The firmware's nominal ranges are ±1.3 V and ±0.511 V (1.3 V × 0.392857, the low range; docs/03 §1.1).
+    The measured range is the low one. But our words have ctrl0 = 0, and the bit map reads ctrl0 = 1 as the
+    low range (front_end.md §3.1). ctrl0 = 1 was not tried, so the sense of the bit is [open].
+  - "Zero-offset code" is the offset code that puts 0 V at the BNC on 0 counts. It moves with the gain code,
+    from 9126 to 8754 at ×1 and from 8922 to 8734 at ×5.
+  - With the offset DAC at 0x1FFF the level is 7.1 counts + 32.6 mV × the hybrid sensitivity (within 1 count
+    over the ×1 curve). So the amplifier has 33 mV of its own offset, and the digitizer 7 counts.
+- **A gain code for each setting [measured]:**
+
+  | V/div | Path | Wanted | Gain code | Reached, % | Tuned through | Check in the setting | Error, % | Zero | Per step |
+  |---|---|---|---|---|---|---|---|---|---|
+  | 2 mV | ÷1, ×5 | 16000.0 | 0x2E50 | −0.03 | ÷100, 164.8 at 0x3FFF | – | – | – | – |
+  | 5 mV | ÷1, ×2 | 6400.0 | 0x2ECD | 0.00 | ÷10, 162.8 at 0x2800 | 160.6 at 0x20CD | −0.02 | 8752 | −0.3925 |
+  | 10 mV | ÷1, ×1 | 3200.0 | 0x2EAA | +0.02 | ÷10, 162.7 at 0x2FFF | 159.9 at 0x2199 | −0.01 | 8764 | −0.1985 |
+  | 20 mV | ÷1, ×1 | 1600.0 | 0x254E | +0.01 | ÷10, 162.4 at 0x3FFF | 160.2 at 0x2333 | −0.05 | 8805 | −0.0991 |
+  | 50 mV | ÷1, ×1 | 640.0 | 0x1984 | +0.02 | ÷1, 160.4 at 0x2800 | 160.4 at 0x2800 | +0.02 | 8902 | −0.0395 |
+  | 100 mV | ÷10, ×1 | 3153.0 | 0x2E72 | −0.01 | ÷10, 160.3 at 0x2FFF | 160.3 at 0x2FFF | 0.00 | 8758 | −0.1946 |
+  | 200 mV | ÷10, ×1 | 1576.5 | 0x251F | 0.00 | ÷10, 160.0 at 0x3FFF | 160.0 at 0x3FFF | 0.00 | 8799 | −0.0976 |
+  | 500 mV | ÷10, ×1 | 630.6 | 0x195A | +0.03 | ÷1, 158.0 at 0x2800 | 64.1 at 0x3FFF | +0.15 | 8911 | −0.0395 |
+  | 1 V | ÷100, ×1 | 3105.6 | 0x2E3D | +0.02 | ÷10, 157.9 at 0x2FFF | 32.1 at 0x3FFF | +0.36 | 8759 | −0.1934 |
+  | 2 V | ÷100, ×1 | 1552.8 | 0x24F0 | −0.03 | ÷10, 157.6 at 0x3FFF | 16.1 at 0x3FFF | +0.45 | 8802 | −0.0971 |
+  | 5 V | ÷100, ×1 | 621.1 | 0x192E | +0.02 | ÷1, 155.6 at 0x2800 | 6.4 at 0x3FFF | +0.25 | 8910 | −0.0387 |
+  | 10 V | ÷100, ×1 | 310.6 | 0x0FDE | −0.02 | ÷1, 155.5 at 0x2FFF | 3.2 at 0x3FFF | +0.04 | 9105 | −0.0193 |
+
+  - "Path": attenuator and gain step of the firmware's range table (front_end.md §3.3).
+  - "Wanted": the hybrid sensitivity, 32 / (V/div) times the attenuator factor, in counts per volt.
+  - "Tuned through": the attenuator position and CAL level used for the tuning, and the step they give. The
+    gain code was changed until the step, averaged over the four places, was right. "Reached" is the error of
+    the code that was kept. The tuning took 2 to 6 codes.
+  - "Check in the setting": a step with the attenuator and gain step of the setting itself.
+    - 5 mV to 200 mV/div: within 0.05 %.
+    - From 500 mV/div up the largest level gives 64 counts or less. The errors are 0.12 counts at most.
+    - 2 mV/div: the 10 mV level would give 162 counts there, but the record touches the end of the scale
+      (noise peaks). This code rests on the ÷10 and ÷100 factors (closure test below).
+  - "Zero": the zero-offset code. "Per step": counts per step of the offset DAC.
+  - The table of the morning (single-place readings) differs by 0 to 7 gain codes, 0.15 % at most.
+- **Closure test [measured]:** every gain code of the table, measured again through each attenuator position
+  and CAL level that gives 100 to 200 counts. Level code: step in counts, error in % against the table:
+
+  | V/div | Gain code | Through ÷1 | Through ÷10 | Through ÷100 |
+  |---|---|---|---|---|
+  | 2 mV | 0x2E50 | – | 0x2333: 162.65, −0.04 | 0x3FFF: 164.70, −0.10 |
+  | 5 mV | 0x2ECD | 0x20CD: 160.55, −0.05 | 0x2800: 162.73, −0.01 | – |
+  | 10 mV | 0x2EAA | 0x2199: 159.84, −0.03 | 0x2FFF: 162.72, +0.03 | – |
+  | 20 mV | 0x254E | 0x2333: 160.25, −0.05 | 0x3FFF: 162.36, −0.01 | – |
+  | 50 mV | 0x1984 | 0x2800: 160.38, +0.02 | – | – |
+  | 100 mV | 0x2E72 | 0x2199: 157.41, −0.08 | 0x2FFF: 160.25, −0.01 | – |
+  | 200 mV | 0x251F | 0x2333: 157.89, −0.05 | 0x3FFF: 160.01, +0.01 | – |
+  | 500 mV | 0x195A | 0x2800: 158.02, +0.02 | – | – |
+  | 1 V | 0x2E3D | 0x2199: 155.10, −0.05 | 0x2FFF: 157.89, +0.02 | – |
+  | 2 V | 0x24F0 | 0x2333: 155.50, −0.07 | 0x3FFF: 157.57, −0.02 | – |
+  | 5 V | 0x192E | 0x2800: 155.65, +0.02 | – | – |
+  | 10 V | 0x0FDE | 0x2FFF: 155.52, −0.02 | – | – |
+
+  - All 20 readings: −0.10 to +0.03 %, mean −0.02 %, rms 0.04 %.
+  - Mean by level: 0x20CD −0.05, 0x2199 −0.05, 0x2333 −0.05, 0x2800 +0.01, 0x2FFF 0.00, 0x3FFF −0.03.
+  - Mean by attenuator: ÷1 −0.03 (11), ÷10 −0.01 (8), ÷100 −0.10 (1).
+  - The levels up to 0x2333 through ÷1 read 0.04 to 0.07 % under the larger levels through ÷10 at the same
+    gain code. The check without tiles above shows the same gap (0.03 %). The two tile ratios in it are each
+    good to about 0.02 %, so the gap is at the edge of their errors. Channel 3 does not show it, and channel 4
+    has it with the other sign (+0.05 %). So it belongs to the input: to its ÷10 factor (9.848, not 9.853) or
+    to the curve of its ADCs (§11.15, §11.16) [inferred].
+  - 50 mV, 500 mV and 5 V/div were tuned with the reading that the test repeats. So their lines show only how
+    well a reading repeats: 0.02 %.
+  - With single-place readings and no wait the same test gave −0.16 to +0.06 %, rms 0.09 %.
+- **How exact [inferred]:**
+  - Against the CAL level of 1.000 V: about 0.1 % for every setting. The closure test shows that for 2 mV to
+    2 V/div; 5 and 10 V/div rest on the same factors.
+  - The CAL level itself is known to 0.2 % (§11.8). So about 0.3 % in volts. Not checked against a calibrated
+    instrument yet.
+  - Valid for a warm instrument, 100 MS/s, four channels, DC 1 MΩ, and for the plateau of a slow signal. The
+    ÷10 tail above is not corrected.
+- **State left:** channel 2 at 200 mV/div: front end 1 = 0x407E00, gain 0x251F, offset 0x2593 (0 V at −2.5
+  divisions). Record 3 trims as above. The CAL BNC gives the 1 kHz square wave of 1.00 V: record 3 reads −84
+  to 84. Front ends 0, 2, 3 are untouched (0x107E00, 0x107600, 0x407600).
+  - `lc584 init` puts the trims back to 0x200, the gain to 0x1000 and the offset to 0x1FFF.
+- **Software:** host scripts in `tools/lc584_proto/gaincal/`. The firmware has no table of codes and no
+  calibration command yet.
+  - `gcal.py`: steps, centring, place averaging, tiles. `daccal.py <frame> <gain>`: the CAL levels
+    (`caldac.json`). `fecal.py <frame>`: the whole run for one input (`cal_frame<k>.json`), 26 minutes.
+    `closure.py <frame>`: the closure test. `sqcheck.py`: square wave against steady levels. `warm.py`: waits
+    for the warm-up.
+  - Tests: `phase.py` (scan by place), `relax.py` (creep), `dnl.py` (DAC carries), `span.py`, `gdep.py`.
+- **Open:**
+  - Done since: the other three inputs (channel 3: §11.15, channel 4: §11.16, channel 1: §11.17).
+  - Which part of the CAL level bends by 0.2 % between 0.5 V and 1 V. A DC reading of the BNC at 0x3FFF and
+    0x2333 on a second instrument would tell, and would check the 1.000 V.
+  - The EEPROM factors for ÷10 and ÷100, as a check of 9.853 and 97.05.
+  - The compensation of the ÷10 and ÷100 dividers (the 50 µs tail), per channel.
+  - The settings from 500 mV/div up have a check with a small step only: the CAL BNC gives 1 V at most.
+  - The calibration in the firmware (a new build). Trims and codes at the other sample rates and in the two-
+    and one-channel modes. Drift with temperature. The 50 Ω path (not used: it needs the overload watch).
+  - The source of the 12 MHz lines on the cable.
+
+### 11.15 Gain calibration with the CAL signal: the channel 3 input (2026-12-14)
+
+- **Set-up:** as in §11.14, with the CAL cable moved to the channel 3 BNC: front end 2, record channel 2
+  (§11.7).
+  - The same firmware (1213-1523), scripts and method: steps between the two steady levels of the CAL BNC,
+    each read at four places 2 counts apart, 4 s wait after a change of the amplitude DAC, ratios by tiles.
+  - The CAL levels are the table of §11.14. They belong to the source, so they were not measured again.
+  - The instrument had been on for 2.4 hours. The run (`fecal.py 2`) took 26 minutes and had no errors.
+- **The result against channel 2 [measured]:**
+
+  | | Channel 3 input | Channel 2 input (§11.14) | Difference |
+  |---|---|---|---|
+  | ÷10 | 9.8477 | 9.8530 | −0.05 % |
+  | ÷100 against ÷10 | 9.8673 | 9.8499 | +0.18 % |
+  | ÷100 | 97.17 | 97.05 | +0.12 % |
+  | Gain step ×2 | 2.039 | 1.984 | +2.8 % |
+  | Gain step ×5 | 5.291 | 5.125 | +3.2 % |
+  | Gain DAC at ×1, 0x0000 to 0x3FFF, div/V | 8.68 to 119.33 | 8.15 to 117.39 | −5.4 to +6.6 % by code |
+  | Offset DAC, µV per step at the hybrid input | −61.8 | −61.9 | |
+  | Offset of the amplifier, mV | −5.1 | +32.6 | |
+  | Offset code for 0 V on 0 counts, ×1 | 8112 to 8205 | 8754 to 9127 | |
+
+  - The two hybrids differ by a few percent in every figure, and the attenuators by 0.05 to 0.2 %. So each
+    input needs its own factors and its own gain codes.
+- **The four ADCs of the digitizer (record 2)**, ÷1, ×1, gain 0x1000, a step of 152 counts [measured]:
+
+  | | ADC a | b | c | d | Spread |
+  |---|---|---|---|---|---|
+  | Step, all trims 0x200 | 152.21 | 150.23 | 152.23 | 152.96 | 2.73 (1.8 %) |
+  | Gain code found | 0x1FC | 0x222 | 0x1FB | 0x1EC | |
+  | Offset code found | 0x211 | 0x1EC | 0x201 | 0x201 | |
+  | Step with these codes | 151.89 | 151.93 | 151.92 | 151.90 | 0.03 (0.02 %) |
+
+  - The middle of the step: 2.41 counts apart before, 0.16 after. Three passes, as for record 3.
+  - In the settings from 5 mV to 200 mV/div the four agree within 0.08 to 0.13 % (record 3: 0.02 to 0.04 %).
+    ADCs a and c read about 0.05 % over the mean there and b and d about 0.05 % under it, the same in all six
+    settings. That is 0.08 counts on a step of 160, or 1.5 codes of the gain trim.
+    - The trim step is 152 counts high and the steps of the settings 156 to 163. A difference of 0.08 counts
+      between the curves of the ADCs over those 4 counts at each end would explain it. Tested on record 4:
+      there the four ADCs differ with the size of the step in just this way (§11.16) [measured there].
+- **Attenuators [measured]:** tiles as in §11.14, 8 runs for each ratio.
+
+  | Ratio | Mean | The 8 runs | Scatter (sd) |
+  |---|---|---|---|
+  | ÷10 against ÷1 | **9.8477** | 9.8398 to 9.8592 | 0.066 % |
+  | ÷100 against ÷10 | **9.8673** | 9.8551 to 9.8759 | 0.069 % |
+
+  - ÷100 = **97.17**. Each mean is good to about 0.025 %, ÷100 to 0.035 %, if the scatter is noise. By §11.16
+    it is not: about 0.05 % and 0.1 %.
+  - Two set-ups for each ratio, 4 runs each: gain 0x1081 with level 0x3333 (9.8452) and gain 0x27AE with
+    0x2333 (9.8501) for ÷10; gain 0x2782 with 0x3FFF at ×1 (9.8707) and gain 0x191C with 0x3333 at ×5
+    (9.8638) for ÷100 against ÷10. The set-ups differ by 0.05 and 0.07 %, inside the scatter.
+  - The closure test below agrees with the ÷10 figure within 0.01 %.
+- **The gain DAC and the gain steps [measured]**, hybrid sensitivity in divisions per volt:
+
+  | Gain code | ×1 | Against channel 2, % | ×2 | ×5 | Level through | Zero-offset code, ×1 |
+  |---|---|---|---|---|---|---|
+  | 0x0000 | 8.68 | +6.4 | 17.73 | 45.96 | ×1 ÷1; ×2 ÷1; ×5 ÷10 | 8188 |
+  | 0x0400 | 8.69 | +6.6 | 17.73 | 45.96 | ×1 ÷1; ×2 ÷1; ×5 ÷10 | 8188 |
+  | 0x0800 | 8.69 | +6.4 | 17.74 | 45.99 | ×1 ÷1; ×2 ÷1; ×5 ÷10 | 8191 |
+  | 0x0C00 | 8.75 | +5.0 | 17.82 | 46.32 | ×1 ÷1; ×2 ÷1; ×5 ÷10 | 8190 |
+  | 0x1000 | 9.51 | −3.2 | 19.36 | 50.16 | ×1 ÷1; ×2 ÷1; ×5 ÷10 | 8196 |
+  | 0x1400 | 13.05 | −5.4 | 26.62 | 69.03 | ×1 ÷1; ×2 ÷1; ×5 ÷10 | 8205 |
+  | 0x1800 | 17.28 | −2.2 | 35.30 | 91.67 | ×1 ÷1; ×2 ÷1; ×5 ÷10 | 8154 |
+  | 0x1C00 | 24.28 | −3.3 | 49.32 | 128.30 | ×1 ÷1; ×2 ÷10; ×5 ÷10 | 8143 |
+  | 0x2000 | 32.31 | +0.1 | 65.96 | 171.55 | ×1 ÷1; ×2 ÷10; ×5 ÷10 | 8114 |
+  | 0x2400 | 44.70 | 0.0 | 91.27 | 237.01 | ÷10 | 8118 |
+  | 0x2800 | 60.83 | +2.2 | 124.09 | 321.94 | ÷10 | 8112 |
+  | 0x2C00 | 83.60 | +4.2 | 170.53 | 442.01 | ÷10 | 8119 |
+  | 0x3000 | 111.35 | +3.1 | 226.93 | 587.03 | ÷10 | 8122 |
+  | 0x3400 | 118.64 | +1.9 | 241.95 | 628.32 | ÷10 | 8122 |
+  | 0x3800 | 119.23 | +1.6 | 243.10 | 629.79 | ÷10 | 8123 |
+  | 0x3C00 | 119.32 | +1.6 | 243.22 | 631.26 | ÷10 | 8122 |
+  | 0x3FFF | 119.33 | +1.7 | 243.16 | 631.22 | ÷10 | 8123 |
+
+  - ×1 runs from 278 to 3819 counts per volt, a factor of 13.7 (channel 2: 14.4). The DAC acts between 0x0C00
+    and 0x3400 here too.
+  - **×2 = 2.039** (2.031 to 2.043) and **×5 = 5.291** (5.272 to 5.309), the same at all 17 codes.
+  - The eight top points of ×1, taken through ÷1 as well, agree within 0.4 %.
+  - "Against channel 2": the ×1 curve of this hybrid over that of §11.14. It runs from −5.4 % (code
+    0x1400) to +6.6 % (code 0x0400). So one curve with a factor for each channel would not do.
+- **The offset DAC [measured]:** −61.8 µV per step at the input of the hybrid (−62.1 to −61.5 over the gain codes;
+  ×2 −61.6, ×5 −61.6). That is the figure of channel 2 within 0.2 %.
+  - With the offset DAC at 0x1FFF the level is 1.3 counts − 5.1 mV × the hybrid sensitivity (within 1.2
+    counts over the ×1 curve). So this amplifier has −5.1 mV of its own offset, against +32.6 mV on channel
+    2, and the digitizer 1 count.
+  - So the zero-offset code stays near 0x1FFF: 8112 to 8205 at ×1 and 8106 to 8183 at ×5.
+  - **The step from 0x1FFF to 0x2000 is 1.9 plain steps.** Read at the gain of 2 mV/div through ÷10, ground
+    level on the BNC, 16 codes round the carry, 6 passes up and down (`ocarry.py`): −1.87 counts, against
+    −0.98 for the mean of the 14 other steps (sd 0.16). So the top bit weighs about 0.9 step
+    (56 µV) too much. The zero of this channel lies at that carry.
+- **A gain code for each setting [measured]**, columns as in §11.14:
+
+  | V/div | Path | Wanted | Gain code | Reached, % | Tuned through | Check in the setting | Error, % | Zero | Per step |
+  |---|---|---|---|---|---|---|---|---|---|
+  | 2 mV | ÷1, ×5 | 16000.0 | 0x2D66 | −0.02 | ÷100, 164.6 at 0x3FFF | – | – | – | – |
+  | 5 mV | ÷1, ×2 | 6400.0 | 0x2DDC | +0.02 | ÷10, 162.9 at 0x2800 | 160.7 at 0x20CD | +0.04 | 8127 | −0.3947 |
+  | 10 mV | ÷1, ×1 | 3200.0 | 0x2E1C | −0.02 | ÷10, 162.7 at 0x2FFF | 159.9 at 0x2199 | −0.01 | 8122 | −0.1979 |
+  | 20 mV | ÷1, ×1 | 1600.0 | 0x253F | −0.02 | ÷10, 162.4 at 0x3FFF | 160.3 at 0x2333 | 0.00 | 8118 | −0.0986 |
+  | 50 mV | ÷1, ×1 | 640.0 | 0x19F1 | −0.03 | ÷1, 160.3 at 0x2800 | 160.3 at 0x2800 | −0.03 | 8149 | −0.0394 |
+  | 100 mV | ÷10, ×1 | 3151.2 | 0x2DE8 | 0.00 | ÷10, 160.3 at 0x2FFF | 160.3 at 0x2FFF | +0.02 | 8118 | −0.1946 |
+  | 200 mV | ÷10, ×1 | 1575.6 | 0x2511 | −0.02 | ÷10, 160.0 at 0x3FFF | 160.0 at 0x3FFF | −0.01 | 8113 | −0.0971 |
+  | 500 mV | ÷10, ×1 | 630.2 | 0x19C4 | +0.01 | ÷1, 157.9 at 0x2800 | 64.0 at 0x3FFF | +0.07 | 8161 | −0.0394 |
+  | 1 V | ÷100, ×1 | 3109.4 | 0x2DB8 | −0.05 | ÷10, 158.1 at 0x2FFF | 32.2 at 0x3FFF | +0.78 | 8119 | −0.1931 |
+  | 2 V | ÷100, ×1 | 1554.7 | 0x24EA | 0.00 | ÷10, 157.9 at 0x3FFF | 16.0 at 0x3FFF | +0.30 | 8121 | −0.0963 |
+  | 5 V | ÷100, ×1 | 621.9 | 0x199B | +0.01 | ÷1, 155.8 at 0x2800 | 6.4 at 0x3FFF | −0.02 | 8157 | −0.0387 |
+  | 10 V | ÷100, ×1 | 310.9 | 0x1078 | +0.02 | ÷1, 155.8 at 0x2FFF | 3.2 at 0x3FFF | −0.47 | 8223 | −0.0193 |
+
+  - "Check in the setting": 5 mV to 200 mV/div within 0.04 %. From 500 mV/div up the largest level gives 64
+    counts or less; the errors are 0.25 counts at most.
+  - 2 mV/div has no check in the setting, as on channel 2 (noise, below).
+  - Against channel 2 the codes differ by −241 to +154. One code is about 0.03 % of gain, so the two inputs
+    are up to 7 % apart at one code.
+- **Closure test [measured]**, as in §11.14. Level code: step in counts, error in % against the table:
+
+  | V/div | Gain code | Through ÷1 | Through ÷10 | Through ÷100 |
+  |---|---|---|---|---|
+  | 2 mV | 0x2D66 | – | 0x2333: 163.00, +0.11 | 0x3FFF: 164.80, +0.09 |
+  | 5 mV | 0x2DDC | 0x20CD: 160.69, +0.04 | 0x2800: 162.84, 0.00 | – |
+  | 10 mV | 0x2E1C | 0x2199: 159.81, −0.05 | 0x2FFF: 162.68, −0.05 | – |
+  | 20 mV | 0x253F | 0x2333: 160.28, −0.03 | 0x3FFF: 162.38, −0.06 | – |
+  | 50 mV | 0x19F1 | 0x2800: 160.28, −0.05 | – | – |
+  | 100 mV | 0x2DE8 | 0x2199: 157.42, −0.02 | 0x2FFF: 160.25, −0.01 | – |
+  | 200 mV | 0x2511 | 0x2333: 157.83, −0.03 | 0x3FFF: 159.93, −0.04 | – |
+  | 500 mV | 0x19C4 | 0x2800: 157.90, −0.01 | – | – |
+  | 1 V | 0x2DB8 | 0x2199: 155.17, −0.12 | 0x2FFF: 158.00, −0.09 | – |
+  | 2 V | 0x24EA | 0x2333: 155.75, −0.02 | 0x3FFF: 157.81, −0.04 | – |
+  | 5 V | 0x199B | 0x2800: 155.82, 0.00 | – | – |
+  | 10 V | 0x1078 | 0x2FFF: 155.75, +0.01 | – | – |
+
+  - All 20 readings: −0.12 to +0.11 %, mean −0.02 %, rms 0.06 % (channel 2: −0.10 to +0.03 %, rms 0.04 %).
+  - Mean by level: 0x20CD +0.04, 0x2199 −0.06, 0x2333 +0.01, 0x2800 −0.01, 0x2FFF −0.04, 0x3FFF −0.01.
+  - Mean by attenuator: ÷1 −0.03 (11), ÷10 −0.02 (8), ÷100 +0.09 (1).
+  - The code of 1 V/div reads 0.09 and 0.12 % low and the code of 2 mV/div 0.09 and 0.11 % high: about 3 gain
+    codes each. They were not tuned again. The other ten settings are within 0.06 %.
+  - **÷1 against ÷10 at one gain code:** 7 settings have both readings. Here the ÷1 reading is +0.01 % from the
+    ÷10 reading on average (−0.03 to +0.03). On channel 2 it is −0.05 % on average, and under it in all seven.
+    - The CAL levels are the same table in both tests, and the hybrid sees the same step in both readings. So
+      the gap of channel 2 is not in the levels. It is in the ÷10 factor of channel 2: the closure readings
+      there want 9.848, the tiles gave 9.8530 and the check without tiles 9.850 [inferred].
+    - So that factor is good to 0.05 %, not 0.02 %. The codes of channel 2 that were tuned through another
+      attenuator position carry it. That is inside the 0.1 % stated in §11.14.
+    - Channel 4 has the gap with the other sign (+0.05 %). So the curve of the ADCs of an input can be the
+      cause as well as its ÷10 factor (§11.16).
+- **2 mV/div through ÷1 cannot be read with the 10 mV level [measured]:** the record touches the end of the
+  scale, as on channel 2.
+  - Ground level on the BNC, ÷1, ×5, gain 0x2D66 (16,000 counts per volt): 4.6 counts rms (0.29 mV). Single
+    peaks reach −42 to +77 counts from the mean in a record of 20,000 samples.
+    - Lines at 12.000 MHz and 40.0 MHz of 2.2 counts each (0.14 mV), at 20 and 24 MHz of 1.0 and at 8 MHz of
+      0.7.
+  - Through ÷10: 3.0 counts rms, peaks of 13 counts, and the lines are gone (40 MHz: 0.4 counts). So the
+    lines and the peaks come in on the cable, as in §11.14.
+  - The step of 162 counts and these peaks do not fit into the 254 counts of the scale.
+  - **The first closure run stopped at this combination.** A record that touches the end of the scale counts
+    as off, and the mean of a record moves by a count or two from one record to the next there. So the
+    centring routine got readings that contradicted each other, and gave up.
+    - Now it forgets what it had and reads again, up to three times. The closure test notes a combination
+      that it cannot centre and goes on to the next one.
+  - The offset DAC is in order in this setting (`oscan.py`, `orelax.py`, `odrive.py`):
+    - The level follows the code by −1.0 count per step.
+    - After a jump of the code the first record, 0.12 s later, has the final level within 1 count. That holds
+      for jumps from far off the scale at either end too.
+    - After 0.4 s of the 1 V square wave in this setting (60 times the scale) the ground level is 3 counts low
+      at 0.12 s and within 1 count after 0.6 s.
+- **The square wave against the steady levels [measured]**, plateau in windows after the edge, in % of the
+  steady step:
+
+  | Window, µs | 5–20 | 20–50 | 50–100 | 100–150 | 150–200 | 200–300 | 300–400 | 400–490 |
+  |---|---|---|---|---|---|---|---|---|
+  | 200 mV/div: ÷10, level 0x3FFF | +0.15 | +0.08 | +0.09 | +0.06 | +0.04 | +0.04 | +0.06 | +0.03 |
+  | 20 mV/div: ÷1, level 0x2333 | +0.28 | +0.14 | +0.11 | +0.08 | +0.05 | +0.05 | +0.03 | +0.03 |
+
+  - Mean over the plateau from 5 µs on: +0.06 % and +0.06 %. So the steady levels stand for the square wave
+    on this input too.
+  - **This ÷10 path has no slow tail.** Channel 2 is 0.5 % short from 5 to 20 µs after the edge (§11.14).
+  - Both positions show a small excess right after the edge instead: +0.15 and +0.28 % from 5 to 20 µs.
+    Channel 2 through ÷1 has +0.03 % there with the same source. So the excess is in this channel [inferred].
+- **How exact [inferred]:** as in §11.14. About 0.1 % against the CAL level of 1.000 V (0.12 % at 2 mV and
+  1 V/div), and about 0.3 % in volts.
+  - Valid for a warm instrument, 100 MS/s, four channels, DC 1 MΩ, and for the plateau of a slow signal. The
+    excess after an edge is not corrected.
+- **State left:** channel 3 at 200 mV/div: front end 2 = 0x107E00, gain 0x2511, offset 0x22F1 (0 V at −2.5
+  divisions). Record 2 trims as above. The CAL BNC gives the 1 kHz square wave of 1.00 V: record 2 reads −85
+  to 83.
+  - Channel 2 is as §11.14 left it (front end 1 = 0x407E00, gain 0x251F, offset 0x2593, its trims). Its BNC
+    is open now. Front ends 0 and 3 are untouched (0x107E00, 0x407600).
+- **Software:** `tools/lc584_proto/gaincal/`, with the results `cal_frame2.json`, `closure_frame2.json`,
+  `sqcheck_frame2*.json`, `ocarry_frame2.json` and the logs of the runs.
+  - Changed: `Cal.centre()` in `gcal.py` and the loop of `closure.py`, as said above.
+  - New tests: `oscan.py` (level and noise against the offset code at 2 mV/div), `orelax.py` (level after a
+    jump of the offset DAC), `odrive.py` (level after an overdrive), `ocarry.py` (steps of the offset DAC
+    round 0x2000).
+- **Open:**
+  - Done since: the channel 4 input (§11.16) and the channel 1 input (§11.17).
+  - The carry of the offset DAC on channel 2 (channel 4: a plain step, §11.16; channel 1: 1.48 steps,
+    §11.17), and its other carries.
+  - The 0.1 % between the four ADCs of record 2 on the steps of the settings (0.02 % on the trim step). By
+    §11.16 it is the size of the step. Record 1, with trims found on 160 counts, has 0.02 to 0.03 % there
+    (§11.17). Such trims for this record are [open].
+  - The excess of 0.15 to 0.28 % in the first 20 µs after an edge on this channel.
+  - The points of §11.14 stay open: the bend of the CAL level, the EEPROM factors (here against 9.848 and
+    97.17), the settings from 500 mV/div up, the calibration in the firmware, the other rates and modes.
+
+### 11.16 Gain calibration with the CAL signal: the channel 4 input (2026-12-14)
+
+- **Set-up:** as in §11.14, with the CAL cable moved to the channel 4 BNC: front end 3, record channel 4
+  (§11.8).
+  - The same firmware (1213-1523), scripts, method and CAL levels as for channels 2 and 3 (§11.14, §11.15).
+  - The instrument had been on for 3.5 hours.
+  - The run has two parts. The first (`fecal.py 3`) stopped after 19 minutes in its last stage, at the check
+    of 2 mV/div (below). The second (`fecal.py 3 --reuse --curves`, 22 minutes, no errors) took the trims and
+    the gain curves of the first, measured the attenuators again and found the codes.
+- **The result against the other two inputs [measured]:**
+
+  | | Channel 4 input | Channel 3 input (§11.15) | Channel 2 input (§11.14) |
+  |---|---|---|---|
+  | ÷10 | 9.8519 | 9.8477 | 9.8530 |
+  | ÷100 against ÷10 | 9.8526 | 9.8673 | 9.8499 |
+  | ÷100 | 97.07 | 97.17 | 97.05 |
+  | Gain step ×2 | 2.025 | 2.039 | 1.984 |
+  | Gain step ×5 | 5.262 | 5.291 | 5.125 |
+  | Gain DAC at ×1, 0x0000 to 0x3FFF, div/V | 8.88 to 119.16 | 8.68 to 119.33 | 8.15 to 117.39 |
+  | Offset DAC, µV per step at the hybrid input | −62.4 | −61.8 | −61.9 |
+  | Offset of the amplifier, mV | −39.5 | −5.1 | +32.6 |
+  | Offset code for 0 V on 0 counts, ×1 | 7543 to 7594 | 8112 to 8205 | 8754 to 9127 |
+
+  - The three ÷10 factors lie within 0.05 % and the three ÷100 factors within 0.12 %.
+  - The hybrids differ by up to 10 % at one gain code (20 % with channel 1, §11.17), and their offsets
+    span 72 mV. So each input needs its own gain codes and its own offset codes.
+- **The four ADCs of the digitizer (record 4)**, ÷1, ×1, gain 0x1000, a step of 166 counts [measured]:
+
+  | | ADC a | b | c | d | Spread |
+  |---|---|---|---|---|---|
+  | Step, all trims 0x200 | 166.60 | 165.75 | 166.68 | 164.93 | 1.76 (1.1 %) |
+  | Gain code found | 0x1F7 | 0x205 | 0x1F5 | 0x214 | |
+  | Offset code found | 0x203 | 0x210 | 0x209 | 0x1E4 | |
+  | Step with these codes | 166.02 | 165.99 | 166.02 | 166.00 | 0.03 (0.02 %) |
+
+  - The middle of the step: 2.68 counts apart before, 0.05 after. Three passes, as for the other records.
+  - In the settings from 10 mV to 200 mV/div the four are 0.11 to 0.12 % apart, as on record 2. ADC a reads
+    0.06 % under the mean there, b 0.05 % and c 0.02 % over it, d −0.01 %: the same in all five settings.
+- **The four ADCs against the size of the step [measured]** (`adcstep.py`). The same reading with steps of
+  136 to 184 counts round the middle of the scale, at ÷1, ×1, gain 0x1000. Each ADC against the mean of the
+  four, in %:
+
+  | Step, counts | 136 | 144 | 152 | 160 | 166 | 168 | 176 | 184 |
+  |---|---|---|---|---|---|---|---|---|
+  | ADC a | −0.25 | −0.25 | −0.16 | −0.06 | 0.00 | +0.02 | +0.02 | −0.02 |
+  | b | +0.04 | +0.10 | +0.10 | +0.05 | −0.01 | −0.02 | −0.06 | −0.07 |
+  | c | +0.22 | +0.17 | +0.09 | +0.02 | 0.00 | −0.01 | 0.00 | +0.04 |
+  | d | −0.01 | −0.01 | −0.02 | −0.01 | 0.00 | +0.01 | +0.04 | +0.06 |
+  | Spread | 0.47 | 0.42 | 0.26 | 0.12 | 0.01 | 0.05 | 0.10 | 0.12 |
+  | Spread at 100 mV/div | 0.47 | 0.42 | 0.25 | 0.10 | 0.02 | 0.06 | 0.10 | 0.12 |
+
+  - **The trims make the four ADCs equal on the step that they were found on (166 counts), and only there.**
+    At 160 counts, the size of the steps in the settings, they are 0.12 % apart, and at 136 counts 0.47 %.
+  - It is not a matter of gain. The last row is the same test in the 100 mV/div setting (÷10, gain 0x2D9C):
+    all figures agree within 0.01 %. Steps read two or three times agree within 0.01 %.
+  - So each ADC has its own curve over the scale. ADC a reads 0.34 counts less than the mean on a step of
+    136 counts (levels of ±68) and the same as the mean at 166 (±83).
+    - A third of a count is what the non-linearity of an 8-bit converter may be. Gain and offset trims
+      cannot take it out, and nothing is wrong [inferred].
+  - This answers the open point of §11.15. Record 2 was trimmed on 152 counts and has 0.1 % at 156 to 163
+    counts. Record 3 was trimmed on 157 counts, inside the range of its settings, and has 0.02 to 0.04 %
+    there [inferred for records 2 and 3; they were not put through this test].
+  - The mean of the four ADCs has a curve of its own as well, which this test cannot show. A tenth of a
+    count on a step of 160 is 0.06 %. About that is the floor of every figure of this method [inferred].
+- **Attenuators [measured]:** tiles as in §11.14, 8 runs for each ratio, measured twice (first and second
+  part of the run). The second is the one in use.
+
+  | Ratio | Mean | The 8 runs | Scatter (sd) | First measurement | Its scatter |
+  |---|---|---|---|---|---|
+  | ÷10 against ÷1 | **9.8519** | 9.8448 to 9.8582 | 0.057 % | 9.8531 | 0.055 % |
+  | ÷100 against ÷10 | **9.8526** | 9.8443 to 9.8634 | 0.067 % | 9.8537 | 0.070 % |
+
+  - ÷100 = **97.07** (first measurement: 97.09).
+  - Two set-ups for each ratio, 4 runs each, from four starting places 2 counts apart: gain 0x0EA7 with
+    level 0x3333 (9.8510) and gain 0x2730 with 0x2333 (9.8527) for ÷10; gain 0x2701 with 0x3FFF at ×1
+    (9.8579) and gain 0x182D with 0x3333 at ×5 (9.8474) for ÷100 against ÷10.
+  - The runs one by one, in the order of the set-ups and places:
+
+  | Run | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+  |---|---|---|---|---|---|---|---|---|
+  | ÷10 against ÷1, first | 9.8591 | 9.8525 | 9.8484 | 9.8477 | 9.8460 | 9.8579 | 9.8595 | 9.8540 |
+  | ÷10 against ÷1, second | 9.8581 | 9.8534 | 9.8464 | 9.8462 | 9.8448 | 9.8582 | 9.8572 | 9.8506 |
+  | ÷100 against ÷10, first | 9.8481 | 9.8634 | 9.8604 | 9.8527 | 9.8457 | 9.8451 | 9.8556 | 9.8586 |
+  | ÷100 against ÷10, second | 9.8535 | 9.8594 | 9.8634 | 9.8551 | 9.8443 | 9.8516 | 9.8478 | 9.8460 |
+
+  - **The ÷10 runs come back place by place:** the second measurement repeats the first within 0.035 %
+    (sd of the differences 0.014 %), while the 8 places are 0.14 % apart. So that scatter is not noise. It
+    belongs to the levels that a run touches: the curve of the ADCs again [inferred].
+    - So the mean of 8 runs is not better than about 0.05 %. §11.14 and §11.15 took the scatter for noise and
+      stated 0.02 to 0.025 %.
+  - The ÷100 against ÷10 runs do not come back so well: differences up to 0.13 % (sd 0.068 %), about as
+    much as the runs of one measurement differ. Why they scatter more than the ÷10 runs is [open].
+- **The gain DAC and the gain steps [measured]**, hybrid sensitivity in divisions per volt:
+
+  | Gain code | ×1 | Against channel 2, % | Against channel 3, % | ×2 | ×5 | Level through | Zero-offset code, ×1 |
+  |---|---|---|---|---|---|---|---|
+  | 0x0000 | 8.88 | +8.9 | +2.3 | 17.98 | 46.65 | ×1 ÷1; ×2 ÷1; ×5 ÷10 | 7575 |
+  | 0x0400 | 8.86 | +8.7 | +2.0 | 17.98 | 46.66 | ×1 ÷1; ×2 ÷1; ×5 ÷10 | 7578 |
+  | 0x0800 | 8.87 | +8.7 | +2.1 | 18.00 | 46.72 | ×1 ÷1; ×2 ÷1; ×5 ÷10 | 7577 |
+  | 0x0C00 | 9.01 | +8.1 | +2.9 | 18.23 | 47.36 | ×1 ÷1; ×2 ÷1; ×5 ÷10 | 7573 |
+  | 0x1000 | 10.38 | +5.7 | +9.2 | 21.01 | 54.56 | ×1 ÷1; ×2 ÷1; ×5 ÷10 | 7594 |
+  | 0x1400 | 14.41 | +4.4 | +10.4 | 29.15 | 75.77 | ×1 ÷1; ×2 ÷1; ×5 ÷10 | 7583 |
+  | 0x1800 | 18.72 | +5.9 | +8.3 | 37.92 | 98.67 | ×1 ÷1; ×2 ÷1; ×5 ÷10 | 7553 |
+  | 0x1C00 | 26.38 | +5.1 | +8.7 | 53.18 | 138.62 | ×1 ÷1; ×2 ÷10; ×5 ÷10 | 7578 |
+  | 0x2000 | 34.09 | +5.7 | +5.5 | 69.03 | 179.89 | ×1 ÷1; ×2 ÷10; ×5 ÷10 | 7568 |
+  | 0x2400 | 47.36 | +6.0 | +5.9 | 96.17 | 250.03 | ÷10 | 7557 |
+  | 0x2800 | 62.73 | +5.4 | +3.1 | 127.18 | 330.58 | ÷10 | 7543 |
+  | 0x2C00 | 86.62 | +8.0 | +3.6 | 175.35 | 455.16 | ÷10 | 7557 |
+  | 0x3000 | 112.29 | +4.0 | +0.8 | 227.31 | 590.46 | ÷10 | 7564 |
+  | 0x3400 | 118.70 | +1.9 | +0.1 | 240.15 | 623.10 | ÷10 | 7565 |
+  | 0x3800 | 119.17 | +1.6 | −0.1 | 241.22 | 627.40 | ÷10 | 7566 |
+  | 0x3C00 | 119.26 | +1.6 | −0.1 | 241.22 | 627.22 | ÷10 | 7566 |
+  | 0x3FFF | 119.16 | +1.5 | −0.1 | 241.29 | 626.33 | ÷10 | 7566 |
+
+  - ×1 runs from 284 to 3816 counts per volt, a factor of 13.5 (channel 2: 14.4, channel 3: 13.7). The DAC
+    acts between 0x0C00 and 0x3400 here too.
+  - **×2 = 2.025** (2.016 to 2.031) and **×5 = 5.262** (5.249 to 5.279), the same at all 17 codes.
+  - The eight top points of ×1, taken through ÷1 as well, agree within 0.32 %.
+  - Against channel 2 the ×1 curve runs from +1.5 % (code 0x3FFF) to +8.9 % (0x0000), against channel 3
+    from −0.1 % (0x3FFF) to +10.4 % (0x1400). The three hybrids agree within 2 % from 0x3400 up and
+    differ most in the middle of the range.
+- **The offset DAC [measured]:** −62.4 µV per step at the input of the hybrid (−62.6 to −62.3 over the gain codes;
+  ×2 −62.2, ×5 −61.8). Channels 2 and 3 have −61.9 and −61.8.
+  - With the offset DAC at 0x1FFF the level is 0.2 counts − 39.5 mV × the hybrid sensitivity (within 2.7
+    counts over the ×1 curve). So this amplifier has −39.5 mV of its own offset.
+  - So the zero-offset code is far from 0x1FFF here: 7543 to 7594 at ×1 and 7541 to 7606 at ×5, about
+    623 steps under it.
+  - **The step from 0x1FFF to 0x2000 is a plain step on this channel:** −0.106 counts, against −0.114 for the
+    mean of the 14 other steps (sd 0.012). That is 0.93 of a plain step.
+    - Read at ÷10, ×5, gain 0x1000 (1,746 counts per volt), ground level on the BNC, 16 codes round the
+      carry, 32 passes up and down (`ocarry.py 3 1000 32`).
+    - The gain of 2 mV/div cannot be used for it here: with the zero 623 steps away, the codes round 0x2000
+      put the level off the scale.
+    - So the heavy top bit of §11.15 (1.9 steps) belongs to the offset DAC of channel 3, not to the type.
+- **A gain code for each setting [measured]**, columns as in §11.14:
+
+  | V/div | Path | Wanted | Gain code | Reached, % | Tuned through | Check in the setting | Error, % | Zero | Per step |
+  |---|---|---|---|---|---|---|---|---|---|
+  | 2 mV | ÷1, ×5 | 16000.0 | 0x2D23 | −0.01 | ÷100, 164.8 at 0x3FFF | – | – | – | – |
+  | 5 mV | ÷1, ×2 | 6400.0 | 0x2DA8 | 0.00 | ÷10, 162.8 at 0x2800 | – | – | – | – |
+  | 10 mV | ÷1, ×1 | 3200.0 | 0x2DD1 | 0.00 | ÷10, 162.7 at 0x2FFF | 159.9 at 0x2199 | +0.03 | 7563 | −0.1999 |
+  | 20 mV | ÷1, ×1 | 1600.0 | 0x24A3 | 0.00 | ÷10, 162.4 at 0x3FFF | 160.4 at 0x2333 | +0.04 | 7553 | −0.1000 |
+  | 50 mV | ÷1, ×1 | 640.0 | 0x18DC | −0.01 | ÷1, 160.3 at 0x2800 | 160.3 at 0x2800 | −0.01 | 7556 | −0.0399 |
+  | 100 mV | ÷10, ×1 | 3152.6 | 0x2D9C | 0.00 | ÷10, 160.3 at 0x2FFF | 160.3 at 0x2FFF | +0.04 | 7560 | −0.1973 |
+  | 200 mV | ÷10, ×1 | 1576.3 | 0x2475 | 0.00 | ÷10, 160.0 at 0x3FFF | 160.0 at 0x3FFF | +0.02 | 7553 | −0.0989 |
+  | 500 mV | ÷10, ×1 | 630.5 | 0x18AE | +0.01 | ÷1, 158.0 at 0x2800 | 63.9 at 0x3FFF | −0.15 | 7563 | −0.0397 |
+  | 1 V | ÷100, ×1 | 3106.1 | 0x2D6A | +0.02 | ÷10, 158.0 at 0x2FFF | 32.2 at 0x3FFF | +0.53 | 7559 | −0.1950 |
+  | 2 V | ÷100, ×1 | 1553.1 | 0x2447 | 0.00 | ÷10, 157.6 at 0x3FFF | 16.2 at 0x3FFF | +1.05 | 7551 | −0.0972 |
+  | 5 V | ÷100, ×1 | 621.2 | 0x187F | 0.00 | ÷1, 155.6 at 0x2800 | 6.5 at 0x3FFF | +1.00 | 7556 | −0.0387 |
+  | 10 V | ÷100, ×1 | 310.6 | 0x0EF0 | +0.01 | ÷1, 155.6 at 0x2FFF | 3.2 at 0x3FFF | +0.51 | 7598 | −0.0193 |
+
+  - "Check in the setting": 10 mV to 200 mV/div within 0.04 %. From 500 mV/div up the largest level gives 64
+    counts or less; the errors are 0.17 counts at most.
+  - 2 mV and 5 mV/div got no check in the setting in this run (noise, below). The closure test read 5 mV/div
+    in the setting: +0.03 %.
+  - The codes are 168 to 301 under those of channel 2 and 52 to 392 under those of channel 3.
+- **Closure test [measured]**, as in §11.14. Level code: step in counts, error in % against the table:
+
+  | V/div | Gain code | Through ÷1 | Through ÷10 | Through ÷100 |
+  |---|---|---|---|---|
+  | 2 mV | 0x2D23 | – | 0x2333: 162.72, −0.01 | 0x3FFF: 164.60, −0.14 |
+  | 5 mV | 0x2DA8 | 0x20CD: 160.68, +0.03 | 0x2800: 162.75, −0.01 | – |
+  | 10 mV | 0x2DD1 | 0x2199: 159.92, +0.02 | 0x2FFF: 162.67, −0.01 | – |
+  | 20 mV | 0x24A3 | 0x2333: 160.39, +0.04 | 0x3FFF: 162.38, −0.01 | – |
+  | 50 mV | 0x18DC | 0x2800: 160.33, −0.01 | – | – |
+  | 100 mV | 0x2D9C | 0x2199: 157.59, +0.05 | 0x2FFF: 160.24, −0.02 | – |
+  | 200 mV | 0x2475 | 0x2333: 158.03, +0.05 | 0x3FFF: 159.99, 0.00 | – |
+  | 500 mV | 0x18AE | 0x2800: 157.98, 0.00 | – | – |
+  | 1 V | 0x2D6A | 0x2199: 155.31, +0.07 | 0x2FFF: 157.95, +0.03 | – |
+  | 2 V | 0x2447 | 0x2333: 155.68, +0.03 | 0x3FFF: 157.62, −0.01 | – |
+  | 5 V | 0x187F | 0x2800: 155.64, −0.01 | – | – |
+  | 10 V | 0x0EF0 | 0x2FFF: 155.56, −0.01 | – | – |
+
+  - All 20 readings: −0.14 to +0.07 %, mean 0.00 %, rms 0.04 % (channel 3: −0.12 to +0.11 %, rms 0.06 %;
+    channel 2: −0.10 to +0.03 %, rms 0.04 %).
+  - Mean by level: 0x20CD +0.03, 0x2199 +0.05, 0x2333 +0.03, 0x2800 −0.01, 0x2FFF 0.00, 0x3FFF −0.04.
+  - Mean by attenuator: ÷1 +0.02 (11), ÷10 −0.01 (8), ÷100 −0.14 (1).
+  - 2 mV/div through ÷1 with the 10 mV level is off the scale, as on the other inputs.
+- **÷1 against ÷10 at one gain code, on the three inputs [measured]:** seven settings have both readings.
+
+  | Input | ÷1 reading against ÷10 reading, mean, % | The seven | ÷10 by the tiles | ÷10 by the pairs |
+  |---|---|---|---|---|
+  | Channel 2 | −0.055 | −0.07 to −0.03 | 9.8530 | 9.8477 |
+  | Channel 3 | +0.007 | −0.03 to +0.03 | 9.8477 | 9.8484 |
+  | Channel 4 | +0.047 | +0.03 to +0.07 | 9.8519 | 9.8565 |
+
+  - "÷10 by the pairs": the factor that would bring the two readings together.
+  - The mean of the three inputs is 0.00 %. So the CAL levels, which all three share, are not the cause.
+  - On channels 2 and 4 all seven pairs have one sign, and the two signs are opposite. So the gap belongs to
+    the input: to its ÷10 factor by the tiles, or to its ADCs, which read the two steps of a pair at
+    different levels.
+    - §11.15 put the gap of channel 2 into its ÷10 factor. That stays possible. The curve of the ADCs
+      explains a gap of this size as well, and the test above shows that it is there [inferred].
+  - So the ÷10 factors are good to about 0.05 %. They and the codes were left as they are.
+- **How well a reading at the gain of 2 mV/div repeats [measured]** (`rep.py 3`). The code 0x2D23, read 12
+  times through each of two paths, in turns of four readings. Error in % against the table:
+
+  | Through | The 12 readings | Mean | sd |
+  |---|---|---|---|
+  | ÷10, level 0x2333 | −0.09 0.00 +0.09 −0.16, −0.08 +0.07 +0.01 +0.08, −0.02 −0.01 −0.05 −0.04 | −0.02 | 0.07 |
+  | ÷100, level 0x3FFF | −0.20 −0.02 −0.13 −0.05, −0.05 −0.18 −0.20 −0.15, −0.09 −0.06 −0.19 −0.11 | −0.12 | 0.07 |
+
+  - There is no trend over the 30 s after a change of the path. So one reading scatters by 0.07 % (sd)
+    at this gain: 0.12 counts on a step of 163.
+  - The tuning of this code ended on one reading through ÷100, −0.01 %. The closure test read −0.14 %. Both
+    are single readings of this scatter.
+  - **Between the two paths lie 0.10 %**, more than the scatter leaves (0.03 % for the difference of the
+    two means). The code is right through ÷10 and 0.12 % low through ÷100.
+    - Channels 2 and 3 have −0.06 and −0.03 % there in the closure test, one reading each.
+    - So the ÷100 factor is good to about 0.1 %. The code was left.
+- **Noise at the gains of 2 mV and 5 mV/div [measured]** (`noise.py 3`), ground level on the BNC:
+
+  | Gain of | Through | rms, counts | rms at the hybrid, mV | Peaks from the mean, counts | Largest lines, counts |
+  |---|---|---|---|---|---|
+  | 2 mV/div (×5, 0x2D23) | ÷1 | 4.76 | 0.30 | −110 to +105 | 12.0 MHz 2.4, 40.0 MHz 2.1, 24.0 MHz 1.5, 8.0 MHz 1.2 |
+  |  | ÷10 | 3.00 | 0.19 | −14 to +16 | 17 kHz 0.4, 40.0 MHz 0.3 |
+  | 5 mV/div (×2, 0x2DA8) | ÷1 | 2.23 | 0.35 | −41 to +46 | 40.0 MHz 1.1, 12.0 MHz 1.0 |
+  |  | ÷10 | 1.57 | 0.24 | −7 to +7 | 50.0 MHz 0.2, 25.0 MHz 0.2 |
+
+  - Peaks: the largest single samples in 8 records of 20,000 samples. Lines: the largest in the spectrum of
+    one record of 65,536 samples.
+  - Through ÷1 the rms and the lines are those of channel 3 (4.6 counts rms at 2 mV/div).
+  - The peaks are rare single samples. At 2 mV/div the record of 65,536 samples had −47 to +58 counts and
+    the 8 records together −110 to +105 (channel 3: −42 to +77 in one record of 20,000 samples). So no
+    difference between the two inputs shows in this.
+  - Through ÷10 the lines and the peaks are gone. So they come in on the cable, as on the other inputs.
+  - At 5 mV/div the step of 160 counts and peaks of 46 just fill the 254 counts of the scale. So it is a
+    matter of chance whether a record touches the end. The check in the calibration run got no reading, the
+    closure test got one.
+  - **The first run stopped at the check of 2 mV/div.** The centring routine could not hold the level
+    (`centre: stuck`), as in the first closure run of §11.15, and the run ended there.
+    - Now the routine raises `gcal.Stuck`, and `Cal.stepm` takes that as a reading off the scale. After three
+      attempts the setting goes without a check.
+- **The square wave against the steady levels [measured]**, plateau in windows after the edge, in % of the
+  steady step:
+
+  | Window, µs | 5–20 | 20–50 | 50–100 | 100–150 | 150–200 | 200–300 | 300–400 | 400–490 |
+  |---|---|---|---|---|---|---|---|---|
+  | 200 mV/div: ÷10, level 0x3FFF | +0.22 | +0.09 | +0.08 | +0.06 | +0.05 | +0.05 | +0.05 | +0.02 |
+  | 20 mV/div: ÷1, level 0x2333 | +0.13 | +0.10 | +0.10 | +0.06 | +0.06 | +0.04 | +0.04 | +0.02 |
+
+  - Mean over the plateau from 5 µs on: +0.06 % and +0.05 %. So the steady levels stand for the square wave
+    on this input too.
+  - This ÷10 path has no slow tail either. Both positions show a small excess right after the edge, as on
+    channel 3: +0.22 and +0.13 % from 5 to 20 µs.
+- **How exact [inferred]:** about 0.1 % against the CAL level of 1.000 V from 5 mV to 500 mV/div. About
+  0.15 % at 2 mV/div and from 1 V/div up, where the ÷100 factor comes in. About 0.3 % in volts, as in §11.14.
+  - Valid for a warm instrument, 100 MS/s, four channels, DC 1 MΩ, and for the plateau of a slow signal. The
+    excess after an edge is not corrected.
+- **State left:** channel 4 at 200 mV/div: front end 3 = 0x407E00, gain 0x2475, offset 0x20A8 (0 V at −2.5
+  divisions). Record 4 trims as above. The CAL BNC gives the 1 kHz square wave of 1.00 V: record 4 reads −85
+  to 85.
+  - Channels 2 and 3 are as §11.14 and §11.15 left them, with their BNCs open. Front end 0 is untouched
+    (0x107E00).
+- **Software:** `tools/lc584_proto/gaincal/`, with the results `cal_frame3.json` (first part:
+  `cal_frame3_run1.json`), `closure_frame3.json`, `sqcheck_frame3*.json`, `ocarry_frame3.json`,
+  `noise_frame3.json`, `adcstep_frame3*.json`, `rep_frame3_0.002.json` and the logs of the runs.
+  - Changed: `gcal.py` (`Stuck`; `Cal.stepm` as said above; new `Cal.look` for the noise of a record and
+    `Cal.leave` for the state left), `oscan.py` (uses them).
+  - New tests: `noise.py <frame>`, `adcstep.py <frame> [V/div]`, `rep.py <frame> [V/div]`.
+- **Open:**
+  - Done since: the channel 1 input, with the trims found on a step of 160 counts (§11.17). Its four ADCs
+    are 0.02 to 0.03 % apart in the settings.
+  - The same trims for records 2, 3 and 4, and `adcstep.py` on records 2 and 3 (each needs the cable on its
+    BNC again).
+  - The 0.10 % between the ÷10 and the ÷100 reading at the gain of 2 mV/div. Channel 1 does not have it
+    (§11.17).
+  - The carry of the offset DAC at 0x2000 on channel 2 (channel 1: 1.48 steps, §11.17), and the other
+    carries.
+  - The excess of 0.13 to 0.22 % in the first 20 µs after an edge on this channel.
+  - The points of §11.14 stay open: the bend of the CAL level, the EEPROM factors (here against 9.852 and
+    97.07), the settings from 500 mV/div up, the calibration in the firmware, the other rates and modes.
+
+### 11.17 Gain calibration with the CAL signal: the channel 1 input (2026-12-14)
+
+- **Set-up:** as in §11.14, with the CAL cable moved to the channel 1 BNC: front end 0, record channel 1
+  (§11.8).
+  - The same firmware (1213-1523), scripts, method and CAL levels as for the other three inputs (§11.14 to
+    §11.16).
+  - The instrument had been on for about 5 hours. One run (`fecal.py 0 --trim160`), 25 minutes, no errors and no
+    stop.
+  - **New: the ADC trims are found on a step of 160 counts** (`--trim160`), the size of the steps in the
+    settings. By §11.16 the trims make the four ADCs equal only on the size of step that they are found on.
+  - This is the last of the four inputs. All four have gain codes now (table below).
+- **The result against the other three inputs [measured]:**
+
+  | | Channel 1 input | Channel 4 (§11.16) | Channel 3 (§11.15) | Channel 2 (§11.14) |
+  |---|---|---|---|---|
+  | ÷10 | 9.8595 | 9.8519 | 9.8477 | 9.8530 |
+  | ÷100 against ÷10 | 9.8567 | 9.8526 | 9.8673 | 9.8499 |
+  | ÷100 | 97.18 | 97.07 | 97.17 | 97.05 |
+  | Gain step ×2 | 2.016 | 2.025 | 2.039 | 1.984 |
+  | Gain step ×5 | 5.114 | 5.262 | 5.291 | 5.125 |
+  | Gain DAC at ×1, 0x0000 to 0x3FFF, div/V | 8.49 to 117.76 | 8.88 to 119.16 | 8.68 to 119.33 | 8.15 to 117.39 |
+  | Offset DAC, µV per step at the hybrid input | −62.5 | −62.4 | −61.8 | −61.9 |
+  | Offset of the amplifier, mV | −24.0 | −39.5 | −5.1 | +32.6 |
+  | Offset code for 0 V on 0 counts, ×1 | 7803 to 8034 | 7543 to 7594 | 8112 to 8205 | 8754 to 9127 |
+  | Offset DAC: the step into 0x2000, in plain steps | 1.48 | 0.93 | 1.9 | – |
+  | ADC trims found on a step of, counts | 160 | 166 | 152 | 157 |
+  | The four ADCs in the settings to 200 mV/div, % apart | 0.02 to 0.03 | 0.11 to 0.12 | 0.08 to 0.13 | 0.02 to 0.04 |
+
+  - The four ÷10 factors lie within 0.12 % and the four ÷100 factors within 0.14 %. This input has the
+    largest of both.
+  - Two hybrids differ by up to 20 % at one gain code (below), and the offsets of the four amplifiers span
+    72 mV. So each input needs its own gain codes and its own offset codes.
+- **The four ADCs of the digitizer (record 1)**, ÷1, ×1, gain 0x1000, a step of 160 counts [measured]:
+
+  | | ADC a | b | c | d | Spread |
+  |---|---|---|---|---|---|
+  | Step, all trims 0x200 | 160.01 | 159.76 | 159.69 | 160.19 | 0.49 (0.3 %) |
+  | Gain code found | 0x1FF | 0x203 | 0x204 | 0x1FC | |
+  | Offset code found | 0x20D | 0x1FF | 0x200 | 0x1F5 | |
+  | Step with these codes | 159.87 | 159.90 | 159.91 | 159.92 | 0.05 (0.03 %) |
+
+  - The middle of the step: 1.55 counts apart before, 0.03 after. Three passes, as for the other records.
+  - The amplitude code 0x2E0B gives the step of 160 counts. The plain run would have used 0x2E1A, a step
+    of 160.65 counts: the gain of this hybrid at 0x1000 puts it there. So on this input the option changed
+    little. On channels 2, 3 and 4 the plain step was 157, 152 and 166 counts.
+  - **In the settings from 5 mV to 200 mV/div the four are 0.02 to 0.03 % apart**, against 0.1 % on records
+    2 and 4. No ADC is more than 0.02 % from the mean of the four there.
+- **The four ADCs against the size of the step [measured]** (`adcstep.py 0`), as in §11.16: steps of 136 to
+  184 counts round the middle of the scale, at ÷1, ×1, gain 0x1000. Each ADC against the mean of the four,
+  in %:
+
+  | Step, counts | 136 | 144 | 152 | 160 | 166 | 168 | 176 | 184 |
+  |---|---|---|---|---|---|---|---|---|
+  | ADC a | +0.06 | −0.02 | −0.03 | −0.02 | +0.02 | +0.04 | +0.07 | +0.06 |
+  | b | +0.15 | +0.08 | +0.01 | 0.00 | 0.00 | +0.01 | +0.07 | +0.16 |
+  | c | −0.09 | −0.09 | −0.03 | +0.01 | +0.01 | 0.00 | 0.00 | +0.04 |
+  | d | −0.12 | +0.03 | +0.06 | +0.01 | −0.03 | −0.05 | −0.15 | −0.26 |
+  | Spread | 0.27 | 0.17 | 0.10 | 0.03 | 0.06 | 0.08 | 0.22 | 0.43 |
+  | Spread at 100 mV/div | 0.26 | 0.16 | 0.09 | 0.02 | 0.06 | 0.09 | 0.23 | 0.43 |
+  | Spread on record 4 (§11.16) | 0.47 | 0.42 | 0.26 | 0.12 | 0.01 | 0.05 | 0.10 | 0.12 |
+
+  - **The four are closest at 160 counts, the step of the trims:** 0.03 % apart there, 0.27 % at 136 counts
+    and 0.43 % at 184. Record 4, trimmed on 166 counts, has its least at 166 (last row). So the place of
+    the least follows the step of the trims, as §11.16 inferred.
+  - The row "at 100 mV/div" is the same test in that setting (÷10, gain 0x2FEC): all figures agree within
+    0.01 %. Steps read two or three times agree within 0.01 %.
+  - The curves of the single ADCs show here too: on a step of 184 counts (levels of ±92) ADC d reads 0.49
+    counts less than the mean and b 0.30 counts more.
+  - So the steps that the calibration reads, 155 to 165 counts, are the same on the four ADCs within
+    0.03 %. A signal of another size still meets the curves: up to 0.8 counts between two ADCs on the
+    steps tried. A table for each ADC could take that out [open].
+- **Attenuators [measured]:** tiles as in §11.14, 8 runs for each ratio, measured once.
+
+  | Ratio | Mean | The 8 runs | Scatter (sd) |
+  |---|---|---|---|
+  | ÷10 against ÷1 | **9.8595** | 9.8529 to 9.8635 | 0.041 % |
+  | ÷100 against ÷10 | **9.8567** | 9.8515 to 9.8621 | 0.030 % |
+
+  - ÷100 = **97.18**.
+  - Two set-ups for each ratio, 4 runs each, from four starting places 2 counts apart: gain 0x0DAD with
+    level 0x3333 (9.8598) and gain 0x288D with 0x2333 (9.8593) for ÷10; gain 0x285A with 0x3FFF at ×1
+    (9.8579) and gain 0x1802 with 0x3333 at ×5 (9.8555) for ÷100 against ÷10.
+  - The runs one by one, in the order of the set-ups and places:
+
+  | Run | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+  |---|---|---|---|---|---|---|---|---|
+  | ÷10 against ÷1 | 9.8619 | 9.8600 | 9.8539 | 9.8633 | 9.8529 | 9.8595 | 9.8614 | 9.8635 |
+  | ÷100 against ÷10 | 9.8555 | 9.8571 | 9.8621 | 9.8569 | 9.8586 | 9.8560 | 9.8559 | 9.8515 |
+
+  - By §11.16 the scatter of such runs is not all noise, so the factors are good to about 0.05 % (÷10) and
+    0.1 % (÷100), as on the other inputs [inferred].
+- **The gain DAC and the gain steps [measured]**, hybrid sensitivity in divisions per volt:
+
+  | Gain code | ×1 | Against ch 4, % | ch 3, % | ch 2, % | ×2 | ×5 | Level through | Zero-offset code, ×1 |
+  |---|---|---|---|---|---|---|---|---|
+  | 0x0000 | 8.49 | −4.4 | −2.2 | +4.1 | 17.12 | 43.37 | ÷1 | 8033 |
+  | 0x0400 | 8.49 | −4.3 | −2.3 | +4.1 | 17.12 | 43.38 | ÷1 | 8033 |
+  | 0x0800 | 8.52 | −3.9 | −1.9 | +4.4 | 17.19 | 43.56 | ÷1 | 8034 |
+  | 0x0C00 | 8.95 | −0.7 | +2.3 | +7.4 | 18.04 | 45.74 | ×1 ÷1; ×2 ÷1; ×5 ÷10 | 8019 |
+  | 0x1000 | 11.38 | +9.6 | +19.7 | +15.9 | 22.94 | 58.15 | ×1 ÷1; ×2 ÷1; ×5 ÷10 | 7951 |
+  | 0x1400 | 15.09 | +4.7 | +15.7 | +9.4 | 30.43 | 77.20 | ×1 ÷1; ×2 ÷1; ×5 ÷10 | 7842 |
+  | 0x1800 | 19.00 | +1.5 | +10.0 | +7.5 | 38.30 | 97.26 | ×1 ÷1; ×2 ÷1; ×5 ÷10 | 7815 |
+  | 0x1C00 | 26.05 | −1.3 | +7.3 | +3.8 | 52.38 | 133.23 | ×1 ÷1; ×2 ÷10; ×5 ÷10 | 7820 |
+  | 0x2000 | 32.66 | −4.2 | +1.1 | +1.2 | 65.80 | 167.15 | ×1 ÷1; ×2 ÷10; ×5 ÷10 | 7803 |
+  | 0x2400 | 43.56 | −8.0 | −2.6 | −2.5 | 88.05 | 223.31 | ×1 ÷1; ×2 ÷10; ×5 ÷10 | 7818 |
+  | 0x2800 | 57.36 | −8.6 | −5.7 | −3.6 | 115.74 | 293.60 | ÷10 | 7823 |
+  | 0x2C00 | 72.89 | −15.9 | −12.8 | −9.1 | 147.16 | 373.03 | ÷10 | 7825 |
+  | 0x3000 | 99.34 | −11.5 | −10.8 | −8.0 | 199.77 | 507.53 | ÷10 | 7830 |
+  | 0x3400 | 115.07 | −3.1 | −3.0 | −1.2 | 231.88 | 587.73 | ÷10 | 7827 |
+  | 0x3800 | 117.53 | −1.4 | −1.4 | +0.2 | 236.90 | 601.27 | ÷10 | 7826 |
+  | 0x3C00 | 117.80 | −1.2 | −1.3 | +0.4 | 237.34 | 601.38 | ÷10 | 7826 |
+  | 0x3FFF | 117.76 | −1.2 | −1.3 | +0.3 | 237.30 | 602.34 | ÷10 | 7827 |
+
+  - ×1 runs from 272 to 3770 counts per volt, a factor of 13.9 (channel 2: 14.4, channel 3: 13.7, channel 4:
+    13.5). The DAC acts between 0x0C00 and 0x3400 here too.
+  - **×2 = 2.016** (2.011 to 2.021) and **×5 = 5.114** (5.105 to 5.127), the same at all 17 codes.
+  - The seven top points of ×1, taken through ÷1 as well, agree within 0.45 %. The largest is at 0x3000,
+    where the ÷1 reading is a step of 174 counts under 34 counts of noise peak to peak. The others
+    agree within 0.21 %. The table has the ÷10 readings.
+  - Against channel 4 the ×1 curve runs from −15.9 % (code 0x2C00) to +9.6 % (0x1000), against channel 3
+    from −12.8 % (0x2C00) to +19.7 % (0x1000), against channel 2 from −9.1 % (0x2C00) to +15.9 %
+    (0x1000).
+    - **So two hybrids differ by up to 20 % at one gain code.** §11.16 had 10 % from three inputs.
+    - This hybrid is the highest of the four from 0x1000 to 0x1800 and the lowest from 0x2400 to 0x3400. The
+      four agree within 2 % from 0x3800 up.
+- **The offset DAC [measured]:** −62.5 µV per step at the input of the hybrid (−63.1 to −62.3 over the gain codes;
+  ×2 −62.4, ×5 −61.9). Channels 2, 3 and 4 have −61.9, −61.8 and −62.4.
+  - With the offset DAC at 0x1FFF the level is 2.2 counts − 24.0 mV × the hybrid sensitivity (within 2.4
+    counts over the ×1 curve). So this amplifier has −24.0 mV of its own offset.
+  - The zero-offset code is 7803 to 8034 at ×1 and 7757 to 7919 at ×5: 157 to 434 steps under 0x1FFF.
+  - **The step from 0x1FFF to 0x2000 is 1.48 plain steps on this channel:** −0.285 counts, against −0.192
+    for the mean of the 14 other steps (sd 0.018).
+    - Read at ÷10, ×5, gain 0x1800 (3,112 counts per volt), ground level on the BNC, 16 codes round the
+      carry, 32 passes up and down (`ocarry.py 0 1800 32`). The levels lie at −82.3 to −85.3 counts
+      there.
+    - The gain of 2 mV/div cannot be used here either: the zero is about 381 steps away, and a step is 1
+      count at that gain.
+    - So three offset DACs have three weights of that bit: 1.9 (channel 3), 1.48 (channel 1) and
+      0.93 (channel 4) plain steps. Here the excess is 30 µV at the hybrid: 0.5 counts at the gain of
+      2 mV/div. Channel 2 is not measured.
+- **A gain code for each setting [measured]**, columns as in §11.14:
+
+  | V/div | Path | Wanted | Gain code | Reached, % | Tuned through | Check in the setting | Error, % | Zero | Per step |
+  |---|---|---|---|---|---|---|---|---|---|
+  | 2 mV | ÷1, ×5 | 16000.0 | 0x2FD4 | −0.05 | ÷100, 164.6 at 0x3FFF | – | – | – | – |
+  | 5 mV | ÷1, ×2 | 6400.0 | 0x300A | +0.01 | ÷10, 162.7 at 0x2800 | 160.7 at 0x20CD | +0.04 | 7828 | −0.4001 |
+  | 10 mV | ÷1, ×1 | 3200.0 | 0x3023 | −0.07 | ÷10, 162.4 at 0x2FFF | 159.8 at 0x2199 | −0.05 | 7829 | −0.2005 |
+  | 20 mV | ÷1, ×1 | 1600.0 | 0x25C8 | −0.01 | ÷10, 162.3 at 0x3FFF | 160.3 at 0x2333 | −0.03 | 7825 | −0.1003 |
+  | 50 mV | ÷1, ×1 | 640.0 | 0x18B2 | −0.01 | ÷1, 160.3 at 0x2800 | 160.3 at 0x2800 | 0.00 | 7811 | −0.0399 |
+  | 100 mV | ÷10, ×1 | 3155.1 | 0x2FEC | −0.03 | ÷10, 160.2 at 0x2FFF | 160.2 at 0x2FFF | −0.02 | 7821 | −0.1979 |
+  | 200 mV | ÷10, ×1 | 1577.5 | 0x2595 | −0.01 | ÷10, 160.0 at 0x3FFF | 160.0 at 0x3FFF | 0.00 | 7816 | −0.0988 |
+  | 500 mV | ÷10, ×1 | 631.0 | 0x1884 | +0.01 | ÷1, 158.1 at 0x2800 | 64.1 at 0x3FFF | +0.19 | 7810 | −0.0397 |
+  | 1 V | ÷100, ×1 | 3109.8 | 0x2FB4 | −0.01 | ÷10, 158.0 at 0x2FFF | 32.1 at 0x3FFF | +0.44 | 7819 | −0.1949 |
+  | 2 V | ÷100, ×1 | 1554.9 | 0x2563 | +0.01 | ÷10, 157.7 at 0x3FFF | 16.1 at 0x3FFF | +0.61 | 7814 | −0.0977 |
+  | 5 V | ÷100, ×1 | 622.0 | 0x1853 | −0.02 | ÷1, 155.8 at 0x2800 | 6.5 at 0x3FFF | +0.82 | 7805 | −0.0391 |
+  | 10 V | ÷100, ×1 | 311.0 | 0x0DDE | 0.00 | ÷1, 155.8 at 0x2FFF | 3.2 at 0x3FFF | +0.20 | 7989 | −0.0195 |
+
+  - "Check in the setting": 5 mV to 200 mV/div within 0.05 %. From 500 mV/div up the largest level gives 64
+    counts or less; the errors are 0.14 counts at most.
+  - 2 mV/div got no check in the setting: a step of 160 counts and the noise peaks at that gain (below) do
+    not fit the scale. The code was tuned through ÷100.
+  - 5 mV/div got its check in this run (+0.04 %). On channel 4 it got none.
+  - The codes of this input minus those of channel 4: +689 at 2 mV/div to −274 at 10 V/div. Minus those of
+    channel 3: +622 to −666. Minus those of channel 2: +388 to −512. The curves cross, so there is no
+    single sign.
+- **The gain codes of the four inputs [measured]**, for 32 counts per division at 100 MS/s on four channels
+  (§11.14 to this section):
+
+  | V/div | 2 mV | 5 mV | 10 mV | 20 mV | 50 mV | 100 mV |
+  |---|---|---|---|---|---|---|
+  | Path | ÷1 ×5 | ÷1 ×2 | ÷1 | ÷1 | ÷1 | ÷10 |
+  | Channel 1 | 0x2FD4 | 0x300A | 0x3023 | 0x25C8 | 0x18B2 | 0x2FEC |
+  | Channel 2 | 0x2E50 | 0x2ECD | 0x2EAA | 0x254E | 0x1984 | 0x2E72 |
+  | Channel 3 | 0x2D66 | 0x2DDC | 0x2E1C | 0x253F | 0x19F1 | 0x2DE8 |
+  | Channel 4 | 0x2D23 | 0x2DA8 | 0x2DD1 | 0x24A3 | 0x18DC | 0x2D9C |
+
+  | V/div | 200 mV | 500 mV | 1 V | 2 V | 5 V | 10 V |
+  |---|---|---|---|---|---|---|
+  | Path | ÷10 | ÷10 | ÷100 | ÷100 | ÷100 | ÷100 |
+  | Channel 1 | 0x2595 | 0x1884 | 0x2FB4 | 0x2563 | 0x1853 | 0x0DDE |
+  | Channel 2 | 0x251F | 0x195A | 0x2E3D | 0x24F0 | 0x192E | 0x0FDE |
+  | Channel 3 | 0x2511 | 0x19C4 | 0x2DB8 | 0x24EA | 0x199B | 0x1078 |
+  | Channel 4 | 0x2475 | 0x18AE | 0x2D6A | 0x2447 | 0x187F | 0x0EF0 |
+
+- **Closure test [measured]**, as in §11.14. Level code: step in counts, error in % against the table:
+
+  | V/div | Gain code | Through ÷1 | Through ÷10 | Through ÷100 |
+  |---|---|---|---|---|
+  | 2 mV | 0x2FD4 | – | 0x2333: 162.75, +0.09 | 0x3FFF: 164.63, −0.01 |
+  | 5 mV | 0x300A | 0x20CD: 160.75, +0.08 | 0x2800: 162.66, +0.01 | – |
+  | 10 mV | 0x3023 | 0x2199: 159.81, −0.05 | 0x2FFF: 162.44, −0.07 | – |
+  | 20 mV | 0x25C8 | 0x2333: 160.30, −0.02 | 0x3FFF: 162.25, −0.02 | – |
+  | 50 mV | 0x18B2 | 0x2800: 160.36, 0.00 | – | – |
+  | 100 mV | 0x2FEC | 0x2199: 157.59, −0.03 | 0x2FFF: 160.25, −0.01 | – |
+  | 200 mV | 0x2595 | 0x2333: 158.03, −0.03 | 0x3FFF: 159.98, −0.01 | – |
+  | 500 mV | 0x1884 | 0x2800: 158.11, 0.00 | – | – |
+  | 1 V | 0x2FB4 | 0x2199: 155.37, −0.01 | 0x2FFF: 157.99, +0.01 | – |
+  | 2 V | 0x2563 | 0x2333: 155.79, −0.02 | 0x3FFF: 157.70, 0.00 | – |
+  | 5 V | 0x1853 | 0x2800: 155.80, −0.02 | – | – |
+  | 10 V | 0x0DDE | 0x2FFF: 155.74, −0.01 | – | – |
+
+  - All 20 readings: −0.07 to +0.09 %, mean −0.01 %, rms 0.04 %.
+    - Channel 4: −0.14 to +0.07 %, rms 0.04 %. Channel 3: −0.12 to +0.11 %, rms 0.06 %.
+      Channel 2: −0.10 to +0.03 %, rms 0.04 %.
+  - Mean by level: 0x20CD +0.08, 0x2199 −0.03, 0x2333 0.00, 0x2800 0.00, 0x2FFF −0.02, 0x3FFF −0.01.
+  - Mean by attenuator: ÷1 −0.01 (11), ÷10 0.00 (8), ÷100 −0.01 (1).
+  - 2 mV/div through ÷1 with the 10 mV level is off the scale, as on the other inputs.
+- **÷1 against ÷10 at one gain code, on the four inputs [measured]:** seven settings have both readings.
+
+  | Input | ÷1 reading against ÷10 reading, mean, % | The seven | ÷10 by the tiles | ÷10 by the pairs |
+  |---|---|---|---|---|
+  | Channel 1 | +0.003 | −0.02 to +0.07 | 9.8595 | 9.8598 |
+  | Channel 2 | −0.055 | −0.07 to −0.03 | 9.8530 | 9.8477 |
+  | Channel 3 | +0.007 | −0.03 to +0.03 | 9.8477 | 9.8484 |
+  | Channel 4 | +0.047 | +0.03 to +0.07 | 9.8519 | 9.8565 |
+
+  - This input has no gap, like channel 3.
+  - The mean of the four inputs is 0.00 %. So the CAL levels are not the cause of the gaps of channels 2
+    and 4, as §11.16 said from three inputs.
+- **How well a reading at the gain of 2 mV/div repeats [measured]** (`rep.py 0`). The code 0x2FD4, read 12
+  times through each of two paths, in turns of four readings. Error in % against the table:
+
+  | Through | The 12 readings | Mean | sd |
+  |---|---|---|---|
+  | ÷10, level 0x2333 | −0.09 −0.04 −0.05 +0.05, −0.02 −0.14 −0.10 +0.08, −0.02 +0.01 −0.04 −0.08 | −0.04 | 0.06 |
+  | ÷100, level 0x3FFF | −0.07 −0.04 −0.05 −0.09, −0.07 +0.03 −0.11 −0.16, +0.01 −0.09 −0.04 −0.05 | −0.06 | 0.05 |
+
+  - There is no trend over the 31 s after a change of the path. One reading scatters by 0.06 % (sd) at
+    this gain: 0.10 counts on a step of 163.
+  - **The two paths agree here:** 0.02 % between the two means, where the scatter leaves 0.02 %. So this
+    input does not have the 0.10 % of channel 4 between the ÷10 and the ÷100 reading.
+  - The mean of the 24 readings is −0.05 %. The tuning ended on one reading of −0.05 % through ÷100. So the
+    code is one or two steps of the gain DAC low (a step is 0.03 % there). It was left.
+- **Noise at the gains of 2 mV and 5 mV/div [measured]** (`noise.py 0`), ground level on the BNC:
+
+  | Gain of | Through | rms, counts | rms at the hybrid, mV | Peaks from the mean, counts | Largest lines, counts |
+  |---|---|---|---|---|---|
+  | 2 mV/div (×5, 0x2FD4) | ÷1 | 4.17 | 0.26 | −79 to +56 | 12.0 MHz 2.0, 40.0 MHz 1.5, 8.0 MHz 1.1, 24.0 MHz 1.0 |
+  |  | ÷10 | 2.83 | 0.18 | −13 to +12 | 5 kHz 0.6, 24 kHz 0.4 |
+  | 5 mV/div (×2, 0x300A) | ÷1 | 2.12 | 0.33 | −38 to +27 | 12.0 MHz 0.8, 40.0 MHz 0.8 |
+  |  | ÷10 | 1.41 | 0.22 | −7 to +6 | 12.5 MHz 0.2, 25.0 MHz 0.1 |
+
+  - Peaks and lines as in §11.16: the largest single samples in 8 records of 20,000 samples, the largest
+    lines in the spectrum of one record of 65,536 samples.
+  - Through ÷1 the rms is a little under that of channel 4 (4.76 counts at 2 mV/div, 2.23 at 5 mV/div). The
+    lines at 12 and 40 MHz are there as well.
+  - Through ÷10 the lines and the rare peaks are gone. So they come in on the cable, as on the other inputs.
+- **The square wave against the steady levels [measured]**, plateau in windows after the edge, in % of the
+  steady step:
+
+  | Window, µs | 5–20 | 20–50 | 50–100 | 100–150 | 150–200 | 200–300 | 300–400 | 400–490 |
+  |---|---|---|---|---|---|---|---|---|
+  | 200 mV/div: ÷10, level 0x3FFF | −0.70 | −0.14 | +0.05 | +0.07 | +0.07 | +0.06 | +0.05 | +0.05 |
+  | 20 mV/div: ÷1, level 0x2333 | +0.05 | +0.08 | +0.08 | +0.06 | +0.05 | +0.02 | +0.04 | +0.02 |
+
+  - Mean over the plateau from 5 µs on: +0.02 % and +0.04 %. So the steady levels stand for the square wave
+    on this input too.
+  - **This ÷10 path has a tail, as that of channel 2:** the step is 0.70 % short from 5 to 20 µs after the
+    edge and 0.14 % short up to 50 µs, and right after that. Channel 2 has 0.48 and 0.10 % (§11.14).
+  - Through ÷1 there is no tail, and no excess: +0.05 % from 5 to 20 µs.
+  - So the inputs go in pairs. Channels 1 and 2 have the tail through ÷10 and nothing through ÷1. Channels 3
+    and 4 have an excess of 0.13 to 0.28 % in both positions and no tail.
+    - A tail through ÷10 alone points at the compensation of that divider [inferred].
+- **How exact [inferred]:** as on the other inputs. About 0.1 % against the CAL level of 1.000 V from 5 mV
+  to 500 mV/div. About 0.15 % at 2 mV/div and from 1 V/div up, where the ÷100 factor comes in. About 0.3 %
+  in volts, as in §11.14.
+  - Valid for a warm instrument, 100 MS/s, four channels, DC 1 MΩ, and for the plateau of a slow signal. The
+    tail of the ÷10 path is not corrected: from 100 mV to 500 mV/div the first 20 µs after an edge read
+    0.70 % short. The ÷100 path was not put through that test.
+- **State left:** channel 1 at 200 mV/div: front end 0 = 0x107E00, gain 0x2595, offset 0x21B3 (0 V at −2.5
+  divisions). Record 1 trims as above. The CAL BNC gives the 1 kHz square wave of 1.00 V: record 1 reads −83
+  to 84.
+  - Channels 2, 3 and 4 are as §11.14 to §11.16 left them, with their BNCs open.
+- **Software:** `tools/lc584_proto/gaincal/`, with the results `cal_frame0.json`, `closure_frame0.json`,
+  `sqcheck_frame0*.json`, `ocarry_frame0.json`, `noise_frame0.json`, `adcstep_frame0*.json`,
+  `rep_frame0_0.002.json` and the logs of the runs.
+  - Changed: `fecal.py` has the option `--trim160` (stage 1 sets the amplitude DAC for a step of 160 counts
+    before it finds the trims; the result file says `trim160`).
+  - New: `pre.py` prints the front-end words and the range of two records of every channel. It changes no
+    setting.
+- **Open:**
+  - Records 2, 3 and 4 with trims found on 160 counts, and `adcstep.py` on records 2 and 3. Each needs the
+    cable on its BNC again.
+  - The curve of each ADC for steps of other sizes: a table for each ADC.
+  - The tail of the ÷10 path of this channel and of channel 2, and the ÷100 paths.
+  - The carry of the offset DAC at 0x2000 on channel 2, and the other carries on all four.
+  - The points of §11.14 stay open: the bend of the CAL level, the EEPROM factors (here against 9.860 and
+    97.18), the settings from 500 mV/div up, the calibration in the firmware, the other rates and modes.

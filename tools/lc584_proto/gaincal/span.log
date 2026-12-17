@@ -1,0 +1,31 @@
+   gain 251f: CAL 2333 through /1 (158.1 counts) against 3fff through /10 (160.0); ratio from the tile figures 0.98797
+      from  -103.0: 157.658, 157.685 against 159.750 from  -103.7: ratio 0.98699 -0.099 %; the steps against the wanted -0.256 %, -0.156 %
+      from   -95.0: 157.678, 157.688 against 159.780 from   -95.8: ratio 0.98687 -0.111 %; the steps against the wanted -0.248 %, -0.138 %
+      from   -87.0: 157.860, 157.923 against 160.010 from   -87.7: ratio 0.98676 -0.123 %; the steps against the wanted -0.116 %, +0.006 %
+      from   -78.9: 157.840, 157.898 against 160.000 from   -79.7: ratio 0.98668 -0.131 %; the steps against the wanted -0.131 %, +0.000 %
+      from   -70.9: 157.692, 157.795 against 159.817 from   -71.6: ratio 0.98702 -0.096 %; the steps against the wanted -0.210 %, -0.114 %
+      from   -63.1: 157.868, 157.933 against 159.970 from   -63.8: ratio 0.98706 -0.092 %; the steps against the wanted -0.111 %, -0.019 %
+      from   -55.1: 157.795, 157.893 against 159.897 from   -55.8: ratio 0.98716 -0.082 %; the steps against the wanted -0.146 %, -0.064 %
+   -> mean -0.105 %, -0.131 .. -0.082, scatter 0.017 %
+   gain 2e73: CAL 2199 through /1 (157.7 counts) against 2fff through /10 (160.3); ratio from the tile figures 0.98349
+      from  -103.1: 157.243, 157.332 against 160.043 from  -104.5: ratio 0.98279 -0.072 %; the steps against the wanted -0.233 %, -0.161 %
+      from   -94.8: 157.305, 157.330 against 160.155 from   -96.2: ratio 0.98228 -0.123 %; the steps against the wanted -0.214 %, -0.091 %
+      from   -86.8: 157.422, 157.502 against 160.252 from   -88.2: ratio 0.98259 -0.092 %; the steps against the wanted -0.122 %, -0.030 %
+      from   -78.7: 157.320, 157.415 against 160.293 from   -80.2: ratio 0.98175 -0.177 %; the steps against the wanted -0.182 %, -0.005 %
+      from   -70.7: 157.295, 157.377 against 160.245 from   -72.2: ratio 0.98185 -0.167 %; the steps against the wanted -0.202 %, -0.035 %
+      from   -62.9: 157.405, 157.465 against 160.298 from   -64.4: ratio 0.98214 -0.137 %; the steps against the wanted -0.139 %, -0.002 %
+      from   -54.8: 157.380, 157.480 against 160.230 from   -56.2: ratio 0.98253 -0.098 %; the steps against the wanted -0.142 %, -0.044 %
+   -> mean -0.124 %, -0.177 .. -0.072, scatter 0.039 %
+   gain 254c: CAL 2333 through /1 (160.4 counts) against 3fff through /10 (162.3); ratio from the tile figures 0.98797
+      from  -104.4: 159.905, 160.028 against 162.090 from  -105.1: ratio 0.98690 -0.108 %; the steps against the wanted -0.266 %, -0.158 %
+      from   -96.4: 159.970, 160.060 against 162.102 from   -97.1: ratio 0.98712 -0.086 %; the steps against the wanted -0.236 %, -0.150 %
+      from   -88.2: 160.195, 160.213 against 162.300 from   -88.9: ratio 0.98708 -0.090 %; the steps against the wanted -0.118 %, -0.028 %
+      from   -80.2: 160.213, 160.262 against 162.312 from   -80.9: ratio 0.98722 -0.076 %; the steps against the wanted -0.097 %, -0.021 %
+      from   -72.0: 160.098, 160.147 against 162.202 from   -72.8: ratio 0.98718 -0.080 %; the steps against the wanted -0.168 %, -0.088 %
+      from   -64.3: 160.173, 160.267 against 162.290 from   -65.1: ratio 0.98725 -0.073 %; the steps against the wanted -0.108 %, -0.034 %
+      from   -56.2: 160.125, 160.248 against 162.240 from   -57.0: ratio 0.98734 -0.064 %; the steps against the wanted -0.129 %, -0.065 %
+   -> mean -0.082 %, -0.108 .. -0.064, scatter 0.014 %
+> lc584 fe | rc 0 | front end 0 (record ch1): 107e00 / front end 1 (record ch3): 407e00 / front end 2 (record ch2): 107600 / front end 3 (record ch4): 407600 / calibrator latch: 00
+   ch1 -10..-2 (-5.66) ch2 -4..5 (0.57) ch3 -84..83 (-0.19) ch4 -17..-7 (-12.31)
+   gain 251f, offset 2592; errors 0; 220 s
+exit 0

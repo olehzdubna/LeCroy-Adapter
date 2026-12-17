@@ -1,0 +1,23 @@
+   /1 carry 2040: below  15.18 (15)   carry  +0.69 +-0.05 (1)   above  15.53 (15)   offset 22a9, level 0
+   /1 carry 2080: below  15.15 (15)   carry  +0.79 +-0.02 (1)   above  15.66 (15)   offset 2327, level -1
+   /1 carry 2100: below  15.14 (15)   carry  +1.14 +-0.02 (1)   above  15.62 (15)   offset 2424, level -4
+   /1 carry 2180: below  15.21 (15)   carry  +0.90 +-0.04 (1)   above  15.53 (15)   offset 2521, level -5
+   /1 carry 2200: below  15.21 (15)   carry  +2.22 +-0.04 (1)   above  15.68 (15)   offset 261e, level -6
+   /1 carry 2280: below  15.20 (15)   carry  +0.97 +-0.03 (1)   above  15.56 (15)   offset 271b, level -7
+   /1 carry 2300: below  15.25 (15)   carry  +1.25 +-0.04 (1)   above  15.41 (15)   offset 2818, level -9
+   /1 carry 2400: below  15.18 (15)   carry  +1.03 +-0.04 (1)   above  15.84 (15)   offset 2a11, level -12
+   /1 carry 2600: below  15.06 (15)   carry  +2.27 +-0.03 (1)   above  15.66 (15)   offset 2e05, level -19
+   /1 carry 2800: below  15.26 (15)   carry  +1.48 +-0.05 (1)   above  15.80 (15)   offset 31e0, level 1
+   /1 carry 2a00: below  15.15 (15)   carry  +2.28 +-0.03 (1)   above  15.58 (15)   offset 35cf, level 1
+   /1 carry 2c00: below  15.31 (15)   carry  +1.09 +-0.03 (1)   above  15.71 (15)   offset 39ba, level 2
+   /1 carry 2e00: below  15.15 (15)   carry  +2.35 +-0.04 (1)   above  15.64 (15)   offset 3da8, level 2
+   /10 carry 2800: below  14.78 (15)   carry  +1.43 +-0.32 (1)   above  16.08 (15)   offset 23c4, level -7
+   /10 carry 2c00: below  15.51 (15)   carry  +1.14 +-0.37 (1)   above  15.79 (15)   offset 2492, level -10
+   /10 carry 3000: below  15.45 (15)   carry  +1.21 +-0.37 (1)   above  15.64 (15)   offset 255f, level -11
+   /10 carry 3400: below  15.24 (15)   carry  +0.61 +-0.30 (1)   above  15.55 (15)   offset 262c, level -12
+   /10 carry 3800: below  15.75 (15)   carry  +1.07 +-0.42 (1)   above  15.49 (15)   offset 26f9, level -13
+   /10 carry 3c00: below  15.53 (15)   carry  +0.39 +-0.29 (1)   above  16.10 (15)   offset 27c6, level -15
+> lc584 fe | rc 0 | front end 0 (record ch1): 107e00 / front end 1 (record ch3): 407e00 / front end 2 (record ch2): 107600 / front end 3 (record ch4): 407600 / calibrator latch: 00
+   ch1 -11..106 (48.02) ch2 -4..6 (0.58) ch3 -85..83 (0.08) ch4 -17..-7 (-12.33)
+   gain 251f, offset 258e; errors 0; 363 s
+exit 0
