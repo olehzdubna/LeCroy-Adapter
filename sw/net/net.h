@@ -23,8 +23,17 @@
 #define NET_CMD_PORT		5000
 
 /*
- * libbsd (cpsw0, µSD, USB), lo0, hostname, dhcpcd in the background. Prints the address on the console when
- * the lease is bound, and calls on_bound (may be NULL). 0 or -1.
+ * USB link to a J721E host (BeagleBone AI-64), docs/17 §4.7. The BBB's mini-B port (USB0) is a USB CDC Ethernet
+ * device, ue0, with a fixed address; the host's end of the link is NET_USB_PEER. All the ports above answer on it.
+ */
+#define NET_USB_IF		"ue0"
+#define NET_USB_ADDR		"10.58.4.2"
+#define NET_USB_PEER		"10.58.4.1"
+#define NET_USB_MASK		"255.255.255.0"
+
+/*
+ * libbsd (cpsw0, µSD, USB), lo0, hostname, dhcpcd in the background (on cpsw0; ue0 gets NET_USB_ADDR). Prints the
+ * address on the console when the lease is bound, and calls on_bound (may be NULL). 0 or -1.
  */
 int net_start(const char *hostname, void (*on_bound)(void));
 

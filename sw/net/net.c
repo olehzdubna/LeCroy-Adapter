@@ -4,6 +4,7 @@
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
+#include <ifaddrs.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -17,6 +18,7 @@
 #include <rtems/dhcpcd.h>
 #include <rtems/shell.h>
 #include <rtems/telnetd.h>
+#include <machine/rtems-bsd-commands.h>
 
 #include "net.h"
 
@@ -51,12 +53,67 @@ static void dhcp_hook(rtems_dhcpcd_hook *hook, char *const *env)
 
 static rtems_dhcpcd_hook dhcp_print = { .name = "print", .handler = dhcp_hook };
 
+/* the USB link has a fixed address; without a DHCP server on it, dhcpcd would only put a link-local one on ue0 */
+static char *dhcpcd_argv[] = { "dhcpcd", "--denyinterfaces", NET_USB_IF, NULL };
+static const rtems_dhcpcd_config dhcpcd_cfg = { .argc = 3, .argv = dhcpcd_argv };
+
+/*
+ * USB0 as a CDC Ethernet device (net.h): FreeBSD's device-side template USB_TEMP_CDCE (1 in dev/usb/usb_ioctl.h, a
+ * kernel header in libbsd) gives the descriptors, and the cdce driver attaches to them as ue0. init.c links both
+ * in. libbsd has no hw.usb.template sysctl, so the template is set here, before the USB stack starts. The host
+ * sees the MAC 2a:02:03:04:05:06 (the template's default); ue0's own MAC differs in the last byte.
+ */
+#define USB_TEMP_CDCE	1
+extern int _bsd_usb_template;		/* usb_template in dev/usb/usb_device.c */
+
+/* -1: no ue0; 0: ue0 without an IPv4 address; 1: with one */
+static int usb_link_state(void)
+{
+	struct ifaddrs *ifa, *p;
+	int st = -1;
+
+	if (getifaddrs(&ifa) != 0)
+		return -1;
+	for (p = ifa; p != NULL; p = p->ifa_next)
+		if (strcmp(p->ifa_name, NET_USB_IF) == 0) {
+			if (st < 0)
+				st = 0;
+			if (p->ifa_addr != NULL && p->ifa_addr->sa_family == AF_INET)
+				st = 1;
+		}
+	freeifaddrs(ifa);
+	return st;
+}
+
+/*
+ * ue0 appears once the USB stack has set up the device side, and may come back new after the host resets the bus,
+ * so this checks twice a second and gives every ue0 without an address NET_USB_ADDR.
+ */
+static void usb_link_task(rtems_task_argument arg)
+{
+	(void)arg;
+	for (;;) {
+		if (usb_link_state() == 0) {
+			char *argv[] = { "ifconfig", NET_USB_IF, "inet", NET_USB_ADDR, "netmask", NET_USB_MASK, "up", NULL };
+			int rc = rtems_bsd_command_ifconfig(7, argv);
+
+			printf("net: %s %s, USB link to %s%s\n", NET_USB_IF, NET_USB_ADDR, NET_USB_PEER,
+			    rc == 0 ? "" : " (ifconfig failed)");
+			if (rc != 0)
+				rtems_task_wake_after(RTEMS_MILLISECONDS_TO_TICKS(5000));
+		}
+		rtems_task_wake_after(RTEMS_MILLISECONDS_TO_TICKS(500));
+	}
+}
+
 int net_start(const char *hostname, void (*on_bound)(void))
 {
 	rtems_status_code sc;
+	rtems_id id;
 
 	bound_cb = on_bound;
 	rtems_bsd_setlogpriority("info");
+	_bsd_usb_template = USB_TEMP_CDCE;
 	sc = rtems_bsd_initialize();
 	if (sc != RTEMS_SUCCESSFUL) {
 		printf("net: rtems_bsd_initialize: %s\n", rtems_status_text(sc));
@@ -68,11 +125,17 @@ int net_start(const char *hostname, void (*on_bound)(void))
 	if (hostname != NULL)
 		sethostname(hostname, strlen(hostname));
 	rtems_dhcpcd_add_hook(&dhcp_print);
-	sc = rtems_dhcpcd_start(NULL);
+	sc = rtems_dhcpcd_start(&dhcpcd_cfg);
 	if (sc != RTEMS_SUCCESSFUL) {
 		printf("net: dhcpcd: %s\n", rtems_status_text(sc));
 		return -1;
 	}
+	/* below the shells (100) and the overload watch (90): it only polls */
+	if (rtems_task_create(rtems_build_name('U', 'S', 'B', 'L'), 150, 16 * 1024, RTEMS_DEFAULT_MODES,
+	    RTEMS_DEFAULT_ATTRIBUTES, &id) == RTEMS_SUCCESSFUL)
+		rtems_task_start(id, usb_link_task, 0);
+	else
+		printf("net: no task for the USB link\n");
 	return 0;
 }
 

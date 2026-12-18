@@ -2662,6 +2662,10 @@ static rtems_task Init(rtems_task_argument arg)
 #define RTEMS_BSD_CONFIG_INIT
 #include <machine/rtems-bsd-config.h>
 
+/* USB0 as a CDC Ethernet device for the J721E host (net.h, net.c): the device templates and the cdce driver */
+SYSINIT_REFERENCE(usb_temp_init);
+SYSINIT_DRIVER_REFERENCE(cdce, uhub);
+
 #define CONFIGURE_APPLICATION_NEEDS_CLOCK_DRIVER
 #define CONFIGURE_APPLICATION_NEEDS_CONSOLE_DRIVER
 #define CONFIGURE_APPLICATION_NEEDS_STUB_DRIVER

@@ -90,6 +90,11 @@ The adapter commands and the wave frames share one lock: they never mix bus acce
 makes the others wait; the acquisition waits (`acq`, `acqt`, frames) let the lock go while the hardware fills
 and waits for the trigger. There is no login, so use it on the lab LAN only.
 
+The same ports answer on a USB link to a J721E host (BeagleBone AI-64, docs/17 §4.7). The BBB's mini-B port is a
+USB CDC Ethernet device `ue0` with the fixed address 10.58.4.2; the host's `usb0` is 10.58.4.1. The console
+prints `net: ue0 10.58.4.2, USB link to 10.58.4.1` each time the host configures the device. Unplug the USB cable
+before a reboot or a `make deploy`: a warm reboot with the cable on the host lands in the AM335x ROM's USB boot.
+
 ```
 tools/bbbcmd.py 192.168.1.42 'ad init' 'ad reset 0' t16     # stops at the first rc != 0
 tools/bbbcmd.py <ip> - < session.txt                # one command per line, # comments

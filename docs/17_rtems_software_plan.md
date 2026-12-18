@@ -262,6 +262,58 @@ Network, via libbsd:
   `ser`, `page`, `ctrl`, `trace`, `fp`). The docs/16 §4 test list then runs as typed commands or as
   host-side scripts.
 
+### 4.7 USB link to the J721E host (2026-12-18, works)
+The J721E end of multi-model-target is a BeagleBone AI-64, linked to the adapter by USB. The BBB's mini-B
+port (USB0) is the device and the AI-64 is the host.
+
+- **What runs on the link:**
+  - The BBB is a USB CDC Ethernet (ECM) device, `ue0`, at 10.58.4.2/24 (`NET_USB_*` in `sw/net/net.h`).
+  - The AI-64's `cdc_ether` driver makes it `usb0`, at 10.58.4.1/24.
+  - Telnet, the command port 5000 and FTP all answer on 10.58.4.2 (tested from the AI-64).
+- **Enumeration:**
+  - It shows up as `16c0:27e1` "USB Ethernet Adapter", at high speed.
+  - Endpoints: interrupt IN 0x88 with 8-byte packets, bulk OUT 0x02 and bulk IN 0x82 with 512-byte packets.
+- **Firmware (`sw/net/net.c`):**
+  - It selects the CDC Ethernet device template (`_bsd_usb_template = 1`) before `rtems_bsd_initialize()`.
+    Under RTEMS this global takes the place of FreeBSD's `hw.usb.template` sysctl, which isn't there.
+  - The `USBL` task watches `ue0`. cdce attaches when the host sets the configuration and detaches when the
+    host drops it, so the task gives `ue0` its address again each time. Re-authorizing the device on the
+    host showed this.
+  - dhcpcd leaves `ue0` alone (`--denyinterfaces`).
+  - `app/adaptertest/init.c` links the template SYSINIT and the cdce driver.
+- **libbsd (`bbb-fixes` 627c2450, 8e8a0332, 4e888f6a):**
+  - **Device templates:** FreeBSD's `sys/dev/usb/template/` is imported from FreeBSD 5982521fe3dd as module
+    `dev_usb_template`; it was missing from libbsd.
+  - **Fix 1, notification length (`if_cdce.c`):** each notification went out as
+    `sizeof(struct usb_cdc_notification)`, 24 bytes. Only the first 8 bytes are the notification; the other
+    16 were leftover stack.
+    - Linux reads the 8-byte interrupt endpoint one packet at a time and took each leftover piece for a new
+      notification: "CDC: unexpected notification fe!".
+    - A zero piece reads as "disconnected", so carrier came up and dropped at once.
+    - The fix sends 8 bytes (connection) and 16 bytes (speed change), from a zeroed buffer.
+  - **Fix 2, link state (`if_cdce.c`):** cdce sets `IFCAP_LINKSTATE`, but only host mode sets the link
+    state, from the device's notifications.
+    - In device mode `ue0` stayed "no carrier", and FreeBSD ignores routes through an interface whose link is
+      down. Every IP packet out of `ue0` counted as "output packets discarded due to no route"; only ARP
+      replies, which skip routing, got out.
+    - Device mode now sets the link up in `cdce_init` and down in `cdce_stop`.
+  - FreeBSD stable/14 has the same code for both bugs, so both fixes are upstream candidates.
+- **AI-64 (TI Processor SDK Linux, kernel 6.1):**
+  - `/etc/systemd/network/50-lc-adapter.network` matches the template's fixed host-side MAC (from
+    `usb_template_cdce.c`) and sets `Address=10.58.4.1/24`.
+  - udev loads `cdc_ether` by itself.
+  - D-Bus is broken on that image, so `networkctl reload` fails; use `systemctl restart systemd-networkd`.
+- **Measured:**
+  - Ping round trip: 0.13 ms average from the AI-64, 0.63 ms from the BBB; no loss either way.
+  - FTP from the µSD card: 2.8 MB/s over USB against 3.2 MB/s over cpsw0 (100 Mbit/s). Both are probably
+    limited by the card.
+  - The link's own throughput is not measured yet; it needs a TCP sink or source on the BBB. FreeBSD's
+    `musb_otg` moves data by PIO, without the CPPI DMA.
+- **Gotcha:** a warm reboot of the BBB with the cable on the powered host ends in the AM335x ROM's USB boot
+  (`0451:6141` "AM335x USB", RNDIS, full speed) instead of the µSD. It happened on both deploys tried that
+  way. Unplug the cable before a reboot or `make deploy`, and plug it in again once the BBB is up. The cause
+  is open.
+
 ## 5. Boot and development loop
 
 ```
