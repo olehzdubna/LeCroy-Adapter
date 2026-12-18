@@ -36,7 +36,7 @@ Status 2026-11-13: phase 0 started. **RTEMS 7 `hello` boots on a bare BBB from ย
     - **libbsd:** the Beagle BSP was missing from `rtems-bsd-cache.h`, so `bus_dmamap_sync` did no cache
       maintenance at all. It now uses a 64-byte line, plus a `dsb` for no-cache maps.
   - **Local commits:**
-    - RTEMS `upgrade/2026-11`: 5132d36ad8 (pinmux), f9e836edd2 (MMU).
+    - RTEMS `upgrade/2026-11`: 5132d36ad8 (pinmux), f9e836edd2 (MMU); patches in `sw/rtems/patches/rtems/`.
     - libbsd `bbb-fixes`: da496561, cc5017d4, ff9199fb, a1504bec, 318edb78, and for the USB link (ยง4.7)
       627c2450, 8e8a0332, 4e888f6a. All eight are in `sw/rtems/patches/libbsd/`, with the base commit and how
       to apply them.

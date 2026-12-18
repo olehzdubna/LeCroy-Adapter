@@ -1,0 +1,47 @@
+From f9e836edd211836a92a11101b2727fbbf9500458 Mon Sep 17 00:00:00 2001
+From: Herding Electrons <olehzdubna@gmail.com>
+Date: Fri, 13 Nov 2026 14:04:38 -0500
+Subject: [PATCH 2/2] bsps/arm/beagle: Map the no-cache sections as Normal
+ memory
+
+The default section table maps the no-cache sections as Device memory.
+They hold DMA buffers (libbsd bus_dma coherent memory) which drivers
+fill with memcpy(), for example the 31-byte USB mass storage command
+block wrapper with the SCSI command at offset 15.  Unaligned accesses to
+Device memory raise a data abort, so inserting a USB stick crashed the
+system in umass_t_bbb_command_callback().
+
+Map these sections as Normal non-cacheable memory.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ bsps/arm/beagle/start/bspstartmmu.c | 16 ++++++++++++++++
+ 1 file changed, 16 insertions(+)
+
+diff --git a/bsps/arm/beagle/start/bspstartmmu.c b/bsps/arm/beagle/start/bspstartmmu.c
+index 39e08a1b54..2e1da560c4 100644
+--- a/bsps/arm/beagle/start/bspstartmmu.c
++++ b/bsps/arm/beagle/start/bspstartmmu.c
+@@ -38,6 +38,22 @@
+ BSP_START_DATA_SECTION static const arm_cp15_start_section_config
+ beagle_mmu_config_table[] = {
+   ARMV7_CP15_START_DEFAULT_SECTIONS,
++  /*
++   * Map the no-cache sections as Normal non-cacheable memory instead of the
++   * default Device memory.  They hold DMA buffers (libbsd bus_dma coherent
++   * memory) which drivers access with unaligned memcpy(), for example the
++   * 31-byte USB mass storage command wrapper.  Unaligned accesses to Device
++   * memory raise a data abort.  The entries override the defaults above.
++   */
++  {
++    .begin = (uint32_t) bsp_section_nocache_begin,
++    .end = (uint32_t) bsp_section_nocache_end,
++    .flags = ARMV7_MMU_DATA_READ_WRITE
++  }, {
++    .begin = (uint32_t) bsp_section_nocachenoload_begin,
++    .end = (uint32_t) bsp_section_nocachenoload_end,
++    .flags = ARMV7_MMU_DATA_READ_WRITE
++  },
+   {
+     .begin = 0x40000000U,
+     .end = 0x4FFFFFFFU,
