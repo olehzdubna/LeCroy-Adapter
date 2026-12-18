@@ -1,0 +1,62 @@
+From 8e8a0332e78ea1d84c6fd756918e2d429cf194f8 Mon Sep 17 00:00:00 2001
+From: Herding Electrons <olehzdubna@gmail.com>
+Date: Fri, 18 Dec 2026 16:37:17 -0500
+Subject: [PATCH 7/8] dev/usb/net/if_cdce: Send notifications at their length
+
+In device mode cdce_intr_write_callback() sent each notification as
+sizeof(struct usb_cdc_notification), 24 bytes, of which only the 8-byte
+header (NETWORK_CONNECTION) or the header plus 8 bytes of data
+(CONNECTION_SPEED_CHANGE) were set; the rest was uninitialised stack.
+
+A host that reads the 8-byte interrupt endpoint one packet at a time,
+like Linux cdc_ether, takes each further 8 bytes for a new
+notification.  It logged "CDC: unexpected notification fe!", and a
+zero piece read as a disconnect, so carrier came up and dropped at
+once.  Zero the request and send only the notification.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ freebsd/sys/dev/usb/net/if_cdce.c | 16 ++++++++++++----
+ 1 file changed, 12 insertions(+), 4 deletions(-)
+
+diff --git a/freebsd/sys/dev/usb/net/if_cdce.c b/freebsd/sys/dev/usb/net/if_cdce.c
+index 1536c84d..0deb3bce 100644
+--- a/freebsd/sys/dev/usb/net/if_cdce.c
++++ b/freebsd/sys/dev/usb/net/if_cdce.c
+@@ -1281,6 +1281,14 @@ tr_setup:
+ 		 * specification and communicating to Mac OS X USB host stack.
+ 		 * Some of the values seems ignored by Mac OS X though.
+ 		 */
++		/*
++		 * Send only the notification itself: 8 bytes of header plus
++		 * wLength bytes of data.  Sending sizeof(req) (24 bytes) put
++		 * 16 bytes of uninitialised stack on the wire; a host polling
++		 * with 8-byte packets (Linux cdc_ether) reads each 8 bytes as a
++		 * new notification and drops carrier on a zero one.
++		 */
++		memset(&req, 0, sizeof(req));
+ 		if (sc->sc_notify_state == CDCE_NOTIFY_NETWORK_CONNECTION) {
+ 			req.bmRequestType = UCDC_NOTIFICATION;
+ 			req.bNotification = UCDC_N_NETWORK_CONNECTION;
+@@ -1290,8 +1298,8 @@ tr_setup:
+ 			USETW(req.wLength, 0);
+ 
+ 			pc = usbd_xfer_get_frame(xfer, 0);
+-			usbd_copy_in(pc, 0, &req, sizeof(req));
+-			usbd_xfer_set_frame_len(xfer, 0, sizeof(req));
++			usbd_copy_in(pc, 0, &req, UCDC_NOTIFICATION_LENGTH);
++			usbd_xfer_set_frame_len(xfer, 0, UCDC_NOTIFICATION_LENGTH);
+ 			usbd_xfer_set_frames(xfer, 1);
+ 			usbd_transfer_submit(xfer); 
+ 
+@@ -1313,8 +1321,8 @@ tr_setup:
+ 			USETDW(req.data + 4, speed); /* Downstream bit rate */
+ 
+ 			pc = usbd_xfer_get_frame(xfer, 0);
+-			usbd_copy_in(pc, 0, &req, sizeof(req));
+-			usbd_xfer_set_frame_len(xfer, 0, sizeof(req));
++			usbd_copy_in(pc, 0, &req, UCDC_NOTIFICATION_LENGTH + 8);
++			usbd_xfer_set_frame_len(xfer, 0, UCDC_NOTIFICATION_LENGTH + 8);
+ 			usbd_xfer_set_frames(xfer, 1);
+ 			usbd_transfer_submit(xfer); 
+ 		}

@@ -37,7 +37,9 @@ Status 2026-11-13: phase 0 started. **RTEMS 7 `hello` boots on a bare BBB from �
       maintenance at all. It now uses a 64-byte line, plus a `dsb` for no-cache maps.
   - **Local commits:**
     - RTEMS `upgrade/2026-11`: 5132d36ad8 (pinmux), f9e836edd2 (MMU).
-    - libbsd `bbb-fixes`: da496561, cc5017d4, ff9199fb, a1504bec, 318edb78.
+    - libbsd `bbb-fixes`: da496561, cc5017d4, ff9199fb, a1504bec, 318edb78, and for the USB link (§4.7)
+      627c2450, 8e8a0332, 4e888f6a. All eight are in `sw/rtems/patches/libbsd/`, with the base commit and how
+      to apply them.
     - All are candidates to send upstream.
 - **HDMI output works (phase 1, 2026-11-13):** `sw/app/hdmitest` shows the test pattern at 1280×720@60.
   The pixel clock is exactly 74.25 MHz, the TDA19988 reports 0x0301, and the EDID reads correctly; the test
@@ -281,7 +283,7 @@ port (USB0) is the device and the AI-64 is the host.
     host showed this.
   - dhcpcd leaves `ue0` alone (`--denyinterfaces`).
   - `app/adaptertest/init.c` links the template SYSINIT and the cdce driver.
-- **libbsd (`bbb-fixes` 627c2450, 8e8a0332, 4e888f6a):**
+- **libbsd (`bbb-fixes` 627c2450, 8e8a0332, 4e888f6a; patches 0006–0008 in `sw/rtems/patches/libbsd/`):**
   - **Device templates:** FreeBSD's `sys/dev/usb/template/` is imported from FreeBSD 5982521fe3dd as module
     `dev_usb_template`; it was missing from libbsd.
   - **Fix 1, notification length (`if_cdce.c`):** each notification went out as

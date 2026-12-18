@@ -1,0 +1,83 @@
+From cc5017d4ee35ca05dd5f753c327079aacc39f93a Mon Sep 17 00:00:00 2001
+From: Herding Electrons <olehzdubna@gmail.com>
+Date: Fri, 13 Nov 2026 13:44:09 -0500
+Subject: [PATCH 2/8] arm/ti/clk: Accept AM3 DPLL reg properties with SSC
+ registers
+
+Device trees since Linux 5.x list five registers for the AM3 DPLLs:
+clkmode, idlest, clksel, ssc_deltam and ssc_modfreq.  parse_dpll_reg()
+rejected more than four cells and ti_dpll_attach() ignored the error, so
+all offsets stayed 0 and every DPLL reported its reference frequency.
+On a BeagleBone Black the PER DPLL read 24 MHz instead of 960 MHz,
+mmc_clk 2.4 MHz instead of 96 MHz, and the SD card failed CMD7 because
+the controller ran the card clock far above the requested rate.
+
+Accept three or five cells and use the first three.  Fail the attach if
+the reg property cannot be parsed.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ freebsd/sys/arm/ti/clk/ti_dpll_clock.c | 25 +++++++++++++++++++++++++
+ 1 file changed, 25 insertions(+)
+
+diff --git a/freebsd/sys/arm/ti/clk/ti_dpll_clock.c b/freebsd/sys/arm/ti/clk/ti_dpll_clock.c
+index dad02461..fc1db318 100644
+--- a/freebsd/sys/arm/ti/clk/ti_dpll_clock.c
++++ b/freebsd/sys/arm/ti/clk/ti_dpll_clock.c
+@@ -157,7 +157,17 @@ parse_dpll_reg(struct ti_dpll_softc *sc) {
+ 	ssize_t numbytes_regs;
+ 	uint32_t num_regs;
+ 	phandle_t node;
++#ifndef __rtems__
+ 	cell_t reg_cells[4];
++#else /* __rtems__ */
++	/*
++	 * Device trees since Linux 5.x add the SSC registers (deltam, modfreq)
++	 * to the AM3 DPLL nodes: reg = <clkmode idlest clksel ssc_deltam
++	 * ssc_modfreq>.  Rejecting them left all offsets 0 and the DPLLs
++	 * reported their reference frequency (PER DPLL 24 MHz, not 960 MHz).
++	 */
++	cell_t reg_cells[5];
++#endif /* __rtems__ */
+ 
+ 	if (sc->dpll_type == TI_AM3_DPLL_X2_CLOCK ||
+ 		sc->dpll_type == TI_OMAP4_DPLL_X2_CLOCK) {
+@@ -175,7 +185,11 @@ parse_dpll_reg(struct ti_dpll_softc *sc) {
+ 	num_regs = numbytes_regs / sizeof(cell_t);
+ 
+ 	/* Sanity check */
++#ifndef __rtems__
+ 	if (num_regs > 4)
++#else /* __rtems__ */
++	if (num_regs > nitems(reg_cells))
++#endif /* __rtems__ */
+ 		return (ENXIO);
+ 
+ 	OF_getencprop(node, "reg", reg_cells, numbytes_regs);
+@@ -187,7 +201,11 @@ parse_dpll_reg(struct ti_dpll_softc *sc) {
+ 		case TI_AM3_DPLL_CLOCK:
+ 		case TI_AM3_DPLL_CORE_CLOCK:
+ 		case TI_AM3_DPLL_X2_CLOCK:
++#ifndef __rtems__
+ 			if (num_regs != 3)
++#else /* __rtems__ */
++			if (num_regs != 3 && num_regs != 5)
++#endif /* __rtems__ */
+ 				return (ENXIO);
+ 			sc->dpll_def.ti_clkmode_offset = reg_cells[0];
+ 			sc->dpll_def.ti_idlest_offset = reg_cells[1];
+@@ -270,7 +288,14 @@ ti_dpll_attach(device_t dev)
+ 	node = ofw_bus_get_node(dev);
+ 
+ 	/* Grab the content of reg properties */
++#ifndef __rtems__
+ 	parse_dpll_reg(sc);
++#else /* __rtems__ */
++	if (parse_dpll_reg(sc) != 0) {
++		device_printf(dev, "unsupported reg property\n");
++		return (ENXIO);
++	}
++#endif /* __rtems__ */
+ 
+ 	/* default flags (OMAP4&AM335x) not present in the dts at moment */
+ 	sc->dpll_def.ti_clkmode_flags = MN_BYPASS_MODE_FLAG | LOCK_MODE_FLAG;

@@ -1,0 +1,32 @@
+From a1504becfd09024d0ec7c108cc729edb8f507bad Mon Sep 17 00:00:00 2001
+From: Herding Electrons <olehzdubna@gmail.com>
+Date: Fri, 13 Nov 2026 14:04:38 -0500
+Subject: [PATCH 4/8] rtemsbsd: Enable DMA cache maintenance for the Beagle BSP
+
+The Cortex-A8 has L1 and L2 data caches with 64-byte lines which are not
+coherent with the DMA masters (CPSW, MMCHS, USB).  The Beagle BSP was
+missing from rtems-bsd-cache.h, so CPU_DATA_CACHE_ALIGNMENT was undefined
+and bus_dmamap_sync() did no cache maintenance at all.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ rtemsbsd/include/machine/rtems-bsd-cache.h | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/rtemsbsd/include/machine/rtems-bsd-cache.h b/rtemsbsd/include/machine/rtems-bsd-cache.h
+index 879b7d5b..9d3dcef0 100755
+--- a/rtemsbsd/include/machine/rtems-bsd-cache.h
++++ b/rtemsbsd/include/machine/rtems-bsd-cache.h
+@@ -56,4 +56,12 @@
+   #define CPU_DATA_CACHE_ALIGNMENT 64
+ #endif
+ 
++#if defined(LIBBSP_ARM_BEAGLE_BSP_H)
++  /*
++   * Cortex-A8: L1 and L2 data caches with 64-byte lines, no coherency with
++   * DMA masters (CPSW, MMCHS, USB).
++   */
++  #define CPU_DATA_CACHE_ALIGNMENT 64
++#endif
++
+ #endif /* _RTEMS_BSD_MACHINE_RTEMS_BSD_CACHE_H_ */

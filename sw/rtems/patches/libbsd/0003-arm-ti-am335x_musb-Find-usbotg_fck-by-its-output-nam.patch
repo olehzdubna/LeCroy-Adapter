@@ -1,0 +1,35 @@
+From ff9199fb8e17033345000aec31206a404f106dc6 Mon Sep 17 00:00:00 2001
+From: Herding Electrons <olehzdubna@gmail.com>
+Date: Fri, 13 Nov 2026 13:44:09 -0500
+Subject: [PATCH 3/8] arm/ti/am335x_musb: Find usbotg_fck by its output name
+
+Device trees since Linux 5.19 name the USB OTG gate node
+clock-usbotg-fck-8@47c with clock-output-names = "usbotg_fck", so the
+clock is registered as "usbotg_fck" and the lookup of "usbotg_fck@47c"
+failed.  Fall back to the output name.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ freebsd/sys/arm/ti/am335x/am335x_musb.c | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+
+diff --git a/freebsd/sys/arm/ti/am335x/am335x_musb.c b/freebsd/sys/arm/ti/am335x/am335x_musb.c
+index 209bba17..73555720 100644
+--- a/freebsd/sys/arm/ti/am335x/am335x_musb.c
++++ b/freebsd/sys/arm/ti/am335x/am335x_musb.c
+@@ -256,6 +256,15 @@ musbotg_attach(device_t dev)
+ 	 * usbotg_fck@47c. see TRM 8.1.12.2 CM_WKUP CM_CLKDCOLDO_DPLL_PER.
+ 	 */
+ 	err = clk_get_by_name(dev, "usbotg_fck@47c", &clk_usbotg_fck);
++#ifdef __rtems__
++	/*
++	 * Device trees since Linux 5.19 name the gate node
++	 * clock-usbotg-fck-8@47c with clock-output-names = "usbotg_fck",
++	 * so the clock is registered under that name.
++	 */
++	if (err)
++		err = clk_get_by_name(dev, "usbotg_fck", &clk_usbotg_fck);
++#endif /* __rtems__ */
+ 	if (err) {
+ 		device_printf(dev, "Can not find usbotg_fck@47c\n");
+ 		return (ENXIO);

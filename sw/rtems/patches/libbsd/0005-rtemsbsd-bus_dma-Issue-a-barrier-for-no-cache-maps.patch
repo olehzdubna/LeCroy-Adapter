@@ -1,0 +1,35 @@
+From 318edb7899b2dde55fcc3c31d8dc0d1e0ec96333 Mon Sep 17 00:00:00 2001
+From: Herding Electrons <olehzdubna@gmail.com>
+Date: Fri, 13 Nov 2026 14:04:38 -0500
+Subject: [PATCH 5/8] rtemsbsd/bus_dma: Issue a barrier for no-cache maps
+
+A BSP may map the no-cache sections as Normal non-cacheable memory, where
+writes can be buffered (Beagle).  Issue a data synchronization barrier in
+bus_dmamap_sync() for buffers in these sections, so that the data is
+visible to the DMA master before the driver starts it, as FreeBSD does
+for coherent maps.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ rtemsbsd/rtems/rtems-kernel-bus-dma.c | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/rtemsbsd/rtems/rtems-kernel-bus-dma.c b/rtemsbsd/rtems/rtems-kernel-bus-dma.c
+index 737a8ddc..d88f5b26 100644
+--- a/rtemsbsd/rtems/rtems-kernel-bus-dma.c
++++ b/rtemsbsd/rtems/rtems-kernel-bus-dma.c
+@@ -421,6 +421,14 @@ bus_dmamap_sync(bus_dma_tag_t dmat, bus_dmamap_t map, bus_dmasync_op_t op)
+ #ifdef __arm__
+ 	if (begin >= (uintptr_t)bsp_section_nocache_begin &&
+ 	    end <= (uintptr_t)bsp_section_nocachenoload_end) {
++		/*
++		 * No cache maintenance is needed, but a BSP may map the no-cache
++		 * sections as Normal non-cacheable memory (Beagle), where writes
++		 * can be buffered.  Make the buffer contents visible to the DMA
++		 * master before the driver starts it, as FreeBSD does for
++		 * coherent maps.
++		 */
++		_ARM_Data_synchronization_barrier();
+ 		return;
+ 	}
+ #endif

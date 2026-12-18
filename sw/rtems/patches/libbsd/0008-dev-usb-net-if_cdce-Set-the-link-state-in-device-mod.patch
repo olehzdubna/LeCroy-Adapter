@@ -1,0 +1,51 @@
+From 4e888f6a56491e874d364087e77538bd8beb2ced Mon Sep 17 00:00:00 2001
+From: Herding Electrons <olehzdubna@gmail.com>
+Date: Fri, 18 Dec 2026 16:37:17 -0500
+Subject: [PATCH 8/8] dev/usb/net/if_cdce: Set the link state in device mode
+
+cdce sets IFCAP_LINKSTATE, but only host mode sets the link state, from
+the device's NETWORK_CONNECTION notifications.  In device mode the
+interface stayed "no carrier", and the routes through an interface
+with IFCAP_LINKSTATE whose link is not up are not used: every IP
+packet out of it counted as "output packets discarded due to no
+route", and only ARP replies, which skip the routing table, got out.
+
+cdce attaches when the host sets the configuration, so in device mode
+set the link up in cdce_init() and down in cdce_stop().
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ freebsd/sys/dev/usb/net/if_cdce.c | 13 +++++++++++++
+ 1 file changed, 13 insertions(+)
+
+diff --git a/freebsd/sys/dev/usb/net/if_cdce.c b/freebsd/sys/dev/usb/net/if_cdce.c
+index 0deb3bce..5dd49654 100644
+--- a/freebsd/sys/dev/usb/net/if_cdce.c
++++ b/freebsd/sys/dev/usb/net/if_cdce.c
+@@ -988,6 +988,16 @@ cdce_init(struct usb_ether *ue)
+ 
+ 	if_setdrvflagbits(ifp, IFF_DRV_RUNNING, 0);
+ 
++	/*
++	 * In device mode no NETWORK_CONNECTION notification comes in to
++	 * set the link state, and with IFCAP_LINKSTATE the routes through
++	 * this interface stay unusable ("no route") until the link is up.
++	 * cdce attaches when the host sets the configuration, so the link
++	 * is up while we run.
++	 */
++	if (usbd_get_mode(sc->sc_ue.ue_udev) == USB_MODE_DEVICE)
++		if_link_state_change(ifp, LINK_STATE_UP);
++
+ 	/* start interrupt transfer */
+ 	usbd_transfer_start(sc->sc_xfer[CDCE_INTR_RX]);
+ 	usbd_transfer_start(sc->sc_xfer[CDCE_INTR_TX]);
+@@ -1015,6 +1025,9 @@ cdce_stop(struct usb_ether *ue)
+ 
+ 	if_setdrvflagbits(ifp, 0, IFF_DRV_RUNNING);
+ 
++	if (usbd_get_mode(sc->sc_ue.ue_udev) == USB_MODE_DEVICE)
++		if_link_state_change(ifp, LINK_STATE_DOWN);
++
+ 	/*
+ 	 * stop all the transfers, if not already stopped:
+ 	 */

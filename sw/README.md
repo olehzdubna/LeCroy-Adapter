@@ -16,7 +16,7 @@ The plan is in [docs/17](../docs/17_rtems_software_plan.md). This directory hold
 | `ui/` | The scope screen and controls in portable C (RGB565 drawing, fonts, menus), the wave frame format `wave_proto.h`, a simulated scope (docs/20) | BBB, host, desktop app |
 | `scopepanel/` | Qt6 desktop mock-up of the 93xx front panel and screen, live over ports 5000/5001 or on the simulator (CMake, docs/20 §4) | PC |
 | `host/` | Host tests against a simulated 9304 main board and a scripted panel | PC |
-| `rtems/` | BSP `config.ini`, U-Boot config, board DTS, image and DTB scripts | PC |
+| `rtems/` | BSP `config.ini`, U-Boot config, board DTS, image and DTB scripts, libbsd patches (`patches/libbsd/`) | PC |
 
 The portable code reaches the hardware only through `struct bus_port` (`bus/bus.h`) and `struct fp_link`
 (`panel/fp.h`).
@@ -29,6 +29,9 @@ make images     # /work/RTEMS/images/bbb-<app>.img, bootable µSD images (+ DTBs
 make test       # host tests (gcc, AddressSanitizer + UBSan)
 make deploy     # in-place update of the running BBB over the network, no µSD swap (below)
 ```
+
+libbsd must carry the patches in `rtems/patches/libbsd/` (clocks, DMA cache, USB device mode); its README has the
+base commit and the build commands.
 
 ### In-place update (`sys/update.h`)
 `sd mount` mounts the µSD's FAT partition (the one U-Boot boots from) at `/sd` and starts an FTP server on
