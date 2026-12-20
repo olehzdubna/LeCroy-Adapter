@@ -146,5 +146,5 @@ out:
 int net_panel_start(uint16_t port, const struct net_panel_ops *o)
 {
 	ops = o;
-	return net_tcp_server("PANL", port, 1, 115, false, serve);
+	return net_tcp_server("PANL", port, 1, 115, false, 1, serve);
 }

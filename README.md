@@ -12,16 +12,16 @@ This repository contains:
 The adapter board connects the BBB's GPMC bus to the scope's 68k-style backplane with 74-series logic and no
 CPLD or FPGA. It has a PAGE/CTRL/STATUS register set, Intel→Motorola strobe logic, DSACK→WAIT and a bus time-out.
 
-## Status (2026-12-17)
+## Status (2026-12-20)
 
 | | |
 |---|---|
 | **Rev C board** | Built (ordered 2026-10-25). Runs in a 9304 and a 9374: identification, front end, calibration, trigger, time base and acquisition are being brought up (`docs/16`, `docs/18`, `docs/19`). |
 | **Rev D board** | Built; runs in a 9314 and an LC584 since 2026-12-12 (`docs/12` §11). Turns the rev C bodges into parts and moves the BBB and J1 for the LC584's shield. Open on the 9314: MTB411 reads are stable only about 600 ns into the cycle. |
 | **Rev D1 board** | Rev D with side cut-outs at J1, the battery connector on the top side and a cleaned-up silkscreen. Fab files are done; not ordered yet (`docs/12` §9). |
-| **LC584** | Acquires on all four channels, 2 GS/s each, and 8 GS/s on one input with host scripts. The gain of all four inputs is calibrated with the CAL signal (`docs/12` §11.3–11.17); the tables are not in the firmware yet. |
+| **LC584** | Acquires on all four channels, 2 GS/s each, and 8 GS/s on one input with host scripts. The gain of all four inputs is calibrated with the CAL signal (`docs/12` §11.3–11.17). The firmware sets V/div from that table (with the ADC trims, kept on the µSD card) and reads the CAL level to 0.1 % from 5 mV to 1 V/div; it serves live frames with a software trigger on the wave port, 40 to 247 frames/s on four channels (`docs/12` §11.18). No hardware trigger yet. |
 | **Firmware** | RTEMS 7 on the BBB. A bring-up shell, telnet and a script port over the network, in-place updates, the front-panel link and HDMI output (`sw/README.md`, `docs/17`). A USB CDC Ethernet link to a BeagleBone AI-64 host, with the front panel's key and knob events on TCP port 5002 (`docs/17` §4.7, `docs/20` §7). |
-| **Screen / UI** | Portable C core (`docs/20`). Runs in a Qt6 desktop mock-up of the 93xx front panel, and full screen on a BeagleBone AI-64 in the LC-series screen layout, driven by the LC584's own front panel over the USB link (`sw/scopegui`, `docs/20` §7). The traces there are simulated until the adapter serves LC584 records. |
+| **Screen / UI** | Portable C core (`docs/20`). Runs in a Qt6 desktop mock-up of the 93xx front panel, and full screen on a BeagleBone AI-64 in the LC-series screen layout, driven by the LC584's own front panel over the USB link (`sw/scopegui`, `docs/20` §7). It shows the LC584's live traces from the adapter's wave port (`--sim` for simulated ones). |
 
 ## Layout
 

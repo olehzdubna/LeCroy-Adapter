@@ -35,32 +35,50 @@ Scope::Scope(QObject *parent)
 	struct ui_host host;
 
 	wave_sim_init(sim);
-	host.ctx = sim;
-	host.vert = wave_sim_vert;
-	host.timebase = wave_sim_timebase;
-	host.trigger = wave_sim_trigger;
+	host.ctx = this;
+	host.vert = hostVert;
+	host.timebase = hostTimebase;
+	host.trigger = hostTrigger;
 	ui_init(u, &host);
 	u->sample_min_ns = 0.5;		// LC584: 2 GS/s with four channels
 	ui_apply_all(u);
 	msgAge.start();
 	fpsClock.start();
+	reapplied.start();
 	connect(&timer, &QTimer::timeout, this, &Scope::tick);
 	timer.start(20);		// 50 frames/s at most: more would never be seen
+	connect(&wl, &ScopeLink::connectionChanged, this, &Scope::adapterUp);
+	connect(&wl, &ScopeLink::frameReceived, this, &Scope::adapterFrame);
+	connect(&wl, &ScopeLink::commandDone, this, &Scope::adapterDone);
+	reconnect.setSingleShot(true);
+	connect(&reconnect, &QTimer::timeout, this, [this] { wl.connectTo(adapterHost); });
 }
 
 Scope::~Scope()
 {
+	// the sockets close after this body and would call back into the freed ui core
+	disconnect(&wl, nullptr, this, nullptr);
 	delete u;
 	delete sim;
 }
 
-// the next frame (the simulator for now), then a redraw
+// the next frame: a request to the adapter when none is out, or one from the simulator; then a redraw
 void Scope::tick()
 {
 	struct wave_req req;
 	size_t n;
 
-	if (ui_next_request(u, &req)) {
+	if (live) {
+		if (wl.isConnected() && !wl.waiting() && ui_next_request(u, &req)) {
+			wl.request(req);
+			reqAge.start();
+			reqLimitMs = req.timeout_ms + 3000;
+		} else if (wl.waiting() && reqAge.isValid() && reqAge.elapsed() > reqLimitMs) {
+			// no frame: start again (the adapter went away without closing the link)
+			adapterUp(false, "no frame for " + QString::number(reqAge.elapsed() / 1000.0, 'f', 1) + " s");
+			wl.disconnectFrom();
+		}
+	} else if (ui_next_request(u, &req)) {
 		n = wave_sim_frame(sim, &req, seq++, frame.data(), frame.size());
 		if (n >= sizeof(struct wave_hdr)) {
 			ui_frame(u, reinterpret_cast<const struct wave_hdr *>(frame.data()),
@@ -73,6 +91,97 @@ void Scope::tick()
 		fpsFrames = 0;
 	}
 	emit changed();
+}
+
+// --- the adapter (sw/scopepanel/link.cpp): wave port 5001, command port 5000 ---
+
+void Scope::startAdapter(const QString &h)
+{
+	adapterHost = h;
+	adapter = "adapter " + adapterHost + ": connecting";
+	wl.connectTo(adapterHost);
+}
+
+void Scope::adapterUp(bool up, const QString &why)
+{
+	if (up == live)
+		return;
+	live = up;
+	u->have_frame = false;
+	if (up) {
+		adapter = "adapter " + adapterHost;
+		ui_apply_all(u);	// every setting to the adapter
+	} else {
+		adapter = "adapter " + adapterHost + ": " + why;
+		reconnect.start(2000);
+	}
+	qInfo().noquote() << adapter;
+	emit changed();
+}
+
+void Scope::adapterFrame(const QByteArray &f)
+{
+	const auto *h = reinterpret_cast<const struct wave_hdr *>(f.constData());
+	QString st = "adapter " + adapterHost;
+
+	ui_frame(u, h, reinterpret_cast<const int8_t *>(f.constData() + sizeof(struct wave_hdr)));
+	fpsFrames++;
+	if (h->status & WAVE_ST_ERROR)
+		st += ": no frames (lc584 init?)";
+	// lc584 init forgets the front-end settings: send them again
+	for (int i = 0; i < UI_CHANNELS && (h->status & (WAVE_ST_TRIGGERED | WAVE_ST_AUTO)); i++)
+		if ((h->ch_mask & (1u << i)) && !(h->ch[i].flags & WAVE_CH_SET) && reapplied.elapsed() > 3000) {
+			reapplied.restart();
+			ui_apply_all(u);
+		}
+	if (st != adapter) {
+		adapter = st;
+		qInfo().noquote() << adapter;
+	}
+}
+
+void Scope::adapterDone(const QString &line, int rc, const QString &output)
+{
+	if (rc == 0)
+		return;
+	const QString why = output.trimmed().section('\n', -1);
+
+	qWarning().noquote() << QString("adapter: %1: rc %2: %3").arg(line).arg(rc).arg(output.trimmed());
+	notice(line.section(' ', 0, 0) + ": " + (why.isEmpty() ? QString("rc %1").arg(rc) : why));
+	emit changed();
+}
+
+// the ui core's settings: always to the simulator, and as the LC584's shell commands while connected
+void Scope::hostVert(void *ctx, int ch, const struct ui_channel *c)
+{
+	static const char *const bwl[] = { "full", "200m", "25m" };
+	auto *s = static_cast<Scope *>(ctx);
+	const QString n = QString::number(ch + 1);
+
+	wave_sim_vert(s->sim, ch, c);
+	if (s->live)
+		s->wl.command(QString("vert %1 %2 %3 %4 %5").arg(n, ui_range_names[c->range],
+		    c->coupling == WAVE_CPL_AC1M ? "ac" : "dc").arg(c->offset_div, 0, 'f', 2)
+		    .arg(bwl[c->bwl >= 0 && c->bwl <= 2 ? c->bwl : 0]), "vert" + n);
+}
+
+void Scope::hostTimebase(void *ctx, double sample_ns, uint32_t rec_points)
+{
+	auto *s = static_cast<Scope *>(ctx);
+
+	wave_sim_timebase(s->sim, sample_ns, rec_points);
+	if (s->live)
+		s->wl.command(QString("tb584 %1 %2").arg(sample_ns, 0, 'g', 9).arg(rec_points), "tb");
+}
+
+void Scope::hostTrigger(void *ctx, int src, int slope, int cpl, float level_div)
+{
+	auto *s = static_cast<Scope *>(ctx);
+
+	wave_sim_trigger(s->sim, src, slope, cpl, level_div);
+	if (s->live)	// the software trigger has no coupling of its own yet
+		s->wl.command(QString("trig584 %1 %2 %3").arg(src + 1).arg(slope ? "neg" : "pos")
+		    .arg(level_div, 0, 'f', 3), "trig");
 }
 
 void Scope::notice(const QString &s)

@@ -13,13 +13,14 @@ the plain SDK without Edge AI) was built from this layer as of commit a03514b.
 | `linux-bb.org_6.12.bbappend` | Kernel fragment `lc-adapter-usb.cfg`: `cdc_ether` (the RTEMS link), `rndis_host` (the BBB's USB boot), `cdc_ncm`, `usbmon` |
 | `lc-adapter-net` | systemd-networkd: `50-lc-adapter.network` gives the link 10.58.4.1/24 (matched on the host-side MAC of FreeBSD's CDC template); `51-lc-usbboot.network` gives every RNDIS device 10.58.5.1/24. dnsmasq `lc-usbboot.conf`: BOOTP and TFTP from `/srv/tftp/bbb` on 10.58.5.0/24 only, no DNS |
 | `dnsmasq_%.bbappend` | Leaves out the recipe's drop-in that switches off systemd-resolved's stub listener (our dnsmasq has no DNS) |
-| `packagegroup-lc-adapter` | The above plus iperf3, tcpdump, ethtool, usbutils, rsync, picocom, python3 with pyserial |
+| `packagegroup-lc-adapter` | The above plus iperf3, tcpdump, ethtool, usbutils, rsync, picocom, python3 with pyserial, and `lc-scopegui` when `LC_SW_SRC` is set |
 | `u-boot-bbb` | The adapter BBB's U-Boot: v2025.10 `am335x_evm` plus `files/bbb.cfg`, the same as on its µSD card (full config `sw/rtems/u-boot-am335x.config`). Built in meta-ti's `k3r5` multiconfig, whose 32-bit ARM toolchain suits the AM335x; deploys `bbb/u-boot-spl.bin`, `bbb/u-boot.img` and `bbb/MLO` |
 | `lc-bbb-usbboot` | Installs `u-boot-spl.bin` and `u-boot.img` from there in `/srv/tftp/bbb` (`mcdepends` on `u-boot-bbb`) |
 | `lc-ai64-edgeai-image` | `tisdk-edgeai-image` (TI's full SDK image with the GUI, GStreamer, TIDL and the accelerator firmware) plus the package group and `lc-ai64-edgeai-dtb`. Written with `wic/lc-ai64-sdimage-extlinux.wks.in`: U-Boot boots the kernel itself from `extlinux/extlinux.conf` and the merged device tree, no GRUB. (Booted over EFI, GRUB faulted: U-Boot's memory map offers it 0x9e780000–0x9e800000 below OP-TEE, which U-Boot's own page tables leave unmapped, and with the vision apps regions reserved GRUB's heap lands there) |
 | `wic/lc-ai64-sdimage-extlinux.wks.in` | meta-ti's two-partition SD card layout with `bootimg-partition` in place of `bootimg-efi`: wic writes `extlinux.conf` with the root partition's PARTUUID |
 | `lc-ai64-edgeai-dtb` | The vision apps memory map for the AI-64: `k3-j721e-beagleboneai64-edgeai-apps.dtso` switches off the IPC carveouts of the kernel's `k3-j721e-ti-ipc-firmware.dtsi`, reserves the 25 regions of `k3-j721e-vision-apps-memory-map.dtsi` and gives the nine remote cores theirs, like TI's `k3-j721e-edgeai-apps.dtbo`. Merged into the kernel's dtb with `fdtoverlay` at build time, since U-Boot's EFI boot applies no overlays. Also installs both files in `/boot/dtb/ti` |
-| `lc-scopegui` | The scope's screen, `sw/scopegui` (docs/20 §7): Qt6 Widgets, built from a copy of the repository's `sw/` tree that `LC_SW_SRC` names (externalsrc), since the image's Qt has no moc on the board. Not in the image yet: copy `scopegui` from the recipe's build folder to the board |
+| `lc-scopegui` | The scope's screen, `sw/scopegui` (docs/20 §7): Qt6, an OpenGL window, built from a copy of the repository's `sw/` tree that `LC_SW_SRC` names (externalsrc), since the image's Qt has no moc on the board. `scopegui.service` starts it full screen at boot (eglfs) |
+| `edgeai-init.bbappend`, `emptty_%.bbappend` | With `LC_SW_SRC` set, TI's Edge AI demo and Weston's display manager stay installed but are not started at boot, so the scope screen has the display |
 | `ti-vision-apps.bbappend` | The edgeai brand would fetch the 11.01 vision apps: builds the J721E ones at `REL.PSDK.ANALYTICS.11.02.02.06` from our manifest instead (Edge AI parts below), with `nlohmann-json` and `stb`, which the edgeai brand leaves out |
 | `ti-edgeai-firmware.bbappend` | The DSP/R5F firmware from our own RTOS SDK build instead of TI's prebuilt one, plus the links for the main R5F cluster 1 (`j7-main-r5f1_*`) |
 | `edgeai-dl-inferer.bbappend` | Two patches from the BeagleY-AI build: the TIDL execution provider options and no graph optimisation with ONNX Runtime 1.23 |
@@ -97,5 +98,14 @@ from our side, each set by a variable in `local.conf` (the recipes stop with a n
 LC_SW_SRC = "/path/to/lc-src/sw"
 ```
 
-Without it the recipe is skipped. After a change, copy the three folders again and run `bitbake lc-scopegui`; the
-binary is `image/usr/bin/scopegui` in the recipe's work folder.
+Without it the recipe is skipped, and the image keeps TI's Edge AI demo on the display.
+
+With it, the image starts the scope screen at boot in place of TI's demo:
+- `scopegui.service` runs `/usr/bin/scopegui` full screen on eglfs and restarts it if it exits.
+- `edgeai-init` (the demo) and `emptty` (Weston) are installed but disabled. `systemctl start edgeai-init` still runs
+  the demo; the unit's `Conflicts=` stops the scope screen meanwhile, and `systemctl start scopegui` swaps back.
+- Its log, including every front-panel key and knob event, is `journalctl -u scopegui`.
+
+After a change, copy the three folders again and run `bitbake lc-scopegui`. On a running board, install the new
+package instead of rebuilding the image: copy `deploy/ipk/aarch64/lc-scopegui_*.ipk` over and
+`opkg install --force-reinstall` it; the package script restarts the service.

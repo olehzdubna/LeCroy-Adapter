@@ -7,7 +7,8 @@
  *
  * Each request line is one shell command. The reply is the command's stdout and stderr, then ".rc <n>"
  * with its exit code (127: no such command). An empty line gives ".rc 0" alone, so a client can check the
- * link. "quit" or "exit" closes. One client at a time, the next one waits in the listen backlog.
+ * link. "quit" or "exit" closes. NET_CMD_CLIENTS clients at a time, the next one waits in the listen backlog. The
+ * adapter commands take one lock, so two clients' commands run one after the other.
  */
 #include <stdio.h>
 #include <string.h>
@@ -82,5 +83,5 @@ static void serve(int s)
 
 int net_cmd_start(uint16_t port)
 {
-	return net_tcp_server("CMDP", port, 2, 100, true, serve);
+	return net_tcp_server("CMDP", port, 2, 100, true, NET_CMD_CLIENTS, serve);
 }

@@ -38,21 +38,23 @@
 int net_start(const char *hostname, void (*on_bound)(void));
 
 /*
- * A TCP server task: accept, TCP_NODELAY + keepalive, log the peer, serve(s) (which closes s), next client. The
- * task is named after the first four letters of name; private_env gives it its own libio environment (stdio
- * redirection). 0 or -1.
+ * TCP server tasks: accept, TCP_NODELAY + keepalive, log the peer, serve(s) (which closes s), next client. tasks
+ * of them accept on the one socket, so as many clients are served at once. The tasks are named after the first
+ * four letters of name; private_env gives each its own libio environment (stdio redirection). 0 or -1 (none
+ * started).
  */
 int net_tcp_server(const char *name, uint16_t port, int backlog, rtems_task_priority prio, bool private_env,
-    void (*serve)(int s));
+    unsigned tasks, void (*serve)(int s));
 
 /* Telnet server running rtems_shell_main_loop() per session. 0 or -1. */
 int net_telnet_start(uint16_t port, int sessions);
 
 /*
- * Command port: one client at a time; each line is split like the shell does and run with
- * rtems_shell_execute_cmd(), stdout/stderr going to the socket, followed by ".rc <exit code>".
- * "quit" closes the connection. 0 or -1.
+ * Command port: NET_CMD_CLIENTS clients at a time (a screen's settings link and a script); each line is split like
+ * the shell does and run with rtems_shell_execute_cmd(), stdout/stderr going to the socket, followed by
+ * ".rc <exit code>". "quit" closes the connection. 0 or -1.
  */
+#define NET_CMD_CLIENTS	2
 int net_cmd_start(uint16_t port);
 
 /*

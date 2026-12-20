@@ -204,12 +204,13 @@ static void tcp_server_task(rtems_task_argument arg)
 }
 
 int net_tcp_server(const char *name, uint16_t port, int backlog, rtems_task_priority prio, bool private_env,
-    void (*serve)(int s))
+    unsigned tasks, void (*serve)(int s))
 {
 	struct tcp_server *t = calloc(1, sizeof(*t));
 	struct sockaddr_in a;
 	rtems_status_code sc;
 	rtems_id id;
+	unsigned started = 0;
 	int one = 1;
 
 	if (t == NULL)
@@ -226,12 +227,17 @@ int net_tcp_server(const char *name, uint16_t port, int backlog, rtems_task_prio
 	a.sin_port = htons(port);
 	if (bind(t->fd, (struct sockaddr *)&a, sizeof(a)) != 0 || listen(t->fd, backlog) != 0)
 		goto fail;
-	sc = rtems_task_create(rtems_build_name(name[0], name[1], name[2], name[3]), prio, 32 * 1024,
-	    RTEMS_DEFAULT_MODES, RTEMS_FLOATING_POINT, &id);
-	if (sc == RTEMS_SUCCESSFUL)
-		sc = rtems_task_start(id, tcp_server_task, (rtems_task_argument)t);
-	if (sc == RTEMS_SUCCESSFUL)
-		return 0;
+	while (started < tasks) {
+		sc = rtems_task_create(rtems_build_name(name[0], name[1], name[2], name[3]), prio, 32 * 1024,
+		    RTEMS_DEFAULT_MODES, RTEMS_FLOATING_POINT, &id);
+		if (sc == RTEMS_SUCCESSFUL)
+			sc = rtems_task_start(id, tcp_server_task, (rtems_task_argument)t);
+		if (sc != RTEMS_SUCCESSFUL)
+			break;
+		started++;
+	}
+	if (started != 0)
+		return 0;	/* the socket and t stay with the tasks */
 fail:
 	printf("net: %s port %u failed\n", name, port);
 	if (t != NULL && t->fd >= 0)

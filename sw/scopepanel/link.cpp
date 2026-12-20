@@ -1,26 +1,51 @@
 #include "link.h"
 
+#ifdef __linux__
+#include <netinet/in.h>
+#include <netinet/tcp.h>
+#include <sys/socket.h>
+#endif
+
+void linkKeepAlive(QAbstractSocket &s)
+{
+	s.setSocketOption(QAbstractSocket::KeepAliveOption, 1);
+#ifdef __linux__
+	const int fd = int(s.socketDescriptor()), idle = 2, intvl = 1, cnt = 3;
+
+	if (fd >= 0) {
+		setsockopt(fd, IPPROTO_TCP, TCP_KEEPIDLE, &idle, sizeof(idle));
+		setsockopt(fd, IPPROTO_TCP, TCP_KEEPINTVL, &intvl, sizeof(intvl));
+		setsockopt(fd, IPPROTO_TCP, TCP_KEEPCNT, &cnt, sizeof(cnt));
+	}
+#endif
+}
+
 ScopeLink::ScopeLink(QObject *parent) : QObject(parent)
 {
 	connect(&wave, &QTcpSocket::readyRead, this, &ScopeLink::readWave);
 	connect(&cmd, &QTcpSocket::readyRead, this, &ScopeLink::readCmd);
 	connect(&wave, &QTcpSocket::connected, this, [this] {
+		linkKeepAlive(wave);
 		if (cmd.state() == QAbstractSocket::ConnectedState)
 			emit connectionChanged(true, "connected");
 	});
 	connect(&cmd, &QTcpSocket::connected, this, [this] {
+		linkKeepAlive(cmd);
 		sendNextCommand();
 		if (wave.state() == QAbstractSocket::ConnectedState)
 			emit connectionChanged(true, "connected");
 	});
-	auto lost = [this] {
-		pending = false;
-		cmdBusy = false;
-		emit connectionChanged(false, wave.errorString());
+	auto lost = [this](QTcpSocket *s) {
+		return [this, s] {
+			pending = false;
+			cmdBusy = false;
+			emit connectionChanged(false, (s == &wave ? "wave port: " : "command port: ") + s->errorString());
+		};
 	};
-	connect(&wave, &QTcpSocket::disconnected, this, lost);
-	connect(&wave, &QTcpSocket::errorOccurred, this, lost);
-	connect(&cmd, &QTcpSocket::errorOccurred, this, lost);
+	connect(&wave, &QTcpSocket::disconnected, this, lost(&wave));
+	connect(&cmd, &QTcpSocket::disconnected, this, lost(&cmd));
+	connect(&wave, &QTcpSocket::errorOccurred, this, lost(&wave));
+	connect(&cmd, &QTcpSocket::errorOccurred, this, lost(&cmd));
 }
 
 void ScopeLink::connectTo(const QString &host)

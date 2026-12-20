@@ -459,7 +459,7 @@ static void lc584_acq_check(struct mock9304 *m, struct lc584_regs *r, uint32_t n
 	for (ch = 0; ch < 4; ch++)
 		for (i = 0; i < MOCK_LBUF_WORDS; i++)
 			m->lbuf[ch][i] = 0x5a5a;
-	CHECK(lc584_acq(&bus, r, n, lc584_delay, m, &ai) == 0);
+	CHECK(lc584_acq(&bus, r, n, 0, lc584_delay, m, &ai) == 0);
 	CHECK(r->n == n && r->seglen == (n + 63) / 64 + 3);
 	CHECK(!m->lc_run && ai.mtb_st == 0xfa);
 	CHECK(ai.stop == (m->lc_samples / 64) % r->seglen);
@@ -507,6 +507,7 @@ static void test_lc584_acq(void)
 
 	lc584_setup(&m, &port);
 	memset(&ai, 0, sizeof(ai));
+	memset(&r, 0x5a, sizeof(r));				/* lc584_init sets what the acquisition needs */
 	CHECK(lc584_init(&bus, &mi, &r, lc584_delay, &m, log_fn, NULL) == 0);
 	CHECK(lc584_acq_transfer(&bus, &r, &ai) == -EINVAL);	/* nothing acquired */
 	CHECK(lc584_acq_arm(&bus, &r, LC584_ACQ_MIN - 1) == -EINVAL);
@@ -534,6 +535,199 @@ static void test_lc584_acq(void)
 	CHECK(lc584_init(&bus, &mi, &r, lc584_delay, &m, log_fn, NULL) == 0);
 	lc584_acq_check(&m, &r, 10000);
 	CHECK(m.mcg[2] == MCG_FD_20 && m.lc_period_ps == 10000);
+	CHECK(m.violations == 0);
+	mock9304_free(&m);
+}
+
+/* the time base: the dividers, the best one for a period, the FD code at the start */
+static void test_lc584_rate(void)
+{
+	static const unsigned ns[] = { 2, 4, 5, 8, 10, 20, 40 };
+	struct mock9304 m;
+	struct bus_port port;
+	struct model_info mi;
+	struct lc584_regs r;
+	unsigned i;
+
+	lc584_setup(&m, &port);
+	memset(&r, 0, sizeof(r));
+	CHECK(lc584_init(&bus, &mi, &r, lc584_delay, &m, log_fn, NULL) == 0);
+	CHECK(lc584_period_ps(&r) == LC584_SAMPLE_PS);
+	CHECK(lc584_rate_set(&r, 1) == -EINVAL && lc584_rate_set(&r, 16) == -EINVAL && lc584_period_ps(&r) == 10000);
+	for (i = 0; i < sizeof(ns) / sizeof(ns[0]); i++) {
+		CHECK(lc584_rate_set(&r, ns[i]) == 0 && lc584_period_ps(&r) == 250 * ns[i]);
+		lc584_acq_check(&m, &r, 2000);
+		CHECK(m.lc_period_ps == 250 * ns[i]);
+	}
+	/* the longest period that divides the one asked for */
+	CHECK(lc584_rate_best(&r, 500) == 2 && lc584_rate_best(&r, 1000) == 4 && lc584_rate_best(&r, 1250) == 5);
+	CHECK(lc584_rate_best(&r, 2000) == 8 && lc584_rate_best(&r, 5000) == 20 && lc584_rate_best(&r, 10000) == 40);
+	CHECK(lc584_rate_best(&r, 20000) == 40 && lc584_rate_best(&r, 7500) == 10 && lc584_rate_best(&r, 3000) == 4);
+	CHECK(lc584_rate_best(&r, 250) == 0 && lc584_rate_best(&r, 0) == 0 && lc584_rate_best(&r, 1100) == 0);
+	r.s2edge = false;
+	CHECK(lc584_rate_best(&r, 1000) == 2 && lc584_rate_best(&r, 10000) == 20);
+	CHECK(m.violations == 0);
+	mock9304_free(&m);
+}
+
+/* decimated record reads, from any first sample */
+static void test_lc584_rec_read(void)
+{
+	static int8_t got[3000];
+	struct mock9304 m;
+	struct bus_port port;
+	struct model_info mi;
+	struct lc584_regs r;
+	struct lc584_acq_info ai;
+	uint64_t t0;
+	unsigned i, bad;
+	int ch;
+
+	lc584_setup(&m, &port);
+	memset(&r, 0, sizeof(r));
+	CHECK(lc584_init(&bus, &mi, &r, lc584_delay, &m, log_fn, NULL) == 0);
+	CHECK(lc584_acq(&bus, &r, 20000, 1, lc584_delay, &m, &ai) == 0);
+	t0 = m.lc_samples / 64 * 64 - (r.post * 64u + r.delay - 21);
+	for (ch = 0; ch < 8; ch++) {			/* 4..7: the same with stride */
+		CHECK(lc584_rec_read(&bus, ch & 3, 0, got, 2000, 1, ch > 3) == 0);
+		for (bad = 0, i = 0; i < 2000; i++)
+			bad += got[i] != mock_lc584_code(ch & 3, t0 + i);
+		CHECK(bad == 0);
+		CHECK(lc584_rec_read(&bus, ch & 3, 777, got, 1000, 19, ch > 3) == 0);
+		for (bad = 0, i = 0; i < 1000; i++)
+			bad += got[i] != mock_lc584_code(ch & 3, t0 + 777 + 19 * i);
+		CHECK(bad == 0);
+	}
+	CHECK(lc584_rec_read(&bus, 0, 0, got, 1, 1000, false) == 0 && got[0] == mock_lc584_code(0, t0));
+	CHECK(lc584_rec_read(&bus, 1, 5, got, 1, 1000, true) == 0 && got[0] == mock_lc584_code(1, t0 + 5));
+	CHECK(lc584_rec_read(&bus, 0, 0, got, 10, 0, false) == -EINVAL);
+	CHECK(lc584_rec_read(&bus, 4, 0, got, 10, 1, false) == -EINVAL);
+	CHECK(lc584_rec_read(&bus, 0, LC584_BUF_WORDS - 10, got, 11, 1, false) == -EINVAL);
+	CHECK(lc584_rec_read(&bus, 0, LC584_BUF_WORDS - 10, got, 10, 1, false) == 0);
+	CHECK(lc584_rec_read(&bus, 0, LC584_BUF_WORDS - 10, got, 10, 1, true) == 0);	/* by blocks at the end */
+	CHECK(m.violations == 0);
+	mock9304_free(&m);
+}
+
+/* the software trigger */
+static void test_lc584_edge(void)
+{
+	static int8_t s[1000];
+	double pos;
+	unsigned i;
+
+	/* a triangle from -40 to +40 counts, a count per sample */
+	for (i = 0; i < 1000; i++)
+		s[i] = (int8_t)((i % 160 < 80 ? (int)(i % 160) : 160 - (int)(i % 160)) - 40);
+	CHECK(lc584_edge(s, 0, 1000, 0, 4, false, &pos) && fabs(pos - 40) < 1e-9);
+	CHECK(lc584_edge(s, 41, 1000, 0, 4, false, &pos) && fabs(pos - 200) < 1e-9);
+	CHECK(lc584_edge(s, 0, 1000, 0, 4, true, &pos) && fabs(pos - 120) < 1e-9);
+	CHECK(lc584_edge(s, 0, 1000, 2.5f, 4, false, &pos) && fabs(pos - 42.5) < 1e-9);
+	CHECK(lc584_edge(s, 0, 1000, -2.5f, 4, true, &pos) && fabs(pos - 122.5) < 1e-9);
+	CHECK(!lc584_edge(s, 201, 360, 0, 4, false, &pos));
+	CHECK(!lc584_edge(s, 0, 1000, 41, 4, false, &pos));		/* above the top */
+	CHECK(!lc584_edge(s, 0, 1000, -38, 4, false, &pos));		/* never 4 below the level */
+	/* noise round the level is no edge until the trace has been down by the hysteresis */
+	memset(s, 0, sizeof(s));
+	for (i = 0; i < 1000; i++)
+		s[i] = (int8_t)(i % 2 ? 2 : -2);
+	CHECK(!lc584_edge(s, 0, 1000, 0, 4, false, &pos));
+	s[600] = -4;
+	CHECK(lc584_edge(s, 0, 1000, 0, 4, false, &pos) && fabs(pos - (600 + 2 / 3.0)) < 1e-6);
+	CHECK(!lc584_edge(s, 601, 1000, 0, 4, false, &pos));
+	/* an edge just before from, from itself */
+	CHECK(!lc584_edge(s, 601, 602, 0, 4, false, &pos));
+	CHECK(lc584_edge(s, 600, 602, 0, 4, false, &pos) && fabs(pos - (600 + 2 / 3.0)) < 1e-6);
+	CHECK(!lc584_edge(s, 600, 601, 0, 4, false, &pos));
+}
+
+/* V/div from the calibration table, the front-end word, the offset, the file image */
+static void test_lc584_vert(void)
+{
+	static const uint16_t mid[4] = { DI_TRIM_MID, DI_TRIM_MID, DI_TRIM_MID, DI_TRIM_MID };
+	static uint8_t img[1024];
+	struct mock9304 m;
+	struct bus_port port;
+	struct model_info mi;
+	struct lc584_regs r, r2;
+	uint8_t frame[10];
+	int n, k;
+
+	lc584_setup(&m, &port);
+	memset(&r, 0, sizeof(r));
+	CHECK(lc584_init(&bus, &mi, &r, lc584_delay, &m, log_fn, NULL) == 0);
+	CHECK(lc584_fe_word(0, M93_RANGE_MIN, false, 0) == (LFE_NORMAL(0) | LFE_GAIN_X5));
+	CHECK(lc584_fe_word(1, M93_RANGE_MIN + 1, false, 0) == (LFE_NORMAL(1) | LFE_GAIN_X2));
+	CHECK(lc584_fe_word(2, M93_RANGE_MIN + 4, true, LFE_BWL_25M) == ((LFE_NORMAL(2) & ~LFE_DC) | LFE_BWL_25M));
+	CHECK(lc584_fe_word(0, M93_RANGE_MIN + 6, false, 0) == 0x107e00);	/* 200 mV, /10: the calibration's */
+	CHECK(lc584_fe_word(3, M93_RANGE_MIN + 7, false, 0) == (LFE_OUT(3) | 0x7e00));
+	CHECK(lc584_fe_word(3, M93_RANGE_MIN + 8, false, 0) == (LFE_OUT(3) | 0x6e00));	/* 1 V: /100 */
+	CHECK(lc584_fe_word(3, M93_RANGE_MAX, false, LFE_BWL_200M) == (LFE_OUT(3) | 0x6e00 | LFE_BWL_200M));
+
+	CHECK(lc584_vert_set(&bus, &r, 1, M93_RANGE_MIN + 6, false, 0, 0, lc584_delay, &m) == -ENODATA);
+	r.vcal[1][6] = (struct lc584_vcal){ .gain = 9503, .zero = 8799, .per_div = 32 / -0.0976f, .valid = true };
+	CHECK(lc584_vert_set(&bus, &r, 4, M93_RANGE_MIN + 6, false, 0, 0, lc584_delay, &m) == -EINVAL);
+	CHECK(lc584_vert_set(&bus, &r, 1, M93_RANGE_MIN + 6, false, 0, 3, lc584_delay, &m) == -EINVAL);
+	CHECK(lc584_vert_set(&bus, &r, 1, M93_RANGE_MIN + 6, false, 0, 0, lc584_delay, &m) == 0);
+	CHECK(m.lc_fe[1] == lc584_fe_word(1, M93_RANGE_MIN + 6, false, 0) && r.fe[1] == m.lc_fe[1]);
+	CHECK(m.lc_dac[0][LDAC_GAIN(1)] == 9503 && m.lc_dac[0][LDAC_OFFSET(1)] == 8799);
+	CHECK(r.range[1] == M93_RANGE_MIN + 6 && !r.ac[1] && r.offset_div[1] == 0);
+	/* 2 div up: the code goes down by 2 x 328 */
+	CHECK(lc584_vert_set(&bus, &r, 1, M93_RANGE_MIN + 6, true, 2, LFE_BWL_200M, lc584_delay, &m) == 0);
+	CHECK(m.lc_dac[0][LDAC_OFFSET(1)] == 8799 - 656 && fabs(r.offset_div[1] - 2) < 0.01 && r.ac[1]);
+	CHECK(m.lc_fe[1] == ((LFE_OUT(1) | 0x7a00) | LFE_BWL_200M));
+	/* the DAC's end */
+	CHECK(lc584_vert_set(&bus, &r, 1, M93_RANGE_MIN + 6, false, 100, 0, lc584_delay, &m) == 0);
+	CHECK(m.lc_dac[0][LDAC_OFFSET(1)] == 0 && r.offset_div[1] < 27 && r.offset_div[1] > 26);
+	CHECK(lc584_vert_set(&bus, &r, 1, M93_RANGE_MIN + 6, false, -100, 0, lc584_delay, &m) == 0);
+	CHECK(m.lc_dac[0][LDAC_OFFSET(1)] == LDAC_CODE_MAX);
+	/* init forgets the setting, not the table */
+	CHECK(lc584_init(&bus, &mi, &r, lc584_delay, &m, log_fn, NULL) == 0);
+	CHECK(r.range[1] == 0 && r.vcal[1][6].valid);
+
+	/* the ADC trims go with the table, and to the digitizer */
+	r.trim[2] = (struct lc584_trim){ .gain = { 0x1ff, 0x20a, 0x1fb, 0x1ec },
+		.offset = { 0x211, 0x1ec, 0x201, 0x201 }, .valid = true };
+	CHECK(lc584_trims_apply(&bus, &r) == 0);
+	memcpy(frame, m.lc_di[2], sizeof(frame));
+	CHECK(lc584_di_trim(&bus, 2, mid, mid) == 0 && memcmp(frame, m.lc_di[2], sizeof(frame)) != 0);
+	CHECK(lc584_di_trim(&bus, 2, r.trim[2].gain, r.trim[2].offset) == 0 &&
+	    memcmp(frame, m.lc_di[2], sizeof(frame)) == 0);
+	r.trim[1] = (struct lc584_trim){ .gain = { 0x400 }, .valid = true };
+	CHECK(lc584_trims_apply(&bus, &r) == -EINVAL);
+	r.trim[1].valid = false;
+
+	n = lc584_cal_pack(&r, img, sizeof(img));
+	CHECK(n > 0 && lc584_cal_pack(&r, img, (unsigned)n - 1) == -ENOSPC);
+	memset(&r2, 0, sizeof(r2));
+	CHECK(lc584_cal_unpack(&r2, img, (unsigned)n) == 0);
+	CHECK(memcmp(r2.vcal, r.vcal, sizeof(r.vcal)) == 0 && memcmp(r2.trim, r.trim, sizeof(r.trim)) == 0);
+	{	/* a version-1 file (the table alone) from before the trims */
+		static uint8_t v1[1024];
+		unsigned t = 8 + (unsigned)sizeof(r.vcal), j;
+		uint32_t sum = 0;
+
+		memcpy(v1, img, t);
+		v1[4] = 1;
+		v1[6] = (uint8_t)((t - 8) >> 8);
+		v1[7] = (uint8_t)(t - 8);
+		for (j = 0; j < t; j++)
+			sum += v1[j];
+		v1[t] = (uint8_t)(sum >> 24);
+		v1[t + 1] = (uint8_t)(sum >> 16);
+		v1[t + 2] = (uint8_t)(sum >> 8);
+		v1[t + 3] = (uint8_t)sum;
+		memset(&r2, 0x5a, sizeof(r2));
+		CHECK(lc584_cal_unpack(&r2, v1, t + 4) == 0 && memcmp(r2.vcal, r.vcal, sizeof(r.vcal)) == 0 &&
+		    !r2.trim[0].valid && !r2.trim[2].valid);
+		CHECK(lc584_cal_unpack(&r2, v1, t + 3) == -EINVAL);
+	}
+	img[20] ^= 1;
+	CHECK(lc584_cal_unpack(&r2, img, (unsigned)n) == -EINVAL);
+	img[20] ^= 1;
+	CHECK(lc584_cal_unpack(&r2, img, (unsigned)n - 1) == -EINVAL);
+	for (k = 0; k < 4; k++)
+		CHECK(r.fe[k] == m.lc_fe[k]);
 	CHECK(m.violations == 0);
 	mock9304_free(&m);
 }
@@ -1429,6 +1623,10 @@ int main(int argc, char **argv)
 	test_lc584_init();
 	test_lc584_cal();
 	test_lc584_acq();
+	test_lc584_rate();
+	test_lc584_rec_read();
+	test_lc584_edge();
+	test_lc584_vert();
 	test_init();
 	test_mtb_read();
 	test_overload();

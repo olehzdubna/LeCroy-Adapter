@@ -15,6 +15,10 @@ extern "C" {
 
 #define CMD_PORT	5000	// the adapter's script port (sw/net/net.h NET_CMD_PORT)
 
+// TCP keepalive after 2 s of silence, 3 probes 1 s apart: a link whose adapter rebooted or went away ends within
+// about 5 s instead of waiting for ever (call when connected)
+void linkKeepAlive(QAbstractSocket &s);
+
 class ScopeLink : public QObject {
 	Q_OBJECT
 public:

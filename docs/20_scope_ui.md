@@ -19,7 +19,7 @@ The screen and the panel controls are written once, in portable C (`sw/ui/`), an
 |---|---|
 | `sw/ui/wave_proto.h` | the frame format, shared by the firmware, the app and `tools/wavecat.py` |
 | `sw/net/waveport.c` | the adapter's port 5001 (`net_tcp_server()` in `net/net.c`, shared with the script port) |
-| `sw/app/adaptertest/init.c` `wave_frame()` | builds one frame: arm, wait, TDC position, decimated read |
+| `sw/app/adaptertest/init.c` `wave_frame()` | builds one frame: arm, wait, TDC position, decimated read; `wave_frame_lc584()` for the LC584 |
 | `sw/model/m93xx_acq.c` `m93xx_acq_read_decim()` | every n-th sample of the record (`bus_read16_stride()`) |
 | `sw/ui/ui.[ch]` | settings, key/knob handling, menus, the screen |
 | `sw/ui/ui_draw.[ch]`, `font_8x16.c`, `font_6x12.c` | RGB565 drawing, 4-bit antialiased DejaVu Sans Mono (`tools/font/mkfont.py`) |
@@ -60,13 +60,13 @@ are little-endian and naturally aligned; the structs have no padding (checked wi
 | 40 | `trig_pos` f32 | trigger in points from the first point, fractional (the TDC, docs/19 §2.26) |
 | 44 | `trig_level_div` f32 | the level in divisions on the source's trace, NaN if unknown |
 | 48 | `time_us` u64 | adapter uptime at the end |
-| 64 | `ch[4]` 16 bytes each | `volts_per_div` f32, `offset_div` f32 (the ground level), `counts_per_div` f32 (25), `coupling` u8 (DC1M, AC1M, GND, DC50), `bwl` u8 (full, 200 MHz, 25 MHz), `range` u8 (model index), `flags` u8 (1 = set by `vert`) |
+| 64 | `ch[4]` 16 bytes each | `volts_per_div` f32, `offset_div` f32 (the ground level), `counts_per_div` f32 (25 on the 93xx, 32 on the LC584), `coupling` u8 (DC1M, AC1M, GND, DC50), `bwl` u8 (full, 200 MHz, 25 MHz), `range` u8 (model index), `flags` u8 (1 = set by `vert`) |
 
 A sample `c` is at `c / counts_per_div` divisions from the screen centre: the offset is analog, so it is already in
 the samples.
 
 **Firmware (`wave_frame()`):**
-- 937x only; otherwise the frame is ERROR.
+- 937x and 9304; the LC584 has its own function (below); otherwise the frame is ERROR.
 - It arms with `post` = (100 − `trig_pct`) % of the record.
 - It waits for the pre-trigger fill, then for the trigger, with `acq_start()` / `wait_for()`, the same as `acq` and
   `acqt`. Those waits let go of the adapter lock every millisecond, so shell commands, the overload watch and the
@@ -94,6 +94,41 @@ The frame's trigger position against the ch2 crossing in its own data:
 
 Force and auto give AUTO frames, normal mode without a trigger gives TIMEOUT. `tools/wavecat.py [host] -n 20
 --auto` prints the headers and the rate.
+
+**Firmware on the LC584 (`wave_frame_lc584()`, 2026-12-20; run on the instrument in 1220-1415 and 1220-1424,
+docs/12 §11.18):**
+- The LC584's trigger is not known yet (docs/12 §11.3), so the trigger is found in the data. Each try is a forced
+  acquisition (`lc584_acq()`, stopped 1 ms after the ring has filled) of the record plus as many samples again (at
+  least 1024, at most the 100,000 of `LC584_ACQ_MAX`).
+- `lc584_edge()` looks for the first edge through the level on the source's samples at the frame's point
+  spacing (`decim`): a pulse narrower than one screen point can slip through, as on a scope without peak detect,
+  until the hardware trigger is in. The edge has to lie
+  `trig_pct` of the record from the start and the rest of the record from the end, so the frame fits. A rising
+  edge counts only after the trace has been 4 counts (1/8 division) below the level, a falling one 4 counts above.
+  The crossing is interpolated between the two samples around it, so `trig_pos` is fractional and the trace stays
+  still on the screen.
+- Between tries the adapter lock goes for a millisecond. The wait from arm to stop ends a pseudo-random 0 to 1 ms
+  past a clock tick (`l584_delay()`): a record that ends on the tick would put the edge of a signal in step with
+  the ticks (the CAL BNC's 1 kHz) on the same place every time (docs/12 §11.18). Without an edge by `timeout_ms`: an AUTO frame (the end
+  of the last acquisition) with `WAVE_REQ_AUTO`, else TIMEOUT. FORCE takes the first acquisition.
+- The source's acquisition is read every `decim`-th sample for the search, the other channels only the `points`
+  of the frame. A strided read takes one bus cycle (about 0.97 µs) per point instead of one per sample
+  (`lc584_rec_read()`, stride). It leans on the buffer's read latch returning the word of the previous address for
+  any address, as it does for the next one; `lc584 rec <ch> <first> <points> <decim>` compares the two ways, and
+  they agreed on the instrument at every decimation tried (docs/12 §11.18). On by default; `tb584 stride off`
+  reads by blocks.
+- Forced frames, four channels, 2026-12-20: 247 frames/s at 5 ns/div (96 points at 2 GS/s), 112 at 200 ns and
+  1 µs/div, 83 at 10 µs/div, 40 at 50 and 100 µs/div. What is left at the slow time bases is the transfer of the
+  whole acquisition (the record and the search margin) into the buffer memory, about 0.17 µs per sample.
+- Shell commands (the app sends them on the command port, which serves two clients at once, so a script can run
+  beside the screen; the commands still run one after another):
+
+  | Command | What |
+  |---|---|
+  | `tb584 <sample ns> <points>` | the MCG426 divider of the longest measured sample period that divides the one asked for (2 GS/s, 1 GS/s, 800, 500, 400, 200 and 100 MS/s; `lc584_rate_best()`), and a record of `points` samples of the period asked for. So 20 ns is every second sample at 100 MS/s. At most 98,976 samples of the hardware rate: slower than about 50 µs/div the trace is shorter than the screen until the MTB411 divider (§6 item 6) is in. |
+  | `vert <1..4\|all> <range> [dc\|ac] [offset div] [full\|200m\|25m]` | the front end from the gain calibration's table (`lc584_vert_set()`): attenuator /1 below 100 mV, /10 below 1 V, else /100; gain stage ×5 at 2 mV, ×2 at 5 mV; the gain DAC's code; the offset DAC's code for 0 V plus the offset in divisions. 32 counts per division. No GND and no 50 Ω yet (50 Ω needs the overload watch). |
+  | `trig584 <1..4> <pos\|neg> <level div>` | the software trigger's source, slope and level |
+  | `vcal584 <1..4> <range> <gain> <zero> <codes per div>` | one entry of the V/div table; `tools/lc584_proto/gaincal/vcal584.py HOST` sends all 44 from `cal_frame0..3.json`, and the ADC trims each input was calibrated with (`lc584 trim`), then `cal save` (`/sd/cal584.bin`, loaded by `lc584 init`, which also sets those trims again; a file from before the trims still loads, with the trims at mid-scale). The calibration has no zero code for 2 mV (and 5 mV on input 4); those entries take it from the next range up on the same attenuator, with the slope scaled by the V/div. |
 
 ## 3. Screen core (`sw/ui/ui.c`)
 
@@ -220,9 +255,12 @@ scope stop
 2. **Roll mode for slow time bases.** At 1 s/div a frame takes 10–20 s (fill plus record).
 3. Zoom, math, cursors and measurements, persistence, the menu knobs, VAR (fine gain), AUTO SETUP.
 4. **Faster than 4 ns per sample** (combined channels, docs/19 §3 item 2).
-5. **The 9304:** `wave_frame()` serves the 937x only.
-6. **The AI-64 screen (§7):** LC584 frames on the wave port, start at
-   boot in place of TI's demo, the iPad 3 panel.
+5. **The AI-64 screen (§7):** the iPad 3 panel. (The 9304 item is done: `wave_frame()` serves it since c799940.)
+6. **The LC584 on the wave port:** the hardware trigger (then the software search goes); slow time bases through
+   the MTB411 divider (MCG FD code 0x7D, docs/chips/lc584/mcg426.md §3.4); the trigger coupling (the software
+   trigger ignores it); a trigger test with a signal on a BNC (so far the inputs were open and the trigger fired on
+   noise); a forced or AUTO frame needs no search margin, which would halve the transfer at slow time bases; 1- and 2-channel modes with their longer records and 4 and 8 GS/s; trims for each rate
+   (the alternating ADC offsets at 2 GS/s, docs/12 §11.11); the time between the four inputs.
 
 ## 7. The screen on the AI-64 (`sw/scopegui`, 2026-12-20)
 
@@ -232,7 +270,7 @@ DisplayPort for now; the iPad 3 panel later.
 
 ```
  front panel ─68HC05 SPI─▶ BBB adapter ──panel port 5002 (USB link)──▶ AI-64: scopegui ──▶ DP monitor / iPad 3 panel
-                                       ◀─ settings 5000, frames 5001 (later, for the LC584) ─
+                                       ◀─ settings 5000, frames 5001 (LC584) ──────────▶
 ```
 
 - **Panel port (`sw/net/panelport.c`, TCP 5002, firmware):** the panel's messages as text lines, one client at a
@@ -250,8 +288,16 @@ DisplayPort for now; the iPad 3 panel later.
   - The engine is the ui core (§3): settings, time base, frame requests, the knobs and the direct keys. New in
     the core: `ui_changed()`, which sends settings a host changed itself to the ui_host.
   - The menus and the drawing are new, in C++.
-  - Frames come from the simulator (`wave_sim.c`) until the adapter serves LC584 frames on the wave port, which
-    today serves the 937x and 9304 only. `sample_min_ns` is 0.5 ns, the LC584's 2 GS/s on four channels.
+  - Frames come from the adapter's wave port while the app is connected to it (`ScopeLink` from
+    `sw/scopepanel/link.cpp`, reconnecting every 2 s), else from the simulator (`wave_sim.c`; `--sim` keeps it).
+    The links use TCP keepalive (2 s idle, 3 probes 1 s apart), and a frame that does not come within its trigger
+    wait plus 3 s drops the link: after a BBB reboot the old connections never get a close, and the app would
+    wait for ever.
+    The settings go to the command port as `vert`, `tb584` and `trig584` (§2, LC584), the simulator gets them too.
+    On a new connection the app sends every setting; it sends them again when a frame shows a channel without
+    `WAVE_CH_SET` (after `lc584 init`), at most every 3 s. A command that fails shows on the message line. The line
+    above the grid names the frame source ("simulated signals" or the adapter's address) and the panel link.
+  - `sample_min_ns` is 0.5 ns, the LC584's 2 GS/s on four channels.
 - **Layout** (a 640 × 480 canvas, the LC's own screen, scaled to the window and centred), after the LC operator's
   manual's screen description:
   - date and time top left; the message line above the grid; a 10 × 8 grid with ticked centre axes;
@@ -282,9 +328,9 @@ DisplayPort for now; the iPad 3 panel later.
   takes the 9304's ZERO position (F7); no CUSTOM key (LC684 only). The menu knobs are codes 11 (upper, MENU 6) and
   15 (lower, MENU 7). The GUI picks the map from the panel port's model (`id` must have run); a code missing from
   the map shows as "key n (Xn) is not in the map".
-- **On the AI-64 for now** (until a boot service): TI's `edgeai-init` stopped, the app run with
-  `systemd-run --unit=scopegui --setenv=QT_QPA_PLATFORM=eglfs --setenv=QT_QPA_EGLFS_HIDECURSOR=1 /root/scopegui`.
-  About 110 % CPU of the two A72 cores at 1920 × 1080.
+- **At boot:** `scopegui.service` (in the `lc-scopegui` package) starts the app full screen on eglfs in place of
+  TI's Edge AI demo. The image leaves the demo (`edgeai-init`) and Weston (`emptty`) installed but disabled, since
+  eglfs needs the display to itself (`sw/ai64/README.md`, "The scope screen").
 - **Keyboard** (bench, desktop): F1–F7 MENU 1–7, Esc RETURN, 1–4 CHANNEL, T / B / D trigger / timebase / display
   setup, Q/W and A/S the menu knobs, arrows TIME/DIV and VOLTS/DIV, PgUp/PgDn OFFSET, +/− LEVEL, Space STOP/AUTO,
   N NORM, G SNGL, F FIND, Ctrl+X quit.
@@ -292,8 +338,27 @@ DisplayPort for now; the iPad 3 panel later.
   - on a desktop: `cmake -S sw/scopegui -B sw/scopegui/build && cmake --build sw/scopegui/build`;
   - for the AI-64: the recipe `lc-scopegui` in `sw/ai64/meta-lc-adapter`. The image's Qt is cross-built and has
     no moc on the board, so the app cannot be built there.
-  - `scopegui --help` lists the options (`--adapter`, `--no-panel`, `--window`, and `--events` / `--shot` for
-    scripted screenshots, which also work with `QT_QPA_PLATFORM=offscreen`).
-- **Render time** at 1920 × 1080, offscreen: on the AI-64's A72 19.5 ms a frame (50 frames/s), 37.3 ms with
-  antialiased traces (`SCOPEGUI_AA=1`, 26 frames/s), so the traces are plain lines as on the LC. On the build PC
-  9.6 and 17.6 ms.
+  - `scopegui --help` lists the options (`--adapter`, `--no-panel`, `--sim`, `--window`, and `--events` / `--shot` for
+    scripted screenshots). The screen is an OpenGL window, so the screenshots need a platform with OpenGL (eglfs,
+    xcb), not `offscreen`.
+- **CPU load on the AI-64** (1920 × 1080, 50 frames/s, measured with `top` and `perf`, 2026-12-20):
+  - First version, a `QWidget`: about 112 % (1.1 of the two A72 cores). The app's own code, the signal simulator
+    and the ui core included, was under 1 % of the samples. Qt's software painter took 44 % (mostly scan-converting
+    the 1.4 px trace lines and clearing the 1920 × 1080 background), and handing each finished 8 MB frame to the
+    GPU took the rest: eglfs uploads it as a texture (`glTexSubImage2D`), and the PowerVR driver allocates fresh
+    device memory for every upload (page faults, page zeroing, cache flushes; 32 % in the kernel).
+  - A `QOpenGLWindow`: QPainter draws through Qt's OpenGL paint engine, the GPU fills and draws, and no frame is
+    uploaded. About 58 % (47 % the main thread, 10 % a driver thread): the CPU's share of the drawing, Qt turning
+    the trace lines into triangles (`QTriangulatingStroker`) and the driver's work for each of the frame's several
+    hundred draw calls (grid lines, texts, frames).
+  - Now with the static layer in a texture: the grid, markers, trace labels, menus, summary and the top line are
+    drawn into a framebuffer object only when they change, and each frame copies it to the screen and draws the
+    traces, the clock, the acquisition box and the frame rate over it. Whether to redraw is decided by a key built
+    from everything the layer is drawn from (`LcScreen::layerKey`): settings, menu, message, link and date. A
+    first try recorded the layer as a `QPicture` every frame and compared the recordings; that still laid out
+    every text each frame and came to 28 %. With the key, about 18 % (15 % the main thread, 3 % a driver thread),
+    which is about 3 ms of CPU a frame. The board is 88 % idle. Left: submitting the frame to the GPU (kernel and
+    driver), the trace triangles (about 4 %) and the signal simulator's noise (about 8 %, gone with real frames).
+  - The frame rate stays at 50 frames/s, the app's pacing. The small line at the bottom right shows frames/s,
+    the CPU time of the last frame, and the layer redraws per second (0 while nothing changes).
+  - Antialiased traces (`SCOPEGUI_AA=1`) now use 4× multisampling; not measured.

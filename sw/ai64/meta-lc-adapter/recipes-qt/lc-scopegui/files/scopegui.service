@@ -1,0 +1,17 @@
+[Unit]
+Description=LC584 scope screen (sw/scopegui)
+# eglfs needs the display to itself. The image leaves Weston (emptty) and TI's Edge AI demo (edgeai-init)
+# installed but off; starting either by hand stops the scope screen, and starting it again stops them.
+Conflicts=emptty.service edgeai-init.service
+After=systemd-user-sessions.service emptty.service edgeai-init.service
+# keep retrying: the display may not be ready this early in the boot
+StartLimitIntervalSec=0
+
+[Service]
+Environment=QT_QPA_PLATFORM=eglfs QT_QPA_EGLFS_HIDECURSOR=1 LANG=C.UTF-8
+ExecStart=/usr/bin/scopegui
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

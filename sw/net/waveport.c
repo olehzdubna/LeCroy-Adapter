@@ -59,5 +59,5 @@ static void serve(int s)
 int net_wave_start(uint16_t port, net_wave_fn fn)
 {
 	frame_fn = fn;
-	return net_tcp_server("WAVE", port, 1, 110, false, serve);
+	return net_tcp_server("WAVE", port, 1, 110, false, 1, serve);
 }

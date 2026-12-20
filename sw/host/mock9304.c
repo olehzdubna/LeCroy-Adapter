@@ -181,7 +181,16 @@ static void lc_start(struct mock9304 *m)
 				violation(m, "MAM chip a not set up like the others at the start",
 				    0x23000000u | (0x8000u >> ch) | (0x800u >> path));
 		}
-	n = m->mcg[2] == 0x72 ? 40 : m->mcg[2] == 0x30 ? 20 : 0;
+	switch (m->mcg[2]) {
+	case 0x72: n = 40; break;
+	case 0x30: n = 20; break;
+	case 0xef: n = 10; break;
+	case 0x6c: n = 8; break;
+	case 0x6d: n = 5; break;
+	case 0x6a: n = 4; break;
+	case 0x28: n = 2; break;
+	default: n = 0; break;
+	}
 	if (n == 0) {
 		violation(m, "MCG426 FD code not known to the mock", 0x23440002);
 		n = 40;

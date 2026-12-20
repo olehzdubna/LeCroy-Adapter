@@ -7,7 +7,11 @@ LIC_FILES_CHKSUM = "file://${COMMON_LICENSE_DIR}/MIT;md5=0835ade698e0bcf8506ecda
 
 DEPENDS = "qtbase"
 
-inherit qt6-cmake externalsrc
+inherit qt6-cmake externalsrc systemd
+
+# started at boot in place of TI's Edge AI demo (edgeai-init.bbappend, emptty_%.bbappend)
+SRC_URI = "file://scopegui.service"
+SYSTEMD_SERVICE:${PN} = "scopegui.service"
 
 # sw/scopegui with its neighbours sw/ui and sw/panel, which it compiles in
 EXTERNALSRC = "${LC_SW_SRC}"
@@ -20,3 +24,7 @@ python () {
 }
 
 RDEPENDS:${PN} = "qtbase-plugins liberation-fonts"
+
+do_install:append() {
+	install -D -m 0644 ${WORKDIR}/scopegui.service ${D}${systemd_system_unitdir}/scopegui.service
+}

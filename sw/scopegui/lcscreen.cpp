@@ -1,10 +1,13 @@
 #include "lcscreen.h"
 
-#include <QApplication>
+#include <QGuiApplication>
 #include <QDateTime>
 #include <QElapsedTimer>
 #include <QKeyEvent>
 #include <QLocale>
+#include <QOpenGLFramebufferObject>
+#include <QOpenGLFunctions>
+#include <QOpenGLPaintDevice>
 #include <QPainter>
 #include <QPolygonF>
 #include <algorithm>
@@ -41,38 +44,144 @@ QPen cosmetic(const QColor &c, double w)
 
 }  // namespace
 
-LcScreen::LcScreen(Scope *s, QWidget *parent) : QWidget(parent), scope(s)
+LcScreen::LcScreen(Scope *s) : QOpenGLWindow(QOpenGLWindow::NoPartialUpdate), scope(s)
 {
-	setAttribute(Qt::WA_OpaquePaintEvent);
-	setFocusPolicy(Qt::StrongFocus);
-	setWindowTitle("scopegui");
+	// antialiased lines in the OpenGL paint engine come from multisampling
+	if (qEnvironmentVariableIntValue("SCOPEGUI_AA")) {
+		QSurfaceFormat f = format();
+
+		f.setSamples(4);
+		setFormat(f);
+	}
+	setTitle("scopegui");
 	font.setFamilies({ "Liberation Mono", "DejaVu Sans Mono" });
 	font.setStyleHint(QFont::TypeWriter);
 	font.setPixelSize(13);
 	small = font;
 	small.setPixelSize(10);
-	connect(scope, &Scope::changed, this, qOverload<>(&QWidget::update));
+	connect(scope, &Scope::changed, this, [this] { update(); });
+	layerClock.start();
 }
 
-void LcScreen::paintEvent(QPaintEvent *)
+LcScreen::~LcScreen()
+{
+	// the texture and the blitter belong to the window's GL context
+	makeCurrent();
+	layer.reset();
+	blitter.destroy();
+	doneCurrent();
+}
+
+// The static layer is drawn into its texture only when its key changes (a key, a knob turn, a new setting); each frame
+// copies it to the screen and draws the traces and the live items over it. The time is the CPU's, for issuing the
+// drawing; the GPU runs behind it.
+void LcScreen::paintGL()
 {
 	QElapsedTimer t;
-	QPainter p(this);
 	const double s = std::min(width() / double(W), height() / double(H));
+	const QPointF org((width() - W * s) / 2, (height() - H * s) / 2);
 
 	t.start();
-	p.fillRect(rect(), bg);
-	p.translate((width() - W * s) / 2, (height() - H * s) / 2);
+	drawLayer(org, s);
+
+	QPainter p(this);
+	QOpenGLFunctions *gl = context()->functions();
+	const QSize px = size() * devicePixelRatio();
+
+	p.beginNativePainting();
+	gl->glViewport(0, 0, px.width(), px.height());
+	gl->glDisable(GL_BLEND);
+	blitter.bind();
+	blitter.blit(layer->texture(), QMatrix4x4(), QOpenGLTextureBlitter::OriginBottomLeft);
+	blitter.release();
+	p.endNativePainting();
+	p.translate(org);
 	p.scale(s, s);
 	p.setFont(font);
-	drawGrid(p);
 	drawTraces(p);
-	drawMarkers(p);
-	drawLabels(p);
-	drawMenus(p);
-	drawBottom(p);
-	drawTop(p);
+	drawLive(p);
 	lastMs = double(t.nsecsElapsed()) / 1e6;
+}
+
+// Everything the static layer is drawn from (drawGrid, drawMarkers, drawLabels, drawMenus, drawBottom, drawTop): a
+// change in any byte redraws it. A drawing function that reads something new must add it here. Comparing raw
+// structs is safe: stray padding could only cause a redraw too many, never a missed one.
+QByteArray LcScreen::layerKey() const
+{
+	const struct ui &u = scope->engine();
+	const LcGroup g = scope->group();
+	QByteArray k;
+	const auto raw = [&k](const auto &v) { k.append(reinterpret_cast<const char *>(&v), qsizetype(sizeof v)); };
+	const auto str = [&k, &raw](const QString &v) {
+		raw(v.size());
+		k.append(reinterpret_cast<const char *>(v.utf16()), v.size() * 2);
+	};
+
+	k.reserve(1024);
+	raw(u.s);
+	raw(u.active_ch);
+	raw(u.have_frame);
+	raw(u.hdr.sample_ns);
+	raw(u.sample_min_ns);
+	raw(scope->gridPct);
+	raw(scope->traceLabels);
+	str(g.name);
+	for (const LcMenu &m : g.slot) {
+		str(m.title);
+		raw(m.items.size());
+		for (const QString &i : m.items)
+			str(i);
+		raw(m.sel);
+		str(m.action);
+		str(m.value);
+		raw(m.knob);
+	}
+	str(scope->message());
+	str(scope->linkState());
+	str(scope->adapterState());
+	raw(scope->simulated());
+	str(scope->keymapName());
+	raw(QDate::currentDate().toJulianDay());
+	return k;
+}
+
+void LcScreen::drawLayer(const QPointF &org, double s)
+{
+	const QSize px = size() * devicePixelRatio();
+	const QByteArray key = layerKey();
+
+	if (layerClock.elapsed() >= 1000) {
+		layerRate = layerCount;
+		layerCount = 0;
+		layerClock.restart();
+	}
+	if (layer && layer->size() == px && key == layerRec)
+		return;
+	if (!layer || layer->size() != px)
+		layer = std::make_unique<QOpenGLFramebufferObject>(px);
+	if (!blitter.isCreated())
+		blitter.create();
+
+	QOpenGLPaintDevice dev(px);
+	QPainter lp;
+
+	dev.setDevicePixelRatio(devicePixelRatio());
+	layer->bind();
+	lp.begin(&dev);
+	lp.fillRect(QRect(0, 0, width(), height()), bg);
+	lp.translate(org);
+	lp.scale(s, s);
+	lp.setFont(font);
+	drawGrid(lp);
+	drawMarkers(lp);
+	drawLabels(lp);
+	drawMenus(lp);
+	drawBottom(lp);
+	drawTop(lp);
+	lp.end();
+	layer->release();
+	layerRec = key;
+	layerCount++;
 }
 
 void LcScreen::drawGrid(QPainter &p)
@@ -111,8 +220,7 @@ void LcScreen::drawTraces(QPainter &p)
 	x0 = GX + u.s.trig_pct / 100.0 * GW - tp * step;
 	p.save();
 	p.setClipRect(QRectF(GX, GY, GW, GH));
-	// plain lines, as on the LC; antialiased ones (SCOPEGUI_AA=1) take the A72 37 ms a frame at 1920 x 1080 against
-	// 19.5 ms, which holds it to 26 frames/s
+	// plain lines, as on the LC; antialiased ones with SCOPEGUI_AA=1 (4x multisampling)
 	p.setRenderHint(QPainter::Antialiasing, qEnvironmentVariableIntValue("SCOPEGUI_AA") != 0);
 	for (int ch = UI_CHANNELS - 1; ch >= 0; ch--) {
 		if (!u.s.ch[ch].on || !(h.ch_mask & (1u << ch)))
@@ -316,18 +424,6 @@ void LcScreen::drawBottom(QPainter &p)
 	p.drawText(QPointF(MX + MW - fm.horizontalAdvance(t), 438), t);
 	t = modeNames[u.s.trig_mode];
 	p.drawText(QPointF(MX + MW - fm.horizontalAdvance(t), 458), t);
-	if (u.frames != frameSeen) {	// it flashes with the acquisitions
-		frameSeen = u.frames;
-		blink = !blink;
-	}
-	if (blink && u.s.trig_mode != UI_TRIG_STOP)
-		p.fillRect(QRectF(MX + MW - fm.horizontalAdvance(t) - 14, 449, 8, 8), ink);
-	// frames/s and render time, small, for tuning
-	p.setFont(small);
-	p.setPen(dim);
-	t = QString("%1 fps  %2 ms").arg(double(u.fps), 0, 'f', 0).arg(lastMs, 0, 'f', 1);
-	p.drawText(QPointF(MX + MW - QFontMetricsF(small).horizontalAdvance(t), H - 2), t);
-	p.setFont(font);
 }
 
 void LcScreen::drawTop(QPainter &p)
@@ -337,7 +433,6 @@ void LcScreen::drawTop(QPainter &p)
 
 	p.setPen(ink);
 	p.drawText(QPointF(6, 14), QLocale::c().toString(now, "dd-MMM-yy"));
-	p.drawText(QPointF(6, 29), now.toString("hh:mm:ss"));
 	// the message line above the grid; when quiet, where the signals and the keys come from
 	if (!m.isEmpty()) {
 		p.setPen(warn);
@@ -345,11 +440,36 @@ void LcScreen::drawTop(QPainter &p)
 	} else {
 		p.setFont(small);
 		p.setPen(dim);
-		p.drawText(QPointF(GX, 30), QString("%1%2 \u00b7 keys: %3")
+		p.drawText(QPointF(GX, 30), QString("%1%2 \u00b7 %3 \u00b7 keys: %4")
 			.arg(scope->simulated() ? "simulated signals \u00b7 " : "")
+			.arg(scope->adapterState().isEmpty() ? "no adapter link" : scope->adapterState())
 			.arg(scope->linkState().isEmpty() ? "no panel link" : scope->linkState()).arg(scope->keymapName()));
 		p.setFont(font);
 	}
+}
+
+// what changes from frame to frame, over the layer: the clock, the acquisition box, the frame rate
+void LcScreen::drawLive(QPainter &p)
+{
+	const struct ui &u = scope->engine();
+	const QFontMetricsF fm(font);
+	const QString mode = modeNames[u.s.trig_mode];
+	QString t;
+
+	p.setPen(ink);
+	p.drawText(QPointF(6, 29), QTime::currentTime().toString("hh:mm:ss"));
+	if (u.frames != frameSeen) {	// it flashes with the acquisitions
+		frameSeen = u.frames;
+		blink = !blink;
+	}
+	if (blink && u.s.trig_mode != UI_TRIG_STOP)
+		p.fillRect(QRectF(MX + MW - fm.horizontalAdvance(mode) - 14, 449, 8, 8), ink);
+	// frames/s, render time and layer redraws/s, small, for tuning
+	p.setFont(small);
+	p.setPen(dim);
+	t = QString("%1 fps  %2 ms  %3 layer/s").arg(double(u.fps), 0, 'f', 0).arg(lastMs, 0, 'f', 1).arg(layerRate);
+	p.drawText(QPointF(MX + MW - QFontMetricsF(small).horizontalAdvance(t), H - 2), t);
+	p.setFont(font);
 }
 
 // a keyboard for the bench (and the desktop): the panel's controls on keys
@@ -390,7 +510,7 @@ void LcScreen::keyPressEvent(QKeyEvent *e)
 	else if (k == Qt::Key_Space)
 		scope->key(scope->engine().s.trig_mode == UI_TRIG_STOP ? "AUTO" : "STOP");
 	else if (k == Qt::Key_X && (e->modifiers() & Qt::ControlModifier))
-		QApplication::quit();
+		QGuiApplication::quit();
 	else
-		QWidget::keyPressEvent(e);
+		QOpenGLWindow::keyPressEvent(e);
 }

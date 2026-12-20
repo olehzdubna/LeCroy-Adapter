@@ -10,6 +10,7 @@
  */
 #include <errno.h>
 #include <stddef.h>
+#include <string.h>
 
 #include "model.h"
 
@@ -25,6 +26,18 @@
 #define LFE_STEP_MS	2u
 /* between the oscillator bit and the first DDS frame; a load 0.4 ms after the bit was taken on the instrument */
 #define CALOSC_MS	10u
+/* words per bus block read in lc584_rec_read() */
+#define REC_CHUNK	512u
+
+/*
+ * MCG426 FD codes of the dividers that ran on the instrument with ENPP 0, longest period first
+ * (docs/chips/lc584/mcg426.md §3.4, docs/12 §11.11)
+ */
+static const struct {
+	uint8_t n, code;
+} rates[] = {
+	{ 40, MCG_FD_40 }, { 20, MCG_FD_20 }, { 10, 0xef }, { 8, 0x6c }, { 5, 0x6d }, { 4, 0x6a }, { 2, 0x28 },
+};
 
 void lc584_window(struct bus *bus, enum lc584_window w)
 {
@@ -405,18 +418,63 @@ int lc584_init(struct bus *bus, struct model_info *mi, struct lc584_regs *r, m93
 		lc584_dac(bus, LC584_SER_DAC(ch), LDAC_OFFSET(ch), LDAC_OFFSET_NOM);
 		r->fe[ch] = LFE_NORMAL(ch);
 		ser_frame24(bus, LC584_SER_TRFE(ch), r->fe[ch]);
+		r->range[ch] = 0;
+		r->ac[ch] = false;
+		r->offset_div[ch] = 0;
+		r->gain[ch] = LDAC_GAIN_NOM;
+		r->offset[ch] = LDAC_OFFSET_NOM;
 	}
 
 	r->n = 0;
+	r->div_n = 0;
 	if (failed != 0)
 		LOG("%u step(s) failed\n", failed);
 	return failed != 0 ? -EIO : 0;
+}
+
+static unsigned div_n(const struct lc584_regs *r)
+{
+	return r->div_n != 0 ? r->div_n : r->s2edge ? 40u : 20u;
+}
+
+int lc584_rate_set(struct lc584_regs *r, unsigned n)
+{
+	unsigned i;
+
+	for (i = 0; i < sizeof(rates) / sizeof(rates[0]); i++)
+		if (rates[i].n == n) {
+			r->div_n = (uint8_t)n;
+			return 0;
+		}
+	return -EINVAL;
+}
+
+unsigned lc584_rate_best(const struct lc584_regs *r, uint32_t ps)
+{
+	uint32_t t0 = r->s2edge ? 250u : 500u;
+	unsigned i;
+
+	for (i = 0; ps != 0 && i < sizeof(rates) / sizeof(rates[0]); i++)
+		if (ps % (rates[i].n * t0) == 0)
+			return rates[i].n;
+	return 0;
+}
+
+uint32_t lc584_period_ps(const struct lc584_regs *r)
+{
+	return div_n(r) * (r->s2edge ? 250u : 500u);
 }
 
 int lc584_acq_arm(struct bus *bus, struct lc584_regs *r, uint32_t n)
 {
 	const uint32_t a = LC584_MAM_ALL(0), b = LC584_MAM_ALL(1);
 	uint32_t d = n / 2;
+	uint8_t code = MCG_FD_40;
+	unsigned i;
+
+	for (i = 0; i < sizeof(rates) / sizeof(rates[0]); i++)
+		if (rates[i].n == div_n(r))
+			code = rates[i].code;
 
 	if (n < LC584_ACQ_MIN || n > LC584_ACQ_MAX)
 		return -EINVAL;
@@ -430,9 +488,9 @@ int lc584_acq_arm(struct bus *bus, struct lc584_regs *r, uint32_t n)
 	r->post = (uint16_t)((n - d + LC584_MAM_BLOCK - 1) / LC584_MAM_BLOCK + 1);
 	{
 		const struct wr arm[] = {
-			/* time base: 100 MS/s; the MTB411's own divider stays out of the clock path */
+			/* time base; the MTB411's own divider stays out of the clock path */
 			{ LC584_MCG + MCG_FD, 1, MCG_FD_FIRST },
-			{ LC584_MCG + MCG_FD, 1, r->s2edge ? MCG_FD_40 : MCG_FD_20 },
+			{ LC584_MCG + MCG_FD, 1, code },
 			{ LC584_MTB + LMTB_PE, 2, r->pre - 1u },
 			{ LC584_MTB + LMTB_PO, 4, r->post - 2u },
 			{ LC584_MTB + LMTB_CTS, 1, 0 },
@@ -574,17 +632,183 @@ int lc584_acq_transfer(struct bus *bus, struct lc584_regs *r, struct lc584_acq_i
 	return rv;
 }
 
-int lc584_acq(struct bus *bus, struct lc584_regs *r, uint32_t n, m93xx_delay_fn delay, void *darg,
+int lc584_acq(struct bus *bus, struct lc584_regs *r, uint32_t n, unsigned wait_ms, m93xx_delay_fn delay, void *darg,
     struct lc584_acq_info *ai)
 {
+	uint64_t fill_ps;
 	int rv;
 
 	rv = lc584_acq_arm(bus, r, n);
 	if (rv != 0)
 		return rv;
-	delay(darg, LC584_ACQ_WAIT_MS + (unsigned)((uint64_t)r->n * LC584_SAMPLE_PS / 1000000000u));
+	fill_ps = (uint64_t)r->seglen * LC584_MAM_BLOCK * lc584_period_ps(r);
+	delay(darg, (wait_ms != 0 ? wait_ms : LC584_ACQ_WAIT_MS) + (unsigned)((fill_ps + 999999999u) / 1000000000u));
 	rv = lc584_acq_stop(bus, r, ai);
 	if (rv != 0)
 		return rv;
 	return lc584_acq_transfer(bus, r, ai);
+}
+
+int lc584_rec_read(struct bus *bus, int ch, uint32_t first, int8_t *out, size_t points, unsigned decim, bool stride)
+{
+	static uint16_t buf[REC_CHUNK];
+	uint32_t at, end, k, cnt, a;
+	uint16_t stale;
+	size_t i = 0;
+	int rv;
+
+	if (ch < 0 || ch > 3 || decim == 0 || points == 0 ||
+	    (uint64_t)first + (uint64_t)(points - 1) * decim >= LC584_BUF_WORDS)
+		return -EINVAL;
+	if (stride && (uint64_t)first + (uint64_t)points * decim < LC584_BUF_WORDS) {
+		/* each read returns the word of the read before it: one past the last point ends it */
+		a = LC584_BUF(ch) + 2 * first;
+		lc584_window(bus, LC584_WIN_BUF);
+		rv = bus_read16(bus, a, &stale);
+		for (; rv == 0 && i < points; i += cnt) {
+			cnt = points - i < REC_CHUNK ? (uint32_t)(points - i) : REC_CHUNK;
+			rv = bus_read16_stride(bus, a + 2 * decim * (uint32_t)(i + 1), 2 * decim, buf, cnt);
+			for (k = 0; rv == 0 && k < cnt; k++)
+				out[i + k] = (int8_t)(buf[k] >> 8);
+		}
+		lc584_window(bus, LC584_WIN_REGS);
+		return rv;
+	}
+	end = first + (uint32_t)(points - 1) * decim + 1;
+	/* whole blocks: a word costs two bus cycles on its own (the read latch), one in a block */
+	for (at = first; at < end; at += cnt) {
+		cnt = end - at < REC_CHUNK ? end - at : REC_CHUNK;
+		if ((rv = lc584_buf_read(bus, ch, at, buf, cnt)) != 0)
+			return rv;
+		for (k = (decim - (at - first) % decim) % decim; k < cnt; k += decim)
+			out[i++] = (int8_t)(buf[k] >> 8);
+	}
+	return 0;
+}
+
+bool lc584_edge(const int8_t *s, uint32_t from, uint32_t to, float level, float hyst, bool falling, double *pos)
+{
+	/* a falling edge is a rising one of the negated trace */
+	const float sign = falling ? -1.0f : 1.0f, lvl = sign * level;
+	bool armed = false;
+	float v, prev = 0;
+	uint32_t i;
+
+	for (i = 0; i < to; i++, prev = v) {
+		v = sign * s[i];
+		if (v <= lvl - hyst) {
+			armed = true;
+		} else if (armed && v >= lvl) {
+			armed = false;
+			if (i != 0 && i - 1 >= from) {	/* the crossing is between i - 1 and i, prev < lvl */
+				*pos = (double)(i - 1) + (double)((lvl - prev) / (v - prev));
+				return true;
+			}
+		}
+	}
+	return false;
+}
+
+uint32_t lc584_fe_word(int k, int range, bool ac, uint32_t bwl)
+{
+	int i = range - M93_RANGE_MIN;		/* 0 = 2 mV/div */
+	uint32_t w = LFE_OUT(k) | LFE_ATT50_NONE | LFE_HZ | (ac ? 0 : LFE_DC) | (bwl & (LFE_BWL_200M | LFE_BWL_25M));
+
+	w |= i < 5 ? LFE_ATT1M_1 : i < 8 ? LFE_ATT1M_10 : LFE_ATT1M_100;	/* 100 mV and 1 V switch it */
+	w |= i == 0 ? LFE_GAIN_X5 : i == 1 ? LFE_GAIN_X2 : 0;
+	return w;
+}
+
+int lc584_vert_set(struct bus *bus, struct lc584_regs *r, int k, int range, bool ac, float offset_div, uint32_t bwl,
+    m93xx_delay_fn delay, void *darg)
+{
+	const struct lc584_vcal *v;
+	uint32_t w;
+	uint16_t off;
+	float code;
+	int rv;
+
+	if (k < 0 || k > 3 || range < M93_RANGE_MIN || range > M93_RANGE_MAX ||
+	    (bwl & ~(LFE_BWL_200M | LFE_BWL_25M)) != 0)
+		return -EINVAL;
+	v = &r->vcal[k][range - M93_RANGE_MIN];
+	if (!v->valid)
+		return -ENODATA;
+	w = lc584_fe_word(k, range, ac, bwl);
+	if (w != r->fe[k] && (rv = lc584_fe_set(bus, r, k, w, delay, darg)) != 0)
+		return rv;
+	code = (float)v->zero + offset_div * v->per_div;
+	off = (uint16_t)(code < 0 ? 0 : code > (float)LDAC_CODE_MAX ? LDAC_CODE_MAX : code + 0.5f);
+	if ((rv = lc584_dac(bus, LC584_SER_DAC(k), LDAC_GAIN(k), v->gain)) != 0 ||
+	    (rv = lc584_dac(bus, LC584_SER_DAC(k), LDAC_OFFSET(k), off)) != 0)
+		return rv;
+	r->range[k] = (uint8_t)range;
+	r->ac[k] = ac;
+	r->gain[k] = v->gain;
+	r->offset[k] = off;
+	r->offset_div[k] = v->per_div != 0 ? ((float)off - (float)v->zero) / v->per_div : 0;
+	return 0;
+}
+
+#define CAL_HEAD	8u
+
+static uint32_t cal_sum(const uint8_t *b, unsigned n)
+{
+	uint32_t s = 0;
+
+	while (n-- != 0)
+		s += *b++;
+	return s;
+}
+
+int lc584_cal_pack(const struct lc584_regs *r, uint8_t *buf, unsigned len)
+{
+	unsigned n = CAL_HEAD + sizeof(r->vcal) + sizeof(r->trim);
+	uint32_t s;
+
+	if (len < n + 4)
+		return -ENOSPC;
+	memcpy(buf, "L584", 4);
+	buf[4] = LC584_CAL_VERSION;
+	buf[5] = 0;
+	buf[6] = (uint8_t)((n - CAL_HEAD) >> 8);
+	buf[7] = (uint8_t)(n - CAL_HEAD);
+	memcpy(buf + CAL_HEAD, r->vcal, sizeof(r->vcal));
+	memcpy(buf + CAL_HEAD + sizeof(r->vcal), r->trim, sizeof(r->trim));
+	s = cal_sum(buf, n);
+	buf[n] = (uint8_t)(s >> 24);
+	buf[n + 1] = (uint8_t)(s >> 16);
+	buf[n + 2] = (uint8_t)(s >> 8);
+	buf[n + 3] = (uint8_t)s;
+	return (int)(n + 4);
+}
+
+int lc584_cal_unpack(struct lc584_regs *r, const uint8_t *buf, unsigned len)
+{
+	const bool v1 = len >= 5 && buf[4] == 1;	/* the table alone: the ADC trims stay mid-scale */
+	unsigned n = CAL_HEAD + sizeof(r->vcal) + (v1 ? 0 : sizeof(r->trim));
+	uint32_t s;
+
+	if (len != n + 4 || memcmp(buf, "L584", 4) != 0 || (!v1 && buf[4] != LC584_CAL_VERSION) ||
+	    (unsigned)(buf[6] << 8 | buf[7]) != n - CAL_HEAD)
+		return -EINVAL;
+	s = (uint32_t)buf[n] << 24 | (uint32_t)buf[n + 1] << 16 | (uint32_t)buf[n + 2] << 8 | buf[n + 3];
+	if (s != cal_sum(buf, n))
+		return -EINVAL;
+	memcpy(r->vcal, buf + CAL_HEAD, sizeof(r->vcal));
+	if (v1)
+		memset(r->trim, 0, sizeof(r->trim));
+	else
+		memcpy(r->trim, buf + CAL_HEAD + sizeof(r->vcal), sizeof(r->trim));
+	return 0;
+}
+
+int lc584_trims_apply(struct bus *bus, const struct lc584_regs *r)
+{
+	int ch, e, rv = 0;
+
+	for (ch = 0; ch < 4; ch++)
+		if (r->trim[ch].valid && (e = lc584_di_trim(bus, ch, r->trim[ch].gain, r->trim[ch].offset)) != 0)
+			rv = e;
+	return rv;
 }

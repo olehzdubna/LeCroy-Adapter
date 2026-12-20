@@ -14,4 +14,6 @@ RDEPENDS:${PN} = " \
 	python3-pyserial \
 "
 # modules, if the kernel has them as modules (lc-adapter-usb.cfg); a built-in driver has no package
+# the scope screen, when local.conf names the sources (LC_SW_SRC; without it lc-scopegui is skipped)
+RDEPENDS:${PN} += "${@'lc-scopegui' if d.getVar('LC_SW_SRC') else ''}"
 RRECOMMENDS:${PN} = "kernel-module-cdc-ether kernel-module-rndis-host kernel-module-cdc-ncm kernel-module-usbmon"

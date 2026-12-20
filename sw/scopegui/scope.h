@@ -1,6 +1,7 @@
 // The scope behind the screen: the portable ui core (sw/ui/ui.c) for the settings, time base and frame requests, the
-// LC-series menus on the MENU keys, the frame source (the simulator until the adapter serves LC584 frames), and the
-// panel's codes turned into key names (sw/panel/fp_map.c).
+// LC-series menus on the MENU keys, the frame source, and the panel's codes turned into key names
+// (sw/panel/fp_map.c). The frames come from the adapter's wave port while it is connected (the settings go to its
+// command port as the LC584's shell commands), else from the simulator.
 #pragma once
 
 #include <QElapsedTimer>
@@ -10,6 +11,8 @@
 #include <QTimer>
 #include <functional>
 #include <vector>
+
+#include "../scopepanel/link.h"
 
 extern "C" {
 #include "fp_map.h"
@@ -48,8 +51,11 @@ public:
 	LcGroup group();
 	QString message() const;		// the line above the grid, "" when there is none
 	QString linkState() const { return link; }
+	QString adapterState() const { return adapter; }
 	QString keymapName() const { return mapName; }
-	bool simulated() const { return true; }
+	bool simulated() const { return !live; }
+	// frames and settings over the adapter's wave and command ports; without it, simulated signals
+	void startAdapter(const QString &host);
 
 	// display settings (DISPLAY SETUP)
 	bool dotJoin = true;
@@ -71,6 +77,12 @@ private:
 	enum Group { G_NONE, G_CHANNEL, G_TRIGGER, G_TIMEBASE, G_DISPLAY };
 	void tick();
 	void notice(const QString &s);
+	static void hostVert(void *ctx, int ch, const struct ui_channel *c);
+	static void hostTimebase(void *ctx, double sample_ns, uint32_t rec_points);
+	static void hostTrigger(void *ctx, int src, int slope, int cpl, float level_div);
+	void adapterUp(bool up, const QString &why);
+	void adapterFrame(const QByteArray &f);
+	void adapterDone(const QString &line, int rc, const QString &output);
 	void takeCoreNotice();
 	void channelMenus(LcGroup &g);
 	void triggerMenus(LcGroup &g);
@@ -83,7 +95,12 @@ private:
 	Group grp = G_NONE;
 	const struct fp_map *map;
 	QString mapName, link, msg;
-	QElapsedTimer msgAge, fpsClock;
+	ScopeLink wl;
+	QTimer reconnect;
+	QString adapterHost, adapter;
+	bool live = false;		// connected: the frames are the adapter's
+	int reqLimitMs = 0;		// the request out: its trigger wait plus 3 s
+	QElapsedTimer msgAge, fpsClock, reapplied, reqAge;
 	uint32_t seq = 0, fpsFrames = 0;
 	std::vector<uint8_t> frame;
 };

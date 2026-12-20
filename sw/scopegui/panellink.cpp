@@ -1,11 +1,14 @@
 #include "panellink.h"
 
+#include "../scopepanel/link.h"
+
 PanelLink::PanelLink(QObject *parent) : QObject(parent)
 {
 	retry.setSingleShot(true);
 	retry.setInterval(2000);
 	connect(&retry, &QTimer::timeout, this, [this] { sock.connectToHost(host, port); });
 	connect(&sock, &QTcpSocket::connected, this, [this] {
+		linkKeepAlive(sock);
 		acc.clear();
 		setState("panel: connected, waiting for the panel");
 	});

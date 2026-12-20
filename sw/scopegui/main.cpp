@@ -1,5 +1,4 @@
 // scopegui: the scope's screen on the J721E host (docs/20 §7)
-#include <QApplication>
 #include <QGuiApplication>
 #include <QTimer>
 #include <cstdio>
@@ -10,8 +9,9 @@
 
 static const char usage[] =
     "scopegui [options]\n"
-    "  --adapter HOST     the adapter's address for the panel port (default 10.58.4.2, the USB link)\n"
+    "  --adapter HOST     the adapter's address (default 10.58.4.2, the USB link): panel, wave and command ports\n"
     "  --no-panel         no panel link (keyboard only)\n"
+    "  --sim              simulated signals: no wave or command link\n"
     "  --window WxH       a window of that size (default: full screen on eglfs/linuxfb, else 960x720)\n"
     "  --events LIST      keys and knob turns at 1.5 s, e.g. \"TRIGGER SETUP;MENU 2;TIME/DIV:2\"\n"
     "  --shot FILE [--ms N]  save the screen after N ms (default 2000) and quit\n"
@@ -21,7 +21,7 @@ static const char usage[] =
 
 int main(int argc, char **argv)
 {
-	QApplication app(argc, argv);
+	QGuiApplication app(argc, argv);
 	const QStringList a = app.arguments();
 	const QString platform = QGuiApplication::platformName();
 	QString host = "10.58.4.2";
@@ -44,6 +44,8 @@ int main(int argc, char **argv)
 	QObject::connect(&panel, &PanelLink::stateChanged, &scope, &Scope::panelState);
 	if (!a.contains("--no-panel"))
 		panel.start(host);
+	if (!a.contains("--sim"))
+		scope.startAdapter(host);
 
 	if ((i = int(a.indexOf("--window"))) > 0 && i + 1 < a.size()) {
 		const QStringList wh = a[i + 1].split('x');
@@ -56,7 +58,7 @@ int main(int argc, char **argv)
 		screen.resize(960, 720);
 		screen.show();
 	}
-	QApplication::setOverrideCursor(Qt::BlankCursor);
+	QGuiApplication::setOverrideCursor(Qt::BlankCursor);
 
 	if ((i = int(a.indexOf("--events"))) > 0 && i + 1 < a.size()) {
 		const QString ev = a[i + 1];
@@ -75,8 +77,8 @@ int main(int argc, char **argv)
 		const QString f = a[i + 1];
 
 		QTimer::singleShot(ms, &screen, [&screen, f] {
-			screen.grab().save(f);
-			QApplication::quit();
+			screen.grabFramebuffer().save(f);
+			QGuiApplication::quit();
 		});
 	}
 	return app.exec();

@@ -2450,3 +2450,165 @@ ERJ-3GEY0R00V C122704.
   - The carry of the offset DAC at 0x2000 on channel 2, and the other carries on all four.
   - The points of §11.14 stay open: the bend of the CAL level, the EEPROM factors (here against 9.860 and
     97.18), the settings from 500 mV/div up, the calibration in the firmware, the other rates and modes.
+
+### 11.18 Real signals on the wave port: first run with the screen (2026-12-20)
+
+- **Set-up:** the BBB on the adapter in the LC584, on the USB link to the AI-64 only (docs/17). All four BNCs open,
+  nothing connected.
+  - Firmware 1220-1415, then 1220-1424 (the trigger search at the frame's point spacing, strided reads by default,
+    two clients on the command port), 1220-1438 (the ADC trims in the calibration file), 1220-1457 and 1220-1501
+    (the trigger tries out of step with the clock tick). All went over the USB link (FTP to `/sd/rtems.new`, `update`, `reboot`)
+    with the cable in; the BBB came back each time in about 6 s with a cold reset cause.
+  - Each time: `ad init`, `ad reset 0`, `id` (LC584 9614-3 board), `lc584 init` (MTC428 rev 0x1D, MCG status
+    12 = 250 ps).
+- **The V/div table:** `vcal584.py` sent the 44 entries from the four calibrations (§11.14 to §11.17) and `cal save`
+  wrote them to `/sd/cal584.bin` (540 bytes). `lc584 init` in 1220-1424 loaded the file by itself.
+  - `vert all 500m dc 0 full`: front-end words 0x107E00 (BNC 1 and 3) and 0x407E00 (BNC 2 and 4); gain codes
+    0x1884, 0x195A, 0x19C4, 0x18AE; offset codes 0x1E82, 0x22CF, 0x1FE1, 0x1D8B.
+  - With the inputs open every channel reads −6 to +4 counts, mean about −1 (a 20,000-sample record at 100 MS/s):
+    0 V lands within 1/32 division of the centre line.
+- **Strided reads [measured]:** `lc584 rec` reads the same points both ways and compares them. All agreed:
+
+  | Channel | Points | Every | By blocks | Strided |
+  |---|---|---|---|---|
+  | 1 | 1000 | 1st | 980 µs | 980 µs |
+  | 1 | 1000 | 7th | 6733 µs | 965 µs |
+  | 2 | 1000 | 19th | 18,241 µs | 963 µs |
+  | 3 | 4096 | 4th | 15,784 µs | 3943 µs |
+  | 4 | 1000 | 64th | 63,457 µs | 965 µs |
+
+  - So the buffer's read latch hands back the word of the previous address for any address, not only the next
+    one. A bus read takes about 0.97 µs either way: about a million samples per second.
+- **Frames per second, four channels [measured]:**
+
+  | Time/div | Sample rate, every | Record | AUTO on noise, 1220-1415 | Forced, 1220-1424 |
+  |---|---|---|---|---|
+  | 5 ns | 2 GS/s, 1st | 96 | 238 | 247 |
+  | 200 ns | 500 MS/s, 1st | 1072 | 110 | 111 |
+  | 1 µs | 100 MS/s, 1st | 1072 | 113 | 112 |
+  | 10 µs | 100 MS/s, 10th | 10,720 | 33 | 83 |
+  | 50 µs | 100 MS/s, 50th | 53,600 | 8 | 40 |
+  | 100 µs | 100 MS/s, 92nd | 98,976 | | 42 |
+
+  - With the inputs open the trigger (level 0, hysteresis 4 counts) fires on noise when it happens to: AUTO rates
+    measure that luck as much as the firmware. 1220-1424 in AUTO gave 89, 78 and 30 frames/s at 1, 0.2 and
+    10 µs/div. The forced rates are the throughput.
+  - At the slow time bases the rest is the MTC428 transfer of the whole acquisition, record and search margin,
+    into the buffer memory: about 0.17 µs per sample [inferred from the rates].
+- **The screen on the AI-64 (`sw/scopegui`, docs/20 §7):** connected at start, sent its settings, drew the four
+  traces at about 15 % of one A72 core.
+  - After the BBB rebooted the screen stayed frozen: its connections never got a close from the rebooted BBB,
+    and the wave link waited for its frame for ever. Fixed in the app (TCP keepalive, and a frame that does not
+    come within its trigger wait plus 3 s drops the link), r0.9.
+  - With r0.9 the 1220-1438 reboot dropped the link 3.1 s after the BBB went, and the app was back 30 s after the
+    BBB: its first connect went out while the BBB was still booting, and the kernel's SYN retries back off (1, 2,
+    4, 8, 16 s). Its settings failed until `lc584 init`, then went in by themselves.
+  - Scripts on the command port waited behind the screen's connection: one client at a time. 1220-1424 serves
+    two.
+- **The ADC trims:** the V/div table holds with the trims of the four ADCs each input was calibrated with
+  (§11.16: the trims make the ADCs equal only on the step size they were found on). `lc584 init` sets every trim
+  to mid-scale, so the table and the ADCs did not match after a power-up.
+  - Fixed in 1220-1438: `lc584 trim` remembers the trims, `cal save` keeps them with the table (file version 2,
+    612 bytes), `lc584 init` sets them again. `vcal584.py` sends the trims from `cal_frame0..3.json`. The
+    version-1 file loaded first, with the trims at mid-scale, as it should.
+  - The ground level of each input's four ADCs (ADC a to d, every fourth sample of 100,000 at 100 MS/s; BNC 1 at
+    200 mV/div with 0 V at −2.5 divisions, the others at 500 mV/div with 0 V at the centre) [measured]. Records
+    2 and 3 are BNC 3 and BNC 2 (§11.8):
+
+    | Record (BNC) | Trims at mid-scale | The calibration's trims | Spread before, after |
+    |---|---|---|---|
+    | 1 (1) | −81.46, −81.58, −81.03, −82.47 | −81.63, −81.64, −81.62, −81.58 | 1.44, 0.06 counts |
+    | 2 (3) | 0.38, −0.91, −0.92, −1.98 | −1.09, −0.79, −0.80, −0.84 | 2.36, 0.30 |
+    | 3 (2) | −0.79, −0.60, −0.17, −0.16 | −0.24, −0.34, −0.69, −0.61 | 0.63, 0.45 |
+    | 4 (4) | −1.92, −1.32, 1.18, −0.76 | −0.89, −0.72, −0.57, −0.52 | 3.10, 0.37 |
+
+    - A second `lc584 init` gave the same pattern again (record 1 −81.49, −81.48, −81.43, −81.48): the trims come
+      back from the file.
+    - BNC 1, the only input whose trims were found on a step of 160 counts (§11.17), matches best. The others
+      were found on other steps (§11.16).
+    - The ground of BNC 1 sits at −81.5 to −81.6 counts against the −80 the table aims for: 0.05 division.
+- **The CAL BNC on the channel 1 BNC (cable put on by the user):** the steady levels gave no step on any input
+  (latch 0x60 and 0x80, DAC E address 1 at 0x3FFF: −81.6 counts both). The square wave at DV 0 (8 MHz) gave
+  −94 to −62 counts on input 1 with the mean unmoved, and nothing with DAC E at 0. So the edges get across and
+  the level does not, as through a capacitance: the centre pin is probably not making contact [inferred]. The
+  same set-up gave 160 counts in §11.17.
+  - **The user reseated the cable**, and the 1 kHz square wave (DV 0x3A, `wb 2343002c 3a`, latch 0, DAC E
+    address 1 at 0x3FFF) read −85 to +82 counts at 200 mV/div.
+- **The levels in volts through the firmware's table (`vert 1 <range> dc -2.5 full`) [measured]:** BNC 1 on the
+  steady levels of the CAL BNC (latch 0x60 and 0x80), three records of 100,000 samples on each, 100 MS/s. The CAL
+  levels are those of §11.14 against the 1.000 V of code 0x3FFF (precision_dac.md §6):
+
+  | Range | CAL code | CAL level, mV | Ground, counts | Step, counts | Read, mV | Error |
+  |---|---|---|---|---|---|---|
+  | 5 V | 0x3FFF | 1000.0 | −80.07 | 6.27 | 980.2 | −1.98 % |
+  | 2 V | 0x3FFF | 1000.0 | −80.81 | 15.77 | 985.8 | −1.42 % |
+  | 1 V | 0x3FFF | 1000.0 | −82.31 | 32.04 | 1001.1 | +0.11 % |
+  | 500 mV | 0x3FFF | 1000.0 | −80.10 | 63.69 | 995.1 | −0.49 % |
+  | 200 mV | 0x3FFF | 1000.0 | −81.26 | 160.04 | 1000.25 | +0.03 % |
+  | 100 mV | 0x2FFF | 500.86 | −82.21 | 160.31 | 500.97 | +0.02 % |
+  | 50 mV | 0x2800 | 250.55 | −80.61 | 160.35 | 250.54 | −0.00 % |
+  | 20 mV | 0x2333 | 100.206 | −81.46 | 160.43 | 100.27 | +0.06 % |
+  | 10 mV | 0x2199 | 49.965 | −82.67 | 160.05 | 50.02 | +0.10 % |
+  | 5 mV | 0x20CD | 25.098 | −84.50 | 160.71 | 25.11 | +0.05 % |
+  | 2 mV | 0x2052 | 10.130 | −99.30 | 161.41 | 10.09 | −0.42 % |
+
+  - Where the step is about 160 counts (5 divisions, 5 mV to 200 mV per division) the table reads the CAL level
+    to 0.1 %, as the calibration aimed for (§11.17). 1 V per division too, on 32 counts.
+  - At 5 V, 2 V and 500 mV per division the 1 V step is 6, 16 and 64 counts: a count is 1.6 to 0.16 % of it, and
+    the ADC's own steps there are not the 160-count steps the trims were found on (§11.16).
+  - The ground is meant to sit at −80 counts (−2.5 divisions). It is within 2.7 counts from 5 V to 10 mV, 4.5
+    counts low at 5 mV and 19.3 low at 2 mV: the 2 mV entry borrows its zero code from 5 mV (§2 of docs/20,
+    `vcal584`), and that borrowing is 0.6 division off.
+  - `tools/lc584_proto/gaincal/vcheck584.py` did the run; the CAL BNC was left at 1 kHz, 0x3FFF, latch 0.
+- **The software trigger on the 1 kHz square wave [measured]:** BNC 1 at 200 mV/div, 0 V at −2.5 divisions, so
+  the wave runs from −81.5 to +78.7 counts; the screen stopped so that `tools/wavetrig584.py` had the wave port;
+  NORM frames of 1072 points, trigger at 50 %:
+
+  | Time/div, edge, level | Frames | Triggered | Time-outs (2 or 3 s) | Points a frame |
+  |---|---|---|---|---|
+  | 50 µs, rising, 0 div | 20 | 13 | 7 | every 50th sample |
+  | 20 µs, rising, 0 div | 20 | 13 | 7 | every 20th |
+  | 20 µs, falling, 0 div | 20 | 12 | 8 | every 20th |
+  | 20 µs, rising, +1.5 div | 20 | 11 | 9 | every 20th |
+  | 20 µs, rising, −1.5 div | 20 | 20 (in 0.4 s) | 0 | every 20th |
+  | 1 µs, rising, 0 div | 10 | 7 | 3 | every sample |
+  | 100 µs, rising, 0 div | 5 | 0 | 5 | every 92nd |
+  | 20 µs, rising, +3 div (above the wave) | 3 | 0 | 3 | every 20th |
+
+  - Every triggered frame is right: the trace passes through the level at `trig_pos` (0.00 counts off), the
+    slope is right in 76 of 76, and across frames the trace at 3, 20 and 200 points before and after the trigger
+    spreads by 1.0 to 4.2 counts peak to peak, the noise. So the trace stands still on the screen.
+  - Above the wave nothing triggers, as it should.
+  - The time-outs come in runs: −1.5 div got 20 frames in 0.4 s between cases that lost half. At 50 µs/div the
+    search window holds 464 µs of the 1 ms period, so nearly half of all tries should find an edge.
+  - **Cause [measured]:** `lc584_acq()` waits from arm to stop with `rtems_task_wake_after()`, so every record
+    ends on a clock tick of the BBB. The wave comes from the scope's own clock at 1 kHz, so the edge stays at
+    about the same place in record after record and drifts only with the difference of the two crystals. While
+    it lies outside the window every try misses. Twelve records of 300 µs with `lc584 acq 30000` all held the
+    edge near their middle (means −1 to +14 counts); records at random phases would hold no edge in 2 of 5.
+  - 1220-1457 moved the start of each try off the tick by a pseudo-random 0 to 1 ms: no change (6, 10 and 9 of 20
+    lost at 20 µs/div), as the end of the record stays on the tick.
+  - **1220-1501 puts the pseudo-random 0 to 1 ms between the tick and the stop** (`l584_delay()`,
+    `L584_DEPHASE_US`), the same cases again:
+
+    | Time/div, edge, level | Triggered | Time-outs | 20 frames in |
+    |---|---|---|---|
+    | 50 µs, rising, 0 div | 20 of 20 | 0 | 1.2 s |
+    | 20 µs, rising, 0 div | 20 of 20 | 0 | 1.3 s |
+    | 20 µs, falling, 0 div | 20 of 20 | 0 | 0.9 s |
+    | 20 µs, rising, +1.5 div | 20 of 20 | 0 | 1.4 s |
+    | 20 µs, rising, −1.5 div | 20 of 20 | 0 | 1.3 s |
+    | 1 µs, rising, 0 div | 8 of 10 | 2 (3 s) | |
+    | 100 µs, rising, 0 div | 3 of 5 | 2 (3 s) | |
+    | 20 µs, +3 div (above the wave) | 0 of 3 | 3 | |
+
+    - Every triggered frame is right again: 0.00 counts off the level at `trig_pos`, slope right in 111 of 111,
+      the trace still to within the noise (0.5 to 3.6 counts peak to peak).
+    - At 1 µs and 100 µs/div the window holds 10 µs of the 1 ms period, about 1 % of the tries: about a second a
+      frame, and some frames run past 3 s. That is what a software trigger on a slow signal costs; the hardware
+      trigger takes it away.
+    - The random wait costs 0.5 ms a try on average.
+- **Open:** a signal on a BNC (the CAL output or a generator) for the trigger and the levels in volts; a forced or
+  AUTO frame without the search margin; a connect timeout in the app, so that it comes back within a few seconds
+  of the BBB; the hardware trigger; the slow time bases through the MTB411 (docs/20 §6
+  item 6).

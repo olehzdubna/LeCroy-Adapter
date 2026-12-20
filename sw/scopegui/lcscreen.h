@@ -1,24 +1,33 @@
 // The scope screen in the LC-series layout (docs/20 §7): grid, displayed trace labels on the left, the menu column
 // on the right, acquisition summary, trigger configuration and trigger status at the bottom. Drawn on a 640 x 480
 // canvas, the LC's own screen, scaled to the window and centred, so it fits a 1920 x 1080 monitor and the iPad 3
-// panel (4:3) alike.
+// panel (4:3) alike. A QOpenGLWindow, so QPainter draws through Qt's OpenGL paint engine and the GPU does the
+// filling and the lines: as a QWidget, Qt's software painter and the texture upload of every frame took 1.1 of the
+// AI-64's A72 cores at 1920 x 1080 (docs/20 §7). What changes only with the settings (grid, markers, labels, menus,
+// the summary) is a layer kept in a texture; each frame draws that, the traces and the few live items over it.
 #pragma once
 
+#include <QByteArray>
+#include <QElapsedTimer>
 #include <QFont>
-#include <QWidget>
+#include <QOpenGLTextureBlitter>
+#include <QOpenGLWindow>
+#include <memory>
 
 class Scope;
+class QOpenGLFramebufferObject;
 class QPainter;
 struct LcMenu;
 
-class LcScreen : public QWidget {
+class LcScreen : public QOpenGLWindow {
 	Q_OBJECT
 public:
-	explicit LcScreen(Scope *scope, QWidget *parent = nullptr);
+	explicit LcScreen(Scope *scope);
+	~LcScreen() override;
 	double renderMs() const { return lastMs; }
 
 protected:
-	void paintEvent(QPaintEvent *) override;
+	void paintGL() override;
 	void keyPressEvent(QKeyEvent *e) override;
 
 private:
@@ -30,10 +39,18 @@ private:
 	void drawMenu(QPainter &p, const LcMenu &m, int slot);
 	void drawBottom(QPainter &p);
 	void drawTop(QPainter &p);
+	void drawLive(QPainter &p);
+	QByteArray layerKey() const;
+	void drawLayer(const QPointF &org, double s);
 
 	Scope *scope;
 	QFont font, small;
 	double lastMs = 0;
 	unsigned frameSeen = 0;
 	bool blink = false;
+	std::unique_ptr<QOpenGLFramebufferObject> layer;	// the static layer, in a texture
+	QByteArray layerRec;				// the key it was drawn for
+	QOpenGLTextureBlitter blitter;
+	int layerCount = 0, layerRate = 0;		// layer redraws, per second
+	QElapsedTimer layerClock;
 };

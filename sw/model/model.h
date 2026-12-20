@@ -206,6 +206,7 @@ typedef void (*model_log_fn)(void *arg, const char *fmt, ...);
 #define   LFE_ATT50_NONE	0x006000u	/* ctrl14:13 = 11: not in 50 ohm mode */
 #define   LFE_ATT1M		0x001800u	/* ctrl12:11: /1 = 10, /10 = 11, /100 = 01 */
 #define   LFE_ATT1M_1		0x001000u
+#define   LFE_ATT1M_10		0x001800u
 #define   LFE_ATT1M_100		0x000800u
 #define   LFE_DC		0x000400u	/* 0 = AC */
 #define   LFE_HZ		0x000200u	/* the 1 Mohm amplifier's path */
@@ -776,13 +777,23 @@ void lc584_window(struct bus *bus, enum lc584_window w);
 int lc584_buf_read(struct bus *bus, int ch, uint32_t first, uint16_t *buf, size_t n);
 
 /*
- * LC584 acquisition (docs/04 §6): the 9.3.0 sequence for 4 channels at 100 MS/s with a forced stop, as first run
- * on the instrument on 2026-12-13. There is no trigger yet.
+ * LC584 acquisition (docs/04 §6): the 9.3.0 sequence for 4 channels with a forced stop, as first run on the
+ * instrument on 2026-12-13. There is no hardware trigger yet; lc584_edge() finds one in the record.
  */
-#define LC584_SAMPLE_PS		10000u		/* the one sample period so far */
+#define LC584_SAMPLE_PS		10000u		/* the sample period after lc584_init: 100 MS/s */
 #define LC584_ACQ_MIN		64u
 #define LC584_ACQ_MAX		100000u		/* the record stays on MAM chip a, whatever the MAM size */
 #define LC584_ACQ_WAIT_MS	30u		/* arm to forced stop, as 9.3.0's AUTO time-out; + the record time */
+#define LC584_COUNTS_PER_DIV	32		/* the gain calibration's scale: 8 divisions, 256 codes */
+#define LC584_RANGES		(M93_RANGE_MAX - M93_RANGE_MIN + 1)
+
+/* one V/div setting of a front end, from the CAL-signal calibration (docs/12 §11.14, tools/lc584_proto/gaincal) */
+struct lc584_vcal {
+	uint16_t gain;		/* gain DAC for LC584_COUNTS_PER_DIV */
+	uint16_t zero;		/* offset DAC for 0 counts at 0 V */
+	float per_div;		/* offset DAC codes per division (sign included) */
+	bool valid;
+};
 
 struct lc584_regs {
 	bool mtb_a;		/* MTB411A */
@@ -796,6 +807,19 @@ struct lc584_regs {
 	uint32_t delay;		/* samples from the start of the record to the trigger point */
 	uint16_t seglen;	/* ring the MAMs record into */
 	uint16_t pre, post;
+	/* time base: the MCG426 divider; 0 = LC584_SAMPLE_PS (lc584_rate_set) */
+	uint8_t div_n;
+	/* by front-end frame (= BNC - 1), as lc584_vert_set() left them; range 0 = not set */
+	uint8_t range[4];
+	bool ac[4];
+	float offset_div[4];
+	uint16_t gain[4], offset[4];
+	struct lc584_vcal vcal[4][LC584_RANGES];
+	/* the trims of each digitizer's four ADCs that the calibration was made with, by record (lc584_trims_apply) */
+	struct lc584_trim {
+		uint16_t gain[4], offset[4];	/* ADC a..d */
+		bool valid;
+	} trim[4];
 };
 
 struct lc584_acq_info {
@@ -809,10 +833,10 @@ struct lc584_acq_info {
 /*
  * Power-on set-up: MTC428, buffer-memory test, MNX427, MAM424 presence and the write-all address, MCG426, MTB411,
  * HSY and digitizerInSel for 4 channels, then the digitizer trims at mid-scale, the front-end DACs at their nominal
- * codes, the calibrator off and every front end at LFE_NORMAL. Nothing is armed. The front-end frames are written
- * as after _RESET, without the clamp sequence: a front end left in the calibration position goes back with
- * lc584_fe_set() first. delay is used for the MNX427 reset. 0, -ENODEV (no LC584 board) or -EIO (a step failed; the
- * log says which).
+ * codes, the calibrator off, every front end at LFE_NORMAL and the time base at LC584_SAMPLE_PS. Nothing is
+ * armed. The front-end frames are written as after _RESET, without the clamp sequence: a front end left in the
+ * calibration position goes back with lc584_fe_set() first. delay is used for the MNX427 reset. 0, -ENODEV (no
+ * LC584 board) or -EIO (a step failed; the log says which).
  */
 int lc584_init(struct bus *bus, struct model_info *mi, struct lc584_regs *r, m93xx_delay_fn delay, void *darg,
     model_log_fn log, void *arg);
@@ -843,6 +867,36 @@ void lc584_nco_load(struct bus *bus, uint32_t word);
  */
 int lc584_cal(struct bus *bus, struct lc584_regs *r, uint32_t hz, m93xx_delay_fn delay, void *darg);
 
+/*
+ * Sample period T0 x n (T0 = 250 ps, or 500 ps without S2EDGE) for the next lc584_acq_arm(). Only the dividers
+ * measured on the instrument with ENPP 0 (docs/chips/lc584/mcg426.md §3.4): 2, 4, 5, 8, 10, 20, 40; -EINVAL else.
+ * lc584_rate_best() is the divider of the longest of those periods that divides ps (ps a multiple of T0 / 2 at
+ * least), or 0. lc584_period_ps() is the period that will be used.
+ */
+int lc584_rate_set(struct lc584_regs *r, unsigned n);
+unsigned lc584_rate_best(const struct lc584_regs *r, uint32_t ps);
+uint32_t lc584_period_ps(const struct lc584_regs *r);
+
+/*
+ * Front end k (BNC k + 1) to a calibrated range (M93_RANGE_MIN..MAX), 1 Mohm DC or AC, the ground level
+ * offset_div divisions from the centre, bwl = 0, LFE_BWL_200M or LFE_BWL_25M. The attenuator and the step of the
+ * gain stage follow the range as in the calibration: /1 below 100 mV, /10 below 1 V, else /100; x5 at 2 mV, x2 at
+ * 5 mV. The offset code is clamped to the DAC. 0, -EINVAL, -ENODATA (range not calibrated) or -EIO.
+ */
+int lc584_vert_set(struct bus *bus, struct lc584_regs *r, int k, int range, bool ac, float offset_div, uint32_t bwl,
+    m93xx_delay_fn delay, void *darg);
+uint32_t lc584_fe_word(int k, int range, bool ac, uint32_t bwl);
+
+/*
+ * r->vcal and r->trim as a file image: "L584", version, size, the arrays, a 32-bit sum (as m93xx_cal_pack()).
+ * Unpack also takes version 1 (the table alone, every trim invalid).
+ */
+#define LC584_CAL_VERSION	2
+int lc584_cal_pack(const struct lc584_regs *r, uint8_t *buf, unsigned len);
+int lc584_cal_unpack(struct lc584_regs *r, const uint8_t *buf, unsigned len);
+/* the valid r->trim entries to their digitizers (lc584_init leaves the trims mid-scale). 0 or -EINVAL. */
+int lc584_trims_apply(struct bus *bus, const struct lc584_regs *r);
+
 /* Time base, MAM ring and start for n samples per channel (LC584_ACQ_MIN..MAX). 0, -EINVAL or -EIO. */
 int lc584_acq_arm(struct bus *bus, struct lc584_regs *r, uint32_t n);
 /* Stop the clock generator and read the stop block. 0, -EIO, or -ERANGE (stop block outside the ring). */
@@ -852,9 +906,26 @@ int lc584_acq_stop(struct bus *bus, struct lc584_regs *r, struct lc584_acq_info 
  * first, and read the MNX427 minima and maxima. 0, -EIO or -ETIMEDOUT (MTC428 stays busy).
  */
 int lc584_acq_transfer(struct bus *bus, struct lc584_regs *r, struct lc584_acq_info *ai);
-/* All three, with the wait between start and stop. The record is then read with lc584_buf_read(ch, 0, ...). */
-int lc584_acq(struct bus *bus, struct lc584_regs *r, uint32_t n, m93xx_delay_fn delay, void *darg,
+/*
+ * All three, with the wait between start and stop: wait_ms, or LC584_ACQ_WAIT_MS with 0, plus the time the ring
+ * takes to fill. The record is then read with lc584_buf_read(ch, 0, ...).
+ */
+int lc584_acq(struct bus *bus, struct lc584_regs *r, uint32_t n, unsigned wait_ms, m93xx_delay_fn delay, void *darg,
     struct lc584_acq_info *ai);
+/*
+ * Every decim-th sample of record ch (0..3) from sample first, as signed ADC codes. In blocks of words, or with
+ * stride one read per point: that leans on the buffer's read latch giving the word of the previous address for any
+ * address, which the instrument has not shown yet (lc584 rec compares the two). 0, -EINVAL or -EIO.
+ */
+int lc584_rec_read(struct bus *bus, int ch, uint32_t first, int8_t *out, size_t points, unsigned decim, bool stride);
+
+/*
+ * Software trigger: the first edge through level (counts) at a sample index in [from, to) of s[0..to). A rising
+ * edge counts once the trace has been at or below level - hyst since the last one, a falling edge at or above
+ * level + hyst; the search for that starts at s[0]. *pos is the crossing by linear interpolation, in samples.
+ * true if there is one.
+ */
+bool lc584_edge(const int8_t *s, uint32_t from, uint32_t to, float level, float hyst, bool falling, double *pos);
 
 /* Whole detection: 93xx first (both _CCPU levels), then LC584 (also when the 93xx identification fails). */
 int model_detect(struct bus *bus, struct model_info *mi, model_log_fn log, void *arg);
