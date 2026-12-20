@@ -1,0 +1,101 @@
+# BeagleBone AI-64 image: the adapter's USB host
+
+The BeagleBone AI-64 (TI J721E) is the USB host of the LC584 adapter's BBB (docs/17 §4.7). Its Linux image is a TI
+Processor SDK Yocto build for the `beaglebone-ai64` machine, plus our layer `meta-lc-adapter`. Since 2026-12-19 that
+is TI's analytics (Edge AI) SDK 11.02.02 for J721E on Yocto scarthgap, for the GUI and the DSP/AI accelerators; it
+matches TI's J721E RTOS SDK 11.02.02.04, whose firmware runs on those cores. The earlier image (SDK 11.02.08.02,
+the plain SDK without Edge AI) was built from this layer as of commit a03514b.
+
+## What the layer adds
+
+| Recipe | What |
+|---|---|
+| `linux-bb.org_6.12.bbappend` | Kernel fragment `lc-adapter-usb.cfg`: `cdc_ether` (the RTEMS link), `rndis_host` (the BBB's USB boot), `cdc_ncm`, `usbmon` |
+| `lc-adapter-net` | systemd-networkd: `50-lc-adapter.network` gives the link 10.58.4.1/24 (matched on the host-side MAC of FreeBSD's CDC template); `51-lc-usbboot.network` gives every RNDIS device 10.58.5.1/24. dnsmasq `lc-usbboot.conf`: BOOTP and TFTP from `/srv/tftp/bbb` on 10.58.5.0/24 only, no DNS |
+| `dnsmasq_%.bbappend` | Leaves out the recipe's drop-in that switches off systemd-resolved's stub listener (our dnsmasq has no DNS) |
+| `packagegroup-lc-adapter` | The above plus iperf3, tcpdump, ethtool, usbutils, rsync, picocom, python3 with pyserial |
+| `u-boot-bbb` | The adapter BBB's U-Boot: v2025.10 `am335x_evm` plus `files/bbb.cfg`, the same as on its µSD card (full config `sw/rtems/u-boot-am335x.config`). Built in meta-ti's `k3r5` multiconfig, whose 32-bit ARM toolchain suits the AM335x; deploys `bbb/u-boot-spl.bin`, `bbb/u-boot.img` and `bbb/MLO` |
+| `lc-bbb-usbboot` | Installs `u-boot-spl.bin` and `u-boot.img` from there in `/srv/tftp/bbb` (`mcdepends` on `u-boot-bbb`) |
+| `lc-ai64-edgeai-image` | `tisdk-edgeai-image` (TI's full SDK image with the GUI, GStreamer, TIDL and the accelerator firmware) plus the package group and `lc-ai64-edgeai-dtb`. Written with `wic/lc-ai64-sdimage-extlinux.wks.in`: U-Boot boots the kernel itself from `extlinux/extlinux.conf` and the merged device tree, no GRUB. (Booted over EFI, GRUB faulted: U-Boot's memory map offers it 0x9e780000–0x9e800000 below OP-TEE, which U-Boot's own page tables leave unmapped, and with the vision apps regions reserved GRUB's heap lands there) |
+| `wic/lc-ai64-sdimage-extlinux.wks.in` | meta-ti's two-partition SD card layout with `bootimg-partition` in place of `bootimg-efi`: wic writes `extlinux.conf` with the root partition's PARTUUID |
+| `lc-ai64-edgeai-dtb` | The vision apps memory map for the AI-64: `k3-j721e-beagleboneai64-edgeai-apps.dtso` switches off the IPC carveouts of the kernel's `k3-j721e-ti-ipc-firmware.dtsi`, reserves the 25 regions of `k3-j721e-vision-apps-memory-map.dtsi` and gives the nine remote cores theirs, like TI's `k3-j721e-edgeai-apps.dtbo`. Merged into the kernel's dtb with `fdtoverlay` at build time, since U-Boot's EFI boot applies no overlays. Also installs both files in `/boot/dtb/ti` |
+| `lc-scopegui` | The scope's screen, `sw/scopegui` (docs/20 §7): Qt6 Widgets, built from a copy of the repository's `sw/` tree that `LC_SW_SRC` names (externalsrc), since the image's Qt has no moc on the board. Not in the image yet: copy `scopegui` from the recipe's build folder to the board |
+| `ti-vision-apps.bbappend` | The edgeai brand would fetch the 11.01 vision apps: builds the J721E ones at `REL.PSDK.ANALYTICS.11.02.02.06` from our manifest instead (Edge AI parts below), with `nlohmann-json` and `stb`, which the edgeai brand leaves out |
+| `ti-edgeai-firmware.bbappend` | The DSP/R5F firmware from our own RTOS SDK build instead of TI's prebuilt one, plus the links for the main R5F cluster 1 (`j7-main-r5f1_*`) |
+| `edgeai-dl-inferer.bbappend` | Two patches from the BeagleY-AI build: the TIDL execution provider options and no graph optimisation with ONNX Runtime 1.23 |
+| `edgeai-apps-utils.bbappend` | TI's GRAY8 pre-processing (am62ax_sdk branch, `7d7ed84`) on the pinned main: `edgeai-gst-plugins` calls it |
+| `websocketd_0.4.1.bbappend` | The upstream branch is now `main` |
+| `lc-ai64-image` | `tisdk-base-image` plus the package group. Puts the kernel's device tree on the boot partition as `dtb/ti/k3-j721e-beagleboneai64.dtb`: U-Boot boots GRUB over EFI, and without that file it gives the kernel its own control tree, which lacks the GPU, video codecs, DSI, PWM and the header aliases |
+
+USB boot of the BBB, served by dnsmasq: the AM335x boot ROM asks with vendor class `AM335x ROM` and gets
+`u-boot-spl.bin`; U-Boot SPL asks with `AM335x U-Boot SPL` and gets `u-boot.img`. U-Boot then loads RTEMS from the
+µSD card as usual. That catches the boots where the ROM fails on the card after a software reset (docs/17 §4.7).
+
+## Build
+
+TI Processor SDK analytics 11.02.02, the J721E release (Yocto scarthgap), on a Linux PC with about 400 GB free.
+oe-layersetup's `processor-sdk-analytics-11.02.02-config.txt` holds one chip family's release at a time: the J721E one
+is the file as of oe-layersetup commit `ff8359f` (2026-10-05); `c4eaca4` replaced it with J722S pins.
+
+```sh
+git clone https://git.ti.com/git/arago-project/oe-layersetup.git tisdk
+cd tisdk
+git show ff8359f:configs/processor-sdk-analytics/processor-sdk-analytics-11.02.02-config.txt > ../analytics-11.02.02-j721e-config.txt
+./oe-layertool-setup.sh -f ../analytics-11.02.02-j721e-config.txt
+cp -r <this repo>/sw/ai64/meta-lc-adapter sources/
+echo 'BBLAYERS += "<tisdk>/sources/meta-lc-adapter"' >> build/conf/bblayers.conf
+cat <this repo>/sw/ai64/local.conf.append >> build/conf/local.conf
+cd build && . conf/setenv
+bitbake lc-ai64-edgeai-image
+```
+
+git.ti.com refused full clones of meta-tisdk and meta-edgeai (HTTP 501 on the pack transfer) while shallow ones
+worked. Then take meta-tisdk from TI's GitHub copy, and meta-edgeai from a shallow mirror that holds the pinned commit,
+in the config copy:
+
+```sh
+git clone --bare --depth 30 --branch scarthgap https://git.ti.com/git/edgeai/meta-edgeai.git mirrors/meta-edgeai-11.02.git
+sed -i 's#^meta-tisdk,https://git.ti.com/git/ti-sdk-linux/meta-tisdk.git,#meta-tisdk,https://github.com/TexasInstruments/meta-tisdk.git,#;
+        s#^meta-edgeai,https://git.ti.com/git/edgeai/meta-edgeai.git,#meta-edgeai,file://<abs>/mirrors/meta-edgeai-11.02.git,#' \
+    ../analytics-11.02.02-j721e-config.txt
+```
+
+Recipes that fetch from git.ti.com hit the same 501 in bitbake's git fetcher, which always makes full clones. `shallow-git2.sh DL_DIR URL BRANCH REV...` puts a shallow bare clone holding the recipe's SRCREV where the fetcher looks for its clone (`DL_DIR/git2/`), and bitbake then fetches nothing.
+
+`local.conf.append` sets `MACHINE = "beaglebone-ai64"` (meta-ti's `meta-beagle`: BeagleBoard.org kernel 6.12, U-Boot
+2025), `rm_work` and `ARAGO_BRAND = "edgeai"`, and has the two settings of the Edge AI parts below. The TI config limits the build to 8 threads; on a bigger PC raise `BB_NUMBER_THREADS` and
+`PARALLEL_MAKE` in `local.conf`.
+
+The image is `build/deploy-ti/images/beaglebone-ai64/lc-ai64-edgeai-image-beaglebone-ai64.rootfs.wic.xz` (1.2 GB, 14.5 GB
+unpacked, so a 16 GB µSD card), with its `.wic.bmap` for `bmaptool copy`. The first build took about four hours with
+16 threads.
+
+## Edge AI parts
+
+TI ships the J721E analytics SDK as the `adas` brand; we build it as `edgeai`, as for BeagleY-AI. Two parts then come
+from our side, each set by a variable in `local.conf` (the recipes stop with a note when it is missing):
+
+- `LC_AI64_FW_ROOT`: the folder holding `j721e/vision_apps_eaik`, the DSP/R5F firmware of our RTOS SDK 11.02.02.04
+  build (edgeai variant). The memory map in `lc-ai64-edgeai-dtb` is that build's
+  `vision_apps/platform/j721e/rtos/k3-j721e-rtos-memory-map.dtsi`: copy it again when the firmware's memory map changes.
+- `LC_AI64_MANIFEST_REPO`: a local git repository with our `repo` manifest for the vision apps,
+  `manifests/vision_apps_yocto_lc_11.02.02.06.xml` (every project at `REL.PSDK.ANALYTICS.11.02.02.06`, psdk_include at
+  .05, the newest it has; all shallow, which git.ti.com allows when it refuses full clones). Make or update it with
+
+  ```sh
+  sw/ai64/make-manifest-repo.sh /path/to/psdk_repo_manifests_lc.git
+  ```
+
+  bitbake keeps its `repo` checkout under the manifest's file name, so a new version gets a new file name.
+
+## The scope screen
+
+`lc-scopegui` builds `sw/scopegui` from a copy of the repository's `sw/` directory (it needs `scopegui`, `ui` and
+`panel`). Name the copy in `local.conf`:
+
+```
+LC_SW_SRC = "/path/to/lc-src/sw"
+```
+
+Without it the recipe is skipped. After a change, copy the three folders again and run `bitbake lc-scopegui`; the
+binary is `image/usr/bin/scopegui` in the recipe's work folder.

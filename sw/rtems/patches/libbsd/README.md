@@ -26,6 +26,7 @@ not needed for a build. Applied with `git am` on that commit, the patches give t
 | 0006 dev/usb/template: import the USB device templates | FreeBSD's `sys/dev/usb/template/` was not in libbsd | USB0 as a device (docs/17 §4.7) |
 | 0007 dev/usb/net/if_cdce: send notifications at their length | 16 bytes of stack after each notification; Linux `cdc_ether` dropped carrier | the USB link to the AI-64 |
 | 0008 dev/usb/net/if_cdce: set the link state in device mode | `ue0` stayed "no carrier", so IP output was "discarded due to no route" | the same |
+| 0009 dev/usb/net/if_cdce: restart the bulk receive in device mode | when the host bound (SET_INTERFACE) after `ue0` was up, the receive ended with a stall error and was never restarted: the BBB received nothing more | the same |
 
 0006 is FreeBSD code (FreeBSD 5982521fe3dd, BSD licence, its own copyright headers) with the include changes for
-libbsd. All eight are candidates to send upstream; 0007 and 0008 apply to FreeBSD stable/14 too.
+libbsd. All nine are candidates to send upstream; 0007 to 0009 apply to FreeBSD stable/14 too.

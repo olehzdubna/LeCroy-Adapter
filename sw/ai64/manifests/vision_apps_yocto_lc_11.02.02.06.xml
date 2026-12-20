@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Vision apps for the AI-64 (J721E) edgeai build: every project at REL.PSDK.ANALYTICS.11.02.02.06, the release
+  our RTOS SDK 11.02.02.04 build matches (its TIDL says .06), and with it the DSP/R5F firmware we install.
+  TI publishes no .06 manifest (vision_apps_yocto.xml stops at .05 and .07), and the edgeai brand would pick the
+  11.01 nonsafety one. psdk_include has no .06 tag; its 11.02.02 tags (.00 to .07) all point to one commit.
+  clone-depth 1: git.ti.com refuses full clones (HTTP 501), shallow fetches work.
+  The version is in the file name because bitbake's repo cache folder is named after the manifest file.
+-->
+<manifest>
+   <remote fetch="https://git.ti.com/git/"      name="origin"/>
+   <default remote="origin" sync-c="true" sync-tags="false"/>
+   <project path="sdk_builder"                    name="processor-sdk/sdk_builder"           clone-depth="1" revision="refs/tags/REL.PSDK.ANALYTICS.11.02.02.06"/>
+   <project path="app_utils"                      name="processor-sdk/app_utils"             clone-depth="1" revision="refs/tags/REL.PSDK.ANALYTICS.11.02.02.06"/>
+   <project path="vision_apps"                    name="processor-sdk/vision_apps"           clone-depth="1" revision="refs/tags/REL.PSDK.ANALYTICS.11.02.02.06"/>
+   <project path="tiovx"                          name="processor-sdk/tiovx"                 clone-depth="1" revision="refs/tags/REL.PSDK.ANALYTICS.11.02.02.06"/>
+   <project path="imaging"                        name="processor-sdk/imaging"               clone-depth="1" revision="refs/tags/REL.PSDK.ANALYTICS.11.02.02.06"/>
+   <project path="video_io"                       name="processor-sdk/video_io"              clone-depth="1" revision="refs/tags/REL.PSDK.ANALYTICS.11.02.02.06"/>
+   <project path="ti-perception-toolkit"          name="processor-sdk/ti-perception-toolkit" clone-depth="1" revision="refs/tags/REL.PSDK.ANALYTICS.11.02.02.06"/>
+   <project path="psdk_include"                   name="processor-sdk/psdk_include"          clone-depth="1" revision="refs/tags/REL.PSDK.ANALYTICS.11.02.02.05"/>
+   <project path="psdk_include/tidl_j7/arm-tidl"  name="processor-sdk-vision/arm-tidl"       clone-depth="1" revision="refs/tags/REL.PSDK.ANALYTICS.11.02.02.06"/>
+   <project path="sdk_builder/concerto"           name="processor-sdk/concerto"              clone-depth="1" revision="refs/tags/REL.PSDK.ANALYTICS.11.02.02.06"/>
+</manifest>

@@ -119,6 +119,16 @@ void ui_apply_all(struct ui *u)
 	push_trigger(u);
 }
 
+void ui_changed(struct ui *u, unsigned what, int ch)
+{
+	if ((what & UI_CHG_VERT) && ch >= 0 && ch < UI_CHANNELS)
+		push_vert(u, ch);
+	if (what & UI_CHG_TIMEBASE)
+		push_timebase(u);
+	if (what & UI_CHG_TRIGGER)
+		push_trigger(u);
+}
+
 double ui_tdiv_s(const struct ui *u)
 {
 	return tdivs[u->s.tdiv];

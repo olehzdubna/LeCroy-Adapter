@@ -18,9 +18,13 @@ BOARD_DISPLAY := board/i2c.c board/prcm.c board/tda19988.c board/display.c
 BOARD_ADAPTER := board/prcm.c board/i2c.c board/gpio.c board/leds.c board/adapter.c board/mmu.c board/fp_board.c board/tda19988.c board/display.c
 PORTABLE := bus/bus.c model/m93xx.c model/m93xx_init.c model/m93xx_fe.c model/m93xx_acq.c model/m93xx_tcal.c model/m93xx_vcal.c model/m93xx_iic.c model/m937x.c model/m937x_vcal.c model/m93xx_wdadc.c model/m937x_tcal.c model/model.c model/lc584.c panel/fp.c panel/fp_map.c
 UI := ui/ui.c ui/ui_draw.c ui/font_8x16.c ui/font_6x12.c
-NET := net/net.c net/cmdport.c net/waveport.c sys/update.c
+NET := net/net.c net/cmdport.c net/waveport.c net/panelport.c sys/update.c
 # vendored rtems-net-services telnetd (net/telnetd/README.md), built as is
 TELNETD := $(BUILD)/telnetd/telnetd.o $(BUILD)/telnetd/pty.o
+# vendored iperf 3.14, the server side (net/iperf3/README.md); exit() ends only its task (net/iperfd.c)
+IPERF_SRC := cjson dscp iperf_api iperf_auth iperf_client_api iperf_error iperf_locale iperf_sctp \
+	iperf_server_api iperf_tcp iperf_time iperf_udp iperf_util net tcp_info timer units
+IPERF := $(IPERF_SRC:%=$(BUILD)/iperf3/%.o) $(BUILD)/iperfd.o
 
 APPS := hdmitest adaptertest
 
@@ -30,7 +34,7 @@ $(BUILD)/hdmitest.exe: app/hdmitest/init.c $(BOARD_DISPLAY) $(wildcard board/*.h
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) -o $@ $(filter %.c,$^) $(LDLIBS)
 
-$(BUILD)/adaptertest.exe: app/adaptertest/init.c $(BOARD_ADAPTER) $(PORTABLE) $(UI) $(NET) $(TELNETD) \
+$(BUILD)/adaptertest.exe: app/adaptertest/init.c $(BOARD_ADAPTER) $(PORTABLE) $(UI) $(NET) $(TELNETD) $(IPERF) \
 	$(wildcard board/*.h bus/*.h model/*.h panel/*.h net/*.h sys/*.h ui/*.h)
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) -o $@ $(filter %.c %.o,$^) $(LDLIBS_NET) $(LDLIBS)
@@ -38,6 +42,15 @@ $(BUILD)/adaptertest.exe: app/adaptertest/init.c $(BOARD_ADAPTER) $(PORTABLE) $(
 $(BUILD)/telnetd/%.o: net/telnetd/%.c net/telnetd/include/rtems/telnetd.h
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -Wno-unused-parameter -c -o $@ $<
+
+$(BUILD)/iperf3/%.o: net/iperf3/%.c $(wildcard net/iperf3/*.h)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -Dexit=iperf3_exit -Wno-unused-parameter -Wno-unused-variable -Wno-sign-compare \
+	    -Wno-calloc-transposed-args -c -o $@ $<
+
+$(BUILD)/iperfd.o: net/iperfd.c net/net.h $(wildcard net/iperf3/*.h)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -Inet/iperf3 -c -o $@ $<
 
 test:
 	$(MAKE) -C host

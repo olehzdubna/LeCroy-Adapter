@@ -221,3 +221,79 @@ scope stop
 3. Zoom, math, cursors and measurements, persistence, the menu knobs, VAR (fine gain), AUTO SETUP.
 4. **Faster than 4 ns per sample** (combined channels, docs/19 §3 item 2).
 5. **The 9304:** `wave_frame()` serves the 937x only.
+6. **The AI-64 screen (§7):** LC584 frames on the wave port, start at
+   boot in place of TI's demo, the iPad 3 panel.
+
+## 7. The screen on the AI-64 (`sw/scopegui`, 2026-12-20)
+
+The display moves to the J721E host (multi-model-target): a Qt6 app on the BeagleBone AI-64, in the layout of the
+LC series, driven by the scope's own front panel through the adapter over the USB link. A monitor on the AI-64's
+DisplayPort for now; the iPad 3 panel later.
+
+```
+ front panel ─68HC05 SPI─▶ BBB adapter ──panel port 5002 (USB link)──▶ AI-64: scopegui ──▶ DP monitor / iPad 3 panel
+                                       ◀─ settings 5000, frames 5001 (later, for the LC584) ─
+```
+
+- **Panel port (`sw/net/panelport.c`, TCP 5002, firmware):** the panel's messages as text lines, one client at a
+  time (protocol in `net/net.h`):
+  - `LCPANEL 1 <model> <version>` once the panel answers: the model picks the key map (`lc584`, `937x`, `9304`);
+  - `B <code> <1|0>` key pressed / released, `K <knob> <delta>` knob turned, `H` / `A` heartbeat and alive, `U`
+    unknown messages, `W <text>` not ready;
+  - the client may send `restart`.
+  - It polls every 40 ms like `fp watch`: the panel's watchdog counts polls (166 without a heartbeat restart it).
+  - It waits for `ad init` (it never starts the bus itself) and leaves the panel to `scope` (the HDMI screen) while
+    that runs. A panel that does not answer is tried again every 5 s, since each try holds the adapter lock for
+    about 1 s.
+  - Debug from the AI-64: `nc 10.58.4.2 5002`.
+- **The app (`sw/scopegui`):**
+  - The engine is the ui core (§3): settings, time base, frame requests, the knobs and the direct keys. New in
+    the core: `ui_changed()`, which sends settings a host changed itself to the ui_host.
+  - The menus and the drawing are new, in C++.
+  - Frames come from the simulator (`wave_sim.c`) until the adapter serves LC584 frames on the wave port, which
+    today serves the 937x and 9304 only. `sample_min_ns` is 0.5 ns, the LC584's 2 GS/s on four channels.
+- **Layout** (a 640 × 480 canvas, the LC's own screen, scaled to the window and centred), after the LC operator's
+  manual's screen description:
+  - date and time top left; the message line above the grid; a 10 × 8 grid with ticked centre axes;
+  - a framed label for each displayed trace on the left, its number on a tab;
+  - the menu group's name top right, and beside MENU 1..7 the menus: a frame with its name set into the top edge,
+    the options with the chosen one in inverse video, an action in capitals, or a value;
+  - each trace's number and ground level at the grid's right edge, trigger-level arrows on both sides, the trigger
+    time under the grid;
+  - at the bottom the acquisition summary (time/div, then each channel with its number inverse, the active one
+    bright), the trigger configuration (edge icon, source, coupling, level), the sample rate and the trigger mode
+    with a box that flashes with the acquisitions.
+- **Menus** (a MENU key steps the options; a menu knob works the menu beside it, marked by a small knob on the
+  frame):
+
+  | Group | MENU 1..4 | MENU 6 (upper knob) | MENU 7 (lower knob) |
+  |---|---|---|---|
+  | CHANNEL n (CHANNEL n, COUPLING) | trace On/Off, coupling DC/AC 1 MΩ, bandwidth Full/200/25 MHz, FIND OFFSET | offset (key: zero) | V/div |
+  | TRIGGER SETUP | type Edge, trigger on 1–4, coupling DC/AC/LFREJ/HFREJ/HF, slope Pos/Neg | level (key: zero) | mode Auto/Norm/Single/Stop |
+  | TIMEBASE SETUP | sampling Real Time, record, sample rate, CENTER TRIGGER | pre-trigger % | time/div |
+  | DISPLAY | dot join, trace labels | grid intensity | |
+
+  RETURN closes the menus. Keys without a function yet show "not available yet" on the message line.
+- **Menu knobs:** the upper one works the menu beside MENU 6, the lower one the menu beside MENU 7; lines on the
+  LC panel join each knob to its key (the operator's manual's front panel drawing).
+- **Key map:** `fp_map_lc584` (`sw/panel/fp_map.c`), measured 2026-12-20: every key pressed and every knob turned
+  while the GUI logged the panel events (`journalctl -u scopegui`). 45 keys, 11 knobs. The matrix is the 9304's
+  (docs/16 §2.6): shared keys and all knobs sit at the same codes; ANALOG PERSIST is B5, FULL SCREEN B3, ZERO DELAY
+  takes the 9304's ZERO position (F7); no CUSTOM key (LC684 only). The menu knobs are codes 11 (upper, MENU 6) and
+  15 (lower, MENU 7). The GUI picks the map from the panel port's model (`id` must have run); a code missing from
+  the map shows as "key n (Xn) is not in the map".
+- **On the AI-64 for now** (until a boot service): TI's `edgeai-init` stopped, the app run with
+  `systemd-run --unit=scopegui --setenv=QT_QPA_PLATFORM=eglfs --setenv=QT_QPA_EGLFS_HIDECURSOR=1 /root/scopegui`.
+  About 110 % CPU of the two A72 cores at 1920 × 1080.
+- **Keyboard** (bench, desktop): F1–F7 MENU 1–7, Esc RETURN, 1–4 CHANNEL, T / B / D trigger / timebase / display
+  setup, Q/W and A/S the menu knobs, arrows TIME/DIV and VOLTS/DIV, PgUp/PgDn OFFSET, +/− LEVEL, Space STOP/AUTO,
+  N NORM, G SNGL, F FIND, Ctrl+X quit.
+- **Build:**
+  - on a desktop: `cmake -S sw/scopegui -B sw/scopegui/build && cmake --build sw/scopegui/build`;
+  - for the AI-64: the recipe `lc-scopegui` in `sw/ai64/meta-lc-adapter`. The image's Qt is cross-built and has
+    no moc on the board, so the app cannot be built there.
+  - `scopegui --help` lists the options (`--adapter`, `--no-panel`, `--window`, and `--events` / `--shot` for
+    scripted screenshots, which also work with `QT_QPA_PLATFORM=offscreen`).
+- **Render time** at 1920 × 1080, offscreen: on the AI-64's A72 19.5 ms a frame (50 frames/s), 37.3 ms with
+  antialiased traces (`SCOPEGUI_AA=1`, 26 frames/s), so the traces are plain lines as on the LC. On the build PC
+  9.6 and 17.6 ms.

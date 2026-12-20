@@ -1,0 +1,83 @@
+// scopegui: the scope's screen on the J721E host (docs/20 §7)
+#include <QApplication>
+#include <QGuiApplication>
+#include <QTimer>
+#include <cstdio>
+
+#include "lcscreen.h"
+#include "panellink.h"
+#include "scope.h"
+
+static const char usage[] =
+    "scopegui [options]\n"
+    "  --adapter HOST     the adapter's address for the panel port (default 10.58.4.2, the USB link)\n"
+    "  --no-panel         no panel link (keyboard only)\n"
+    "  --window WxH       a window of that size (default: full screen on eglfs/linuxfb, else 960x720)\n"
+    "  --events LIST      keys and knob turns at 1.5 s, e.g. \"TRIGGER SETUP;MENU 2;TIME/DIV:2\"\n"
+    "  --shot FILE [--ms N]  save the screen after N ms (default 2000) and quit\n"
+    "Keyboard: F1-F7 MENU 1-7, Esc RETURN, 1-4 CHANNEL, T/B/D trigger/timebase/display setup, Q/W and A/S the\n"
+    "menu knobs, arrows TIME/DIV and VOLTS/DIV, PgUp/PgDn OFFSET, +/- LEVEL, Space STOP/AUTO, N NORM, G SNGL,\n"
+    "F FIND, Ctrl+X quit.\n";
+
+int main(int argc, char **argv)
+{
+	QApplication app(argc, argv);
+	const QStringList a = app.arguments();
+	const QString platform = QGuiApplication::platformName();
+	QString host = "10.58.4.2";
+	int i;
+
+	if (a.contains("--help") || a.contains("-h")) {
+		fputs(usage, stdout);
+		return 0;
+	}
+	if ((i = int(a.indexOf("--adapter"))) > 0 && i + 1 < a.size())
+		host = a[i + 1];
+
+	Scope scope;
+	LcScreen screen(&scope);
+	PanelLink panel;
+
+	QObject::connect(&panel, &PanelLink::hello, &scope, &Scope::panelHello);
+	QObject::connect(&panel, &PanelLink::button, &scope, &Scope::panelButton);
+	QObject::connect(&panel, &PanelLink::knob, &scope, &Scope::panelKnob);
+	QObject::connect(&panel, &PanelLink::stateChanged, &scope, &Scope::panelState);
+	if (!a.contains("--no-panel"))
+		panel.start(host);
+
+	if ((i = int(a.indexOf("--window"))) > 0 && i + 1 < a.size()) {
+		const QStringList wh = a[i + 1].split('x');
+
+		screen.resize(wh.value(0).toInt(), wh.value(1).toInt());
+		screen.show();
+	} else if (platform == "eglfs" || platform == "linuxfb") {
+		screen.showFullScreen();
+	} else {
+		screen.resize(960, 720);
+		screen.show();
+	}
+	QApplication::setOverrideCursor(Qt::BlankCursor);
+
+	if ((i = int(a.indexOf("--events"))) > 0 && i + 1 < a.size()) {
+		const QString ev = a[i + 1];
+
+		QTimer::singleShot(1500, &scope, [&scope, ev] {
+			for (const QString &e : ev.split(';', Qt::SkipEmptyParts)) {
+				if (e.contains(':'))
+					scope.knob(e.section(':', 0, 0), e.section(':', 1).toInt());
+				else
+					scope.key(e);
+			}
+		});
+	}
+	if ((i = int(a.indexOf("--shot"))) > 0 && i + 1 < a.size()) {
+		const int ms = a.contains("--ms") ? a.value(a.indexOf("--ms") + 1).toInt() : 2000;
+		const QString f = a[i + 1];
+
+		QTimer::singleShot(ms, &screen, [&screen, f] {
+			screen.grab().save(f);
+			QApplication::quit();
+		});
+	}
+	return app.exec();
+}

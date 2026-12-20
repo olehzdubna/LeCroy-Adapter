@@ -139,12 +139,53 @@
   "flex_notch_clear": 1.0,
   "top_face_w": 5.0,
   "bed": 220.0,
+  "cb_l": 89.13,
+  "cb_w": 46.86,
+  "cb_t": 1.6,
+  "cb_holes": [
+   [
+    2.13,
+    2.15
+   ],
+   [
+    87.48,
+    1.85
+   ],
+   [
+    2.01,
+    45.21
+   ],
+   [
+    87.44,
+    45.25
+   ]
+  ],
+  "cb_hole_d": 3.3,
+  "cb_parts_h": 9.0,
+  "cb_pins_h": 2.5,
+  "cb_conn_u": [
+   4.0,
+   80.0
+  ],
+  "cb_conn_out": 3.0,
+  "cb_conn_h": 7.0,
+  "br_t": 3.0,
+  "br_spine_t": 4.0,
+  "so_d": 6.0,
+  "so_h": 6.0,
+  "so_pilot_d": 2.5,
+  "br_ring_clear": 1.0,
   "lcd_x0": 4.65,
   "lcd_z0": 6.0,
   "glass_back_y": -38.0,
   "glass_front_y": -40.0,
   "lcd_front_y": -37.7,
-  "lcd_back_y": -34.2
+  "lcd_back_y": -34.2,
+  "br_x0": 7.8,
+  "br_y_meet": -30.73736263736264,
+  "cb_y0": -28.5,
+  "cb_z1": 137.065,
+  "cb_x0": 16.8
  },
  "fit": {
   "lcd_x0_z0": [
@@ -294,8 +335,79 @@
    9.3,
    26.3
   ],
+  "lcd_bracket x lcd_frame mm3": 0.0,
+  "lcd_bracket x lcd_inserts mm3": 0.0,
+  "lcd_bracket x ref_lcd mm3": 0.0,
+  "lcd_bracket x ref_lcd_flex mm3": 0.0,
+  "lcd_bracket x ref_left_plate mm3": 0.0,
+  "lcd_bracket x ref_rails mm3": 0.0,
+  "lcd_bracket x ref_gussets mm3": 0.0,
+  "lcd_bracket x ref_bushes mm3": 0.0,
+  "ref_ctrl_board x lcd_frame mm3": 0.0,
+  "ref_ctrl_board x lcd_inserts mm3": 0.0,
+  "ref_ctrl_board x ref_lcd mm3": 0.0,
+  "ref_ctrl_board x ref_lcd_flex mm3": 0.0,
+  "ref_ctrl_board x ref_left_plate mm3": 0.0,
+  "ref_ctrl_board x ref_rails mm3": 0.0,
+  "ref_ctrl_board x ref_gussets mm3": 0.0,
+  "ref_ctrl_board x ref_bushes mm3": 0.0,
+  "ref_ctrl_parts x lcd_frame mm3": 0.0,
+  "ref_ctrl_parts x lcd_inserts mm3": 0.0,
+  "ref_ctrl_parts x ref_lcd mm3": 0.0,
+  "ref_ctrl_parts x ref_lcd_flex mm3": 0.0,
+  "ref_ctrl_parts x ref_left_plate mm3": 0.0,
+  "ref_ctrl_parts x ref_rails mm3": 0.0,
+  "ref_ctrl_parts x ref_gussets mm3": 0.0,
+  "ref_ctrl_parts x ref_bushes mm3": 0.0,
+  "ref_ctrl_board x lcd_bracket mm3": 0.0,
+  "ref_ctrl_parts x lcd_bracket mm3": 0.0,
+  "board_y_front_back": [
+   -28.5,
+   18.36
+  ],
+  "board_z_bottom_top": [
+   47.94,
+   137.06
+  ],
+  "board_x_bottom_top_faces": [
+   16.8,
+   18.4
+  ],
+  "board_behind_frame_back_mm": 11.36,
+  "board_front_behind_lcd_back_mm": 5.7,
+  "board_holes_yz": [
+   [
+    -26.35,
+    134.94
+   ],
+   [
+    -26.65,
+    49.58
+   ],
+   [
+    16.71,
+    135.06
+   ],
+   [
+    16.75,
+    49.62
+   ]
+  ],
+  "bracket_front_y_vs_slope_meet_y": [
+   -29.65,
+   -30.74
+  ],
+  "bracket_size_xyz": [
+   9.0,
+   49.4,
+   146.0
+  ],
+  "bracket_volume_cm3": 12.2,
+  "bracket_mass_petg_g": 16,
+  "m4_room_under_head_left_with_bracket": 13.3,
   "lcd_frame.stl edges not on two triangles": 0,
   "lcd_spacer.stl edges not on two triangles": 0,
-  "lcd_inserts.stl edges not on two triangles": 0
+  "lcd_inserts.stl edges not on two triangles": 0,
+  "lcd_bracket.stl edges not on two triangles": 0
  }
 }

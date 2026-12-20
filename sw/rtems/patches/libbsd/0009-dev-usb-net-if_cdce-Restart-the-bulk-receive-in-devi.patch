@@ -1,0 +1,80 @@
+From 7947e298b3fbaac92a058721c4334f92b73567c9 Mon Sep 17 00:00:00 2001
+From: Herding Electrons <olehzdubna@gmail.com>
+Date: Sun, 20 Dec 2026 11:58:26 -0500
+Subject: [PATCH] dev/usb/net/if_cdce: Restart the bulk receive in device mode
+
+When the host resets the data endpoints, with SET_INTERFACE (Linux
+cdc_ether selects the data interface alternate setting when it binds)
+or CLEAR_FEATURE(ENDPOINT_HALT), usb_reset_iface_endpoints() completes
+the running transfers with USB_ERR_STALLED.  The bulk write and both
+interrupt callbacks submit again after such an error in device mode,
+the bulk read callbacks (ECM and NCM) only in host mode.  The receive
+transfer then stayed stopped: the device never received again, the
+host's first two frames sat in the double-buffered OUT FIFO and its
+transmit queue stalled behind them.
+
+It happened whenever the interface was up, its receive running, before
+the host's driver bound: always when the host booted with the device
+already running, about every second time when the device rebooted.
+The endpoint is reset by the time the callback runs, so in device mode
+submit the receive again.  A failed mbuf allocation still does not
+retry.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ freebsd/sys/dev/usb/net/if_cdce.c | 25 +++++++++++++++++++++++++
+ 1 file changed, 25 insertions(+)
+
+diff --git a/freebsd/sys/dev/usb/net/if_cdce.c b/freebsd/sys/dev/usb/net/if_cdce.c
+index 5dd49654..ecd87bd2 100644
+--- a/freebsd/sys/dev/usb/net/if_cdce.c
++++ b/freebsd/sys/dev/usb/net/if_cdce.c
+@@ -1130,6 +1130,7 @@ cdce_bulk_read_callback(struct usb_xfer *xfer, usb_error_t error)
+ 
+ 		/* FALLTHROUGH */
+ 	case USB_ST_SETUP:
++tr_setup:
+ 		/* 
+ 		 * TODO: Implement support for multi frame transfers,
+ 		 * when the USB hardware supports it.
+@@ -1158,6 +1159,18 @@ cdce_bulk_read_callback(struct usb_xfer *xfer, usb_error_t error)
+ 		    usbd_errstr(error));
+ 
+ 		if (error != USB_ERR_CANCELLED) {
++			/*
++			 * In device mode the transfer ends with an error when
++			 * the host resets the endpoint: SET_INTERFACE (Linux
++			 * cdc_ether selects the data interface when it binds)
++			 * and CLEAR_FEATURE(ENDPOINT_HALT) complete the
++			 * running transfer with USB_ERR_STALLED (see
++			 * usb_reset_iface_endpoints()). The endpoint is reset
++			 * by then, so receive again; else nothing more is
++			 * received until the interface is restarted.
++			 */
++			if (usbd_get_mode(sc->sc_ue.ue_udev) == USB_MODE_DEVICE)
++				goto tr_setup;
+ tr_stall:
+ 			if (usbd_get_mode(sc->sc_ue.ue_udev) == USB_MODE_HOST) {
+ 				/* try to clear stall first */
+@@ -1754,6 +1767,18 @@ tr_setup:
+ 		    usbd_errstr(error));
+ 
+ 		if (error != USB_ERR_CANCELLED) {
++			/*
++			 * In device mode the transfer ends with an error when
++			 * the host resets the endpoint: SET_INTERFACE (the host's
++			 * driver selects the data interface when it binds)
++			 * and CLEAR_FEATURE(ENDPOINT_HALT) complete the
++			 * running transfer with USB_ERR_STALLED (see
++			 * usb_reset_iface_endpoints()). The endpoint is reset
++			 * by then, so receive again; else nothing more is
++			 * received until the interface is restarted.
++			 */
++			if (usbd_get_mode(sc->sc_ue.ue_udev) == USB_MODE_DEVICE)
++				goto tr_setup;
+ tr_stall:
+ 			if (usbd_get_mode(sc->sc_ue.ue_udev) == USB_MODE_HOST) {
+ 				/* try to clear stall first */
+-- 
+2.51.0
+

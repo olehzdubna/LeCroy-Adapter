@@ -1,0 +1,32 @@
+Subject: [PATCH] dl_inferer: onnx: TIDL provider options of ONNX Runtime 1.23
+
+TI's onnxruntime 1.23 (TIDL 11.02 tools) replaced the fixed-field
+c_api_tidl_options struct with a key/value list:
+OrtSessionsOptionsSetDefault_Tidl() and the artifacts_folder / core_number /
+debug_level members no longer exist. Same change as InHand made in their
+copy of this file for the MO-62A Debian image.
+
+Upstream-Status: Inappropriate [applies only with ONNX Runtime 1.23]
+---
+--- a/dl_inferer/src/ti_onnx_inferer.cpp
++++ b/dl_inferer/src/ti_onnx_inferer.cpp
+@@ -245,10 +245,15 @@
+     if (m_enableTidl)
+     {
+         sessionOpts.SetIntraOpNumThreads(1);
+-        OrtStatus *def_status = OrtSessionsOptionsSetDefault_Tidl(&tidlOpts);
+-        strcpy(tidlOpts.artifacts_folder, m_artifactPath.c_str());
+-        tidlOpts.core_number = m_coreNumber;
+-        tidlOpts.debug_level = m_debug_level;
++        /* ONNX Runtime 1.23 (TIDL 11.02): the options are a key/value list,
++         * OrtSessionsOptionsSetDefault_Tidl() and the struct members are gone. */
++        OrtSessionOptionsInitialize_Tidl(&tidlOpts);
++        OrtSessionOptionsSet_Tidl(&tidlOpts, "artifacts_folder",
++                                  m_artifactPath.c_str());
++        OrtSessionOptionsSet_Tidl(&tidlOpts, "core_number",
++                                  std::to_string(m_coreNumber).c_str());
++        OrtSessionOptionsSet_Tidl(&tidlOpts, "debug_level",
++                                  std::to_string(m_debug_level).c_str());
+         ortStatus = OrtSessionOptionsAppendExecutionProvider_Tidl(sessionOpts,
+                                                                 &tidlOpts);
+     }

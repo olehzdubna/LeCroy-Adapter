@@ -14,6 +14,7 @@ struct fp_map {
 };
 
 extern const struct fp_map fp_map_9304;
+extern const struct fp_map fp_map_lc584;
 
 /* Name of a button / knob, or NULL. */
 const char *fp_map_button(const struct fp_map *m, uint8_t code);

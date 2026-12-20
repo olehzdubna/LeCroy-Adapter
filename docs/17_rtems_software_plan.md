@@ -38,8 +38,8 @@ Status 2026-11-13: phase 0 started. **RTEMS 7 `hello` boots on a bare BBB from �
   - **Local commits:**
     - RTEMS `upgrade/2026-11`: 5132d36ad8 (pinmux), f9e836edd2 (MMU); patches in `sw/rtems/patches/rtems/`.
     - libbsd `bbb-fixes`: da496561, cc5017d4, ff9199fb, a1504bec, 318edb78, and for the USB link (§4.7)
-      627c2450, 8e8a0332, 4e888f6a. All eight are in `sw/rtems/patches/libbsd/`, with the base commit and how
-      to apply them.
+      627c2450, 8e8a0332, 4e888f6a, 7947e298. All nine are in `sw/rtems/patches/libbsd/`, with the base commit
+      and how to apply them.
     - All are candidates to send upstream.
 - **HDMI output works (phase 1, 2026-11-13):** `sw/app/hdmitest` shows the test pattern at 1280×720@60.
   The pixel clock is exactly 74.25 MHz, the TDA19988 reports 0x0301, and the EDID reads correctly; the test
@@ -270,7 +270,8 @@ port (USB0) is the device and the AI-64 is the host.
 
 - **What runs on the link:**
   - The BBB is a USB CDC Ethernet (ECM) device, `ue0`, at 10.58.4.2/24 (`NET_USB_*` in `sw/net/net.h`).
-  - The AI-64's `cdc_ether` driver makes it `usb0`, at 10.58.4.1/24.
+  - The AI-64's `cdc_ether` driver makes it `usb0` (renamed `enu1u1` by systemd on the Yocto image), at
+    10.58.4.1/24.
   - Telnet, the command port 5000 and FTP all answer on 10.58.4.2 (tested from the AI-64).
 - **Enumeration:**
   - It shows up as `16c0:27e1` "USB Ethernet Adapter", at high speed.
@@ -283,7 +284,7 @@ port (USB0) is the device and the AI-64 is the host.
     host showed this.
   - dhcpcd leaves `ue0` alone (`--denyinterfaces`).
   - `app/adaptertest/init.c` links the template SYSINIT and the cdce driver.
-- **libbsd (`bbb-fixes` 627c2450, 8e8a0332, 4e888f6a; patches 0006–0008 in `sw/rtems/patches/libbsd/`):**
+- **libbsd (`bbb-fixes` 627c2450, 8e8a0332, 4e888f6a, 7947e298; patches 0006–0009 in `sw/rtems/patches/libbsd/`):**
   - **Device templates:** FreeBSD's `sys/dev/usb/template/` is imported from FreeBSD 5982521fe3dd as module
     `dev_usb_template`; it was missing from libbsd.
   - **Fix 1, notification length (`if_cdce.c`):** each notification went out as
@@ -299,22 +300,97 @@ port (USB0) is the device and the AI-64 is the host.
       down. Every IP packet out of `ue0` counted as "output packets discarded due to no route"; only ARP
       replies, which skip routing, got out.
     - Device mode now sets the link up in `cdce_init` and down in `cdce_stop`.
-  - FreeBSD stable/14 has the same code for both bugs, so both fixes are upstream candidates.
-- **AI-64 (TI Processor SDK Linux, kernel 6.1):**
+  - **Fix 3, receive restart (`if_cdce.c`, 2026-12-20):** in device mode the bulk receive was not submitted
+    again after an error (see "Gotcha, AI-64 reboot" below for what that did and when).
+  - FreeBSD stable/14 has the same code for all three bugs, so all three fixes are upstream candidates.
+- **AI-64:**
   - `/etc/systemd/network/50-lc-adapter.network` matches the template's fixed host-side MAC (from
-    `usb_template_cdce.c`) and sets `Address=10.58.4.1/24`.
+    `usb_template_cdce.c`) and sets `Address=10.58.4.1/24`. Matching on the MAC makes the interface name
+    irrelevant.
   - udev loads `cdc_ether` by itself.
-  - D-Bus is broken on that image, so `networkctl reload` fails; use `systemctl restart systemd-networkd`.
+  - First on TI's Processor SDK 9.01 image (kernel 6.1), which lacks the RNDIS host driver and has a broken
+    D-Bus (`networkctl reload` fails; use `systemctl restart systemd-networkd`).
+  - Since 2026-12-18 on our own Yocto image, `sw/ai64/` (TI SDK 11.02, `beaglebone-ai64`, kernel 6.12.43-ti):
+    it carries the network file, `cdc_ether` and `rndis_host`, dnsmasq for the BBB's USB boot, iperf3 and
+    tcpdump. Its boot partition must hold the kernel's device tree (`dtb/ti/k3-j721e-beagleboneai64.dtb`):
+    U-Boot boots GRUB over EFI, and without the file it hands the kernel U-Boot's own control tree, without
+    GPU, video codecs, DSI or PWM.
+  - Since 2026-12-20 the Edge AI image (`lc-ai64-edgeai-image`, `sw/ai64/README.md`): U-Boot boots the kernel
+    itself from `extlinux/extlinux.conf`, no GRUB, with the device tree carrying TI's vision apps memory map
+    for the DSP and R5F firmware. The link and the BBB's USB-boot fallback work the same on it.
 - **Measured:**
   - Ping round trip: 0.13 ms average from the AI-64, 0.63 ms from the BBB; no loss either way.
   - FTP from the µSD card: 2.8 MB/s over USB against 3.2 MB/s over cpsw0 (100 Mbit/s). Both are probably
     limited by the card.
-  - The link's own throughput is not measured yet; it needs a TCP sink or source on the BBB. FreeBSD's
-    `musb_otg` moves data by PIO, without the CPPI DMA.
-- **Gotcha:** a warm reboot of the BBB with the cable on the powered host ends in the AM335x ROM's USB boot
-  (`0451:6141` "AM335x USB", RNDIS, full speed) instead of the µSD. It happened on both deploys tried that
-  way. Unplug the cable before a reboot or `make deploy`, and plug it in again once the BBB is up. The cause
-  is open.
+  - **iperf3** (2026-12-18; server `iperf3` on the BBB, `sw/net/iperfd.c`; client iperf 3.14 on the AI-64; one
+    TCP stream, 10 s; the server sends iperf's repeating payload, as RTEMS has no `/dev/urandom`):
+
+    | Direction | Throughput | BBB CPU |
+    |---|---|---|
+    | AI-64 → BBB (USB OUT) | 82.2 Mbit/s (10.3 MB/s), 0 retransmits | `usb` thread 70 %, interrupts 10 %, iperf 5 %, idle 15 % |
+    | BBB → AI-64 (USB IN) | 164 Mbit/s (20.5 MB/s) | interrupts 38 %, `usb` thread 39 %, iperf 14 %, idle 7 % |
+
+    Both directions are CPU-bound on the BBB, not by USB 2.0: FreeBSD's `musb_otg` moves every byte through the
+    endpoint FIFOs by PIO, without the CPPI 4.1 DMA. Receiving costs about twice as much as sending. DMA is the
+    way to more, if the waveform stream ever needs it.
+
+    From the Yocto image (iperf 3.18 client): 83.1 Mbit/s to the BBB, 166 Mbit/s back, the same.
+- **Gotcha, BBB reboot:** a warm reboot of the BBB with the cable on the powered host can end in the AM335x
+  ROM's USB boot (`0451:6141` "AM335x USB", RNDIS, full speed, 3.3 s after the reset) instead of the µSD. That
+  happened on 4 of the 6 deploys done that way on 2026-12-18; the other 2 booted normally. So the µSD boot
+  after a warm reset fails at times, and the waiting host only makes it visible. Unplug the cable before a
+  reboot or `make deploy`, and plug it in again once the BBB is up. The cause is open.
+  - Two failure modes, seen with the AI-64's Yocto image (rndis_host, dnsmasq) watching:
+    - **ROM:** the ROM gives up on eMMC and µSD at once and is on USB 3.3 s after the reset.
+    - **Hang:** the boot gets past the ROM (the early high-speed device appears 2.2 s after the reset, as on
+      every good boot), then stops before RTEMS's USB stack. Watchdog 1 resets the BBB about 4 minutes later
+      (`resetcause`: "watchdog 1").
+  - The AM335x global cold software reset (`reboot`, default since firmware 1218-2004; `reboot warm` is the
+    old one) doesn't help: of 5 cold reboots on 2026-12-18, 2 were clean, 2 started in the ROM mode and 1
+    hung. The card runs at 3.3 V, 24 MHz, 4 bits, so no 1.8 V signalling is left behind.
+  - **USB fallback:** the AI-64 serves the BBB's `u-boot-spl.bin` (MLO minus its 520-byte header) and
+    `u-boot.img` from `/srv/tftp/bbb`. Once the whole chain ran (ROM → SPL over USB → U-Boot over USB →
+    rtems.img from the µSD); U-Boot reads the card even right after the ROM failed on it. Once the SPL got
+    its address but never asked for `u-boot.img`, and the watchdog ended it; once the ROM got its BOOTP
+    answer but no TFTP followed, and it went on to boot from the µSD itself.
+  - **2 s wait after the flush, before the reset** (firmware 1218-2031): 1 failure in 5 cold reboots, against
+    7 in 14 without it. In that failure the ROM failed on the card again after the watchdog reset, and
+    U-Boot, once loaded over USB, read the card fine. The two series below ran with the wait too:
+    8 of 25 failed with it, so it doesn't cure it. It stays, at 2 s per reboot.
+  - **Without the Ethernet cable** (10 cold reboots sent over the USB link, BBB console logged): 5 of 10
+    had the ROM fail on the µSD on its first pass. Each time it sent XMODEM `C` on UART0 for 3 s, then
+    went to USB. So the LAN plays no part, and neither the SPL nor U-Boot ever used the Ethernet port.
+    A power-on with the button was clean.
+  - **The fallback failures were the AI-64's.** Every TFTP request in them got ICMP "udp port 69
+    unreachable": with `bind-dynamic`, dnsmasq opens a TFTP socket per interface address and missed
+    the RNDIS interfaces, which come and go within a second. When the ROM's TFTP fails, the ROM runs its
+    boot list again, and the µSD then works, 13 s after the reset. When the SPL's fails, it prints
+    "SPL: failed to boot from all boot devices" and hangs until watchdog 1 resets the BBB, about
+    4 minutes later. U-Boot itself doesn't start the watchdog ("WDT: Not starting"). Fix:
+    `lc-usbboot.conf` without `bind-dynamic`, so dnsmasq listens on 0.0.0.0, with `interface=enu*`.
+  - When the USB chain worked (4 times), the SPL loaded `u-boot.img` at 2.2 MiB/s, and U-Boot
+    loaded rtems.img from the µSD. The whole boot took 20–25 s, against 12 s from the µSD.
+  - **With the dnsmasq fix**, 10 more cold reboots without the cable: the ROM failed on the µSD in 2,
+    and both recovered over USB in 21–23 s. No watchdog resets. Why the ROM fails on the card after a
+    software reset but not after a power-on is still open. The fallback hides it at about 10 s per
+    failed boot. The AI-64's `/srv/tftp/bbb` files are still copied by hand (MLO minus its 520-byte
+    header, and `u-boot.img`, from the same U-Boot build as the card).
+- **Gotcha, AI-64 reboot (fixed 2026-12-20, firmware 1220-1148):** when the AI-64 rebooted with the BBB
+  running, the BBB enumerated again and `ue0` kept its address, but it received nothing: its input counter
+  stayed at 0 and the AI-64's ARP requests went unanswered. The AI-64 sent 2 frames, then its transmit
+  queue stalled. Replugging the cable brought the link back. After a BBB reboot it happened about every
+  second time (2 of 4).
+  - **Cause:** when Linux `cdc_ether` binds, it selects the data interface's alternate setting
+    (SET_INTERFACE). On the device side, FreeBSD's `usb_reset_iface_endpoints()` then resets the interface's
+    endpoints, and the transfers running on them end with `USB_ERR_STALLED`. `if_cdce` submitted its bulk
+    write and interrupt transfers again in device mode, but the bulk receive only in host mode. So if
+    `ue0` was up, its receive running, before the host's driver bound, the BBB never received again, and
+    the host's first two frames sat in the double-buffered OUT FIFO. After an AI-64 boot `cdc_ether`
+    binds about 10 s after enumeration, so that case always failed; after a BBB reboot it binds about
+    120 ms after enumeration, a race with the BBB bringing `ue0` up.
+  - **Fix:** libbsd 7947e298 (patch 0009) submits the receive again after such an error in device mode.
+    Deployed over the USB link from the AI-64; then 7 BBB boots (4 of them through the USB-boot fallback)
+    and an AI-64 reboot with the BBB running all had the link up.
 
 ## 5. Boot and development loop
 

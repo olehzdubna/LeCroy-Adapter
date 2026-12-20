@@ -250,22 +250,64 @@ int update_install(void)
 	return 0;
 }
 
+/*
+ * AM335x PRM_DEVICE (TRM 8.1.12.2): in PRM_RSTCTRL, bit 0 is the global warm software reset, which bsp_reset() uses,
+ * and bit 1 the global cold software reset. PRM_RSTST collects the sources of the resets since it was last
+ * cleared; writing 1 clears a bit.
+ */
+#define PRM_RSTCTRL		(*(volatile uint32_t *)0x44E00F00u)
+#define PRM_RSTST		(*(volatile uint32_t *)0x44E00F08u)
+#define RST_GLOBAL_COLD_SW	0x2u
+#define REBOOT_SETTLE_MS	2000
+
+static uint32_t reset_cause;
+static bool reboot_cold = true;
+
+void update_reset_cause_init(void)
+{
+	reset_cause = PRM_RSTST;
+	PRM_RSTST = reset_cause;	/* so the next boot sees only its own resets */
+}
+
+uint32_t update_reset_cause(void)
+{
+	return reset_cause;
+}
+
+static void board_reset(void)
+{
+	if (reboot_cold) {
+		rtems_interrupt_level level;
+
+		rtems_interrupt_local_disable(level);
+		(void)level;
+		PRM_RSTCTRL = RST_GLOBAL_COLD_SW;
+		for (;;)
+			;
+	}
+	bsp_reset(RTEMS_FATAL_SOURCE_APPLICATION, 0);
+}
+
 static void reboot_task(rtems_task_argument arg)
 {
 	rtems_task_wake_after(RTEMS_MILLISECONDS_TO_TICKS((uint32_t)arg));
 	if (sd_flush() != 0)
 		printk("reboot: flushing %s failed\n", SD_PART1);
-	printk("reboot\n");
-	bsp_reset(RTEMS_FATAL_SOURCE_APPLICATION, 0);
+	/* let the card finish what the flush started before the reset. It doesn't cure the ROM failing on the card
+	 * afterwards (docs/17 §4.7), but it costs only the 2 s */
+	rtems_task_wake_after(RTEMS_MILLISECONDS_TO_TICKS(REBOOT_SETTLE_MS));
+	printk("reboot (%s software reset)\n", reboot_cold ? "cold" : "warm");
+	board_reset();
 }
 
-void update_reboot(unsigned delay_ms)
+void update_reboot(unsigned delay_ms, bool cold)
 {
 	rtems_id id;
 
+	reboot_cold = cold;
 	if (rtems_task_create(rtems_build_name('R', 'B', 'O', 'T'), 10, RTEMS_MINIMUM_STACK_SIZE * 2,
 	    RTEMS_DEFAULT_MODES, RTEMS_DEFAULT_ATTRIBUTES, &id) == RTEMS_SUCCESSFUL)
 		rtems_task_start(id, reboot_task, delay_ms);
 	else
-		bsp_reset(RTEMS_FATAL_SOURCE_APPLICATION, 0);
+		board_reset();
 }

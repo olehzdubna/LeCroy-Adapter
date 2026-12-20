@@ -12,11 +12,12 @@ The plan is in [docs/17](../docs/17_rtems_software_plan.md). This directory hold
 | `board/` | AM335x hardware: PRCM, GPIO, GPMC adapter (pin-mux, CS0/CS5 timing, `bus_port`), MMU map, panel link (McSPI0, handshake GPIOs, CK4M), HDMI display (LCDC, TDA19988, I2C0) | BBB |
 | `app/hdmitest/` | HDMI test pattern, mode switching, EDID | BBB |
 | `app/adaptertest/` | Bring-up shell for the adapter, running the docs/16 §4 tests | BBB |
-| `net/` | Network command and control: libbsd + DHCP, telnet shell (vendored rtems-net-services telnetd), script command port 5000, wave port 5001 (`net_tcp_server()` serves both) | BBB |
+| `net/` | Network command and control: libbsd + DHCP, telnet shell (vendored rtems-net-services telnetd), script command port 5000, wave port 5001 (`net_tcp_server()` serves both), `iperf3` server for link tests (vendored iperf 3.14, `net/iperf3/`) | BBB |
 | `ui/` | The scope screen and controls in portable C (RGB565 drawing, fonts, menus), the wave frame format `wave_proto.h`, a simulated scope (docs/20) | BBB, host, desktop app |
 | `scopepanel/` | Qt6 desktop mock-up of the 93xx front panel and screen, live over ports 5000/5001 or on the simulator (CMake, docs/20 §4) | PC |
 | `host/` | Host tests against a simulated 9304 main board and a scripted panel | PC |
 | `rtems/` | BSP `config.ini`, U-Boot config, board DTS, image and DTB scripts, RTEMS and libbsd patches (`patches/`) | PC |
+| `ai64/` | Yocto layer `meta-lc-adapter` for the BeagleBone AI-64, the USB host of the adapter: kernel USB networking, link and USB-boot network setup, dnsmasq BOOTP/TFTP, test tools (`ai64/README.md`) | AI-64 (built on a PC) |
 
 The portable code reaches the hardware only through `struct bus_port` (`bus/bus.h`) and `struct fp_link`
 (`panel/fp.h`).

@@ -1,0 +1,639 @@
+From: Tanmay Karad <t-karad@ti.com>
+Subject: [PATCH] dl_pre_proc: Add GRAY8 image preprocessing
+
+Implement preprocessing for single-channel 8-bit grayscale (GRAY8)
+images (7 output tensor data types, NHWC and NCHW, optional mean/scale
+normalization, ARMv8 NEON).
+
+TI's commit 7d7ed84 on the am62ax_sdk branch of
+git.ti.com/git/edgeai/edgeai-apps-utils.git, carried over to main
+(3a80d12, which meta-edgeai pins) with a three-way merge. edgeai-gst-plugins
+uses dlPreProcess_GRAY8_image() since its commit 8215a00 (grayscale support),
+and main has no GRAY8 pre-processing.
+
+Upstream-Status: Backport [am62ax_sdk 7d7ed84]
+Signed-off-by: Tanmay Karad <t-karad@ti.com>
+---
+diff --git a/include/edgeai_dl_pre_proc_armv8_utils.h b/include/edgeai_dl_pre_proc_armv8_utils.h
+index fce675d..a57b4c4 100644
+--- a/include/edgeai_dl_pre_proc_armv8_utils.h
++++ b/include/edgeai_dl_pre_proc_armv8_utils.h
+@@ -1,6 +1,6 @@
+ /*
+  *
+- * Copyright (c) 2023 Texas Instruments Incorporated
++ * Copyright (c) 2023-2026 Texas Instruments Incorporated
+  *
+  * All rights reserved not granted herein.
+  *
+@@ -136,6 +136,11 @@ void dlPreProcess_NV12_image
+     dlPreProcessImageParams *prms
+ );
+ 
++void dlPreProcess_GRAY8_image
++(
++    dlPreProcessImageParams *prms
++);
++
+ #ifdef __cplusplus
+ }
+ #endif
+diff --git a/src/edgeai_dl_pre_proc_armv8_utils.c b/src/edgeai_dl_pre_proc_armv8_utils.c
+index 4b8ed0f..2175aeb 100644
+--- a/src/edgeai_dl_pre_proc_armv8_utils.c
++++ b/src/edgeai_dl_pre_proc_armv8_utils.c
+@@ -15527,3 +15527,594 @@ void dlPreProcess_NV12_image
+         }
+     }
+ }
++
++void dlPreProcess_GRAY8_image
++(
++    dlPreProcessImageParams *prms
++)
++{
++    uint32_t skip_mean_scale = 0;
++    uint32_t pos_x = 0, pos_y = 0;
++    uint32_t row_stride = 0;
++
++    if(prms->mean[0]==0 && prms->scale[0]==1)
++    {
++        skip_mean_scale = 1;
++    }
++
++    if(prms->channel_order == DL_PRE_PROC_ARMV8_CHANNEL_ORDER_NHWC)
++    {
++        /* row_stride = numChannels * width = width (since, numChannels = 1 in Gray8) */
++        row_stride = prms->output_dimensions[0] * prms->output_dimensions[1];
++    }
++    else if(prms->channel_order == DL_PRE_PROC_ARMV8_CHANNEL_ORDER_NCHW)
++    {
++        /* row_stride = width */
++        row_stride = prms->output_dimensions[0];
++    }
++    else
++    {
++        return;
++    }
++
++    /* Input is GRAY8 img Output is GRAY8 tensor */
++    if(prms->tensor_data_type == 0x002)
++    /* prms->tensor_data_type == VX_TYPE_INT8
++       VX_TYPE_INT8           = 0x002 */
++    {
++        if(skip_mean_scale)
++        {
++            for(pos_y = 0; pos_y < prms->input_height; pos_y++)
++            {
++                uint8_t *pIn  = (uint8_t *)prms->in_img_target_ptr[0] + (pos_y * prms->in_stride_y);
++                int8_t *pOut = (int8_t *)prms->out_tensor_target_ptr + (pos_y * row_stride);
++
++#if defined(TARGET_CPU_A72) || defined(TARGET_CPU_A53)
++                for(pos_x = 0; pos_x < ((prms->input_width >> 4) << 4); pos_x+=16)
++                {
++                    uint8x16_t G8_ip;
++                    int8x16_t G8_op;
++
++                    G8_ip = vld1q_u8(pIn+pos_x);
++
++                    G8_op = vreinterpretq_s8_u8(G8_ip);
++
++                    vst1q_s8(pOut + pos_x, G8_op);
++                }
++#else
++                pos_x = 0;
++#endif
++                for(; pos_x < prms->input_width; pos_x++)
++                {
++                    uint8_t G8 = pIn[pos_x];
++                    pOut[pos_x] = (int8_t)G8;
++                }
++            }
++        }
++        else
++        {
++            for(pos_y = 0; pos_y < prms->input_height; pos_y++)
++            {
++                uint8_t *pIn  = (uint8_t *)prms->in_img_target_ptr[0] + (pos_y * prms->in_stride_y);
++                int8_t *pOut = (int8_t *)prms->out_tensor_target_ptr + (pos_y * row_stride);
++
++#if defined(TARGET_CPU_A72) || defined(TARGET_CPU_A53)
++                for(pos_x = 0; pos_x < ((prms->input_width >> 3) << 3); pos_x+=8)
++                {
++                    uint8x8_t G8_ip;
++                    uint16x8_t G8;
++                    float32x4_t G8_f, G8_s;
++                    int8x8_t G8_op;
++
++                    G8_ip = vld1_u8(pIn+pos_x);
++
++                    /* 8x8 to 16x8 */
++                    G8 = vmovl_u8(G8_ip);
++
++                    /* uint16x8 to two uint16x4 to two uint16x4 to float32x4 */
++                    G8_f = vcvtq_f32_u32(vmovl_u16(vget_high_u16(G8)));
++                    G8_s = vcvtq_f32_u32(vmovl_u16(vget_low_u16(G8)));
++
++                    /* G8 = (G8 - mean) * scale */
++                    G8_f = vmulq_n_f32(vsubq_f32(G8_f, vdupq_n_f32(prms->mean[0])), prms->scale[0]);
++                    G8_s = vmulq_n_f32(vsubq_f32(G8_s, vdupq_n_f32(prms->mean[0])), prms->scale[0]);
++
++                    /* From float32x4 to int32x4 to int16x4 and combine to int16x8 to int8x8 */
++                    G8_op = vmovn_s16(vcombine_s16(vmovn_s32(vcvtq_s32_f32(G8_s)), vmovn_s32(vcvtq_s32_f32(G8_f))));
++
++                    vst1_s8(pOut + pos_x, G8_op);
++                }
++#else
++                pos_x = 0;
++#endif
++                for(; pos_x < prms->input_width; pos_x++)
++                {
++                    uint8_t G8 = pIn[pos_x];
++                    pOut[pos_x] = (int8_t)((G8 - prms->mean[0]) * prms->scale[0]);
++                }
++            }
++        }
++    }
++    else if(prms->tensor_data_type == 0x003)
++    /* prms->tensor_data_type == VX_TYPE_UINT8
++       VX_TYPE_UINT8           = 0x003 */
++    {
++        if(skip_mean_scale)
++        {
++            for(pos_y = 0; pos_y < prms->input_height; pos_y++)
++            {
++                uint8_t *pIn  = (uint8_t *)prms->in_img_target_ptr[0] + (pos_y * prms->in_stride_y);
++                uint8_t *pOut = (uint8_t *)prms->out_tensor_target_ptr + (pos_y * row_stride);
++
++#if defined(TARGET_CPU_A72) || defined(TARGET_CPU_A53)
++                for(pos_x = 0; pos_x < ((prms->input_width >> 4) << 4); pos_x+=16)
++                {
++                    uint8x16_t G8_ip;
++
++                    G8_ip = vld1q_u8(pIn+pos_x);
++
++                    vst1q_u8(pOut + pos_x, G8_ip);
++                }
++#else
++                pos_x = 0;
++#endif
++                for(; pos_x < prms->input_width; pos_x++)
++                {
++                    uint8_t G8 = pIn[pos_x];
++                    pOut[pos_x] = G8;
++                }
++            }
++        }
++        else
++        {
++            for(pos_y = 0; pos_y < prms->input_height; pos_y++)
++            {
++                uint8_t *pIn  = (uint8_t *)prms->in_img_target_ptr[0] + (pos_y * prms->in_stride_y);
++                uint8_t *pOut = (uint8_t *)prms->out_tensor_target_ptr + (pos_y * row_stride);
++
++#if defined(TARGET_CPU_A72) || defined(TARGET_CPU_A53)
++                for(pos_x = 0; pos_x < ((prms->input_width >> 3) << 3); pos_x+=8)
++                {
++                    uint8x8_t G8_ip;
++                    uint16x8_t G8;
++                    float32x4_t G8_f, G8_s;
++                    uint8x8_t G8_op;
++
++                    G8_ip = vld1_u8(pIn+pos_x);
++
++                    /* 8x8 to 16x8 */
++                    G8 = vmovl_u8(G8_ip);
++
++                    /* uint16x8 to two uint16x4 to two uint16x4 to float32x4 */
++                    G8_f = vcvtq_f32_u32(vmovl_u16(vget_high_u16(G8)));
++                    G8_s = vcvtq_f32_u32(vmovl_u16(vget_low_u16(G8)));
++
++                    /* G8 = (G8 - mean) * scale */
++                    G8_f = vmulq_n_f32(vsubq_f32(G8_f, vdupq_n_f32(prms->mean[0])), prms->scale[0]);
++                    G8_s = vmulq_n_f32(vsubq_f32(G8_s, vdupq_n_f32(prms->mean[0])), prms->scale[0]);
++
++                    /* From float32x4 to uint32x4 to uint16x4 and combine to uint16x8 to uint8x8 */
++                    G8_op = vmovn_u16(vcombine_u16(vmovn_u32(vcvtq_u32_f32(G8_s)), vmovn_u32(vcvtq_u32_f32(G8_f))));
++
++                    vst1_u8(pOut + pos_x, G8_op);
++                }
++#else
++                pos_x = 0;
++#endif
++                for(; pos_x < prms->input_width; pos_x++)
++                {
++                    uint8_t G8 = pIn[pos_x];
++                    pOut[pos_x] = (uint8_t)((G8 - prms->mean[0]) * prms->scale[0]);
++                }
++            }
++        }
++    }
++    else if(prms->tensor_data_type == 0x004)
++    /* prms->tensor_data_type == VX_TYPE_INT16
++       VX_TYPE_INT16           = 0x004 */
++    {
++        if(skip_mean_scale)
++        {
++            for(pos_y = 0; pos_y < prms->input_height; pos_y++)
++            {
++                uint8_t *pIn  = (uint8_t *)prms->in_img_target_ptr[0] + (pos_y * prms->in_stride_y);
++                int16_t *pOut = (int16_t *)prms->out_tensor_target_ptr + (pos_y * row_stride);
++
++#if defined(TARGET_CPU_A72) || defined(TARGET_CPU_A53)
++                for(pos_x = 0; pos_x < ((prms->input_width >> 3) << 3); pos_x+=8)
++                {
++                    uint8x8_t G8_ip;
++                    int16x8_t G8_op;
++
++                    G8_ip = vld1_u8(pIn+pos_x);
++
++                    G8_op = vreinterpretq_s16_u16(vmovl_u8(G8_ip));
++
++                    vst1q_s16(pOut + pos_x, G8_op);
++                }
++#else
++                pos_x = 0;
++#endif
++                for(; pos_x < prms->input_width; pos_x++)
++                {
++                    int16_t G8 = pIn[pos_x];
++                    pOut[pos_x] = (int16_t)G8;
++                }
++            }
++        }
++        else
++        {
++            for(pos_y = 0; pos_y < prms->input_height; pos_y++)
++            {
++                uint8_t *pIn  = (uint8_t *)prms->in_img_target_ptr[0] + (pos_y * prms->in_stride_y);
++                int16_t *pOut = (int16_t *)prms->out_tensor_target_ptr + (pos_y * row_stride);
++
++#if defined(TARGET_CPU_A72) || defined(TARGET_CPU_A53)
++                for(pos_x = 0; pos_x < ((prms->input_width >> 3) << 3); pos_x+=8)
++                {
++                    uint8x8_t G8_ip;
++                    uint16x8_t G8;
++                    float32x4_t G8_f, G8_s;
++                    int16x8_t G8_op;
++
++                    G8_ip = vld1_u8(pIn+pos_x);
++
++                    /* 8x8 to 16x8 */
++                    G8 = vmovl_u8(G8_ip);
++
++                    /* uint16x8 to two uint16x4 to two uint16x4 to float32x4 */
++                    G8_f = vcvtq_f32_u32(vmovl_u16(vget_high_u16(G8)));
++                    G8_s = vcvtq_f32_u32(vmovl_u16(vget_low_u16(G8)));
++
++                    /* G8 = (G8 - mean) * scale */
++                    G8_f = vmulq_n_f32(vsubq_f32(G8_f, vdupq_n_f32(prms->mean[0])), prms->scale[0]);
++                    G8_s = vmulq_n_f32(vsubq_f32(G8_s, vdupq_n_f32(prms->mean[0])), prms->scale[0]);
++
++                    /* From float32x4 to int32x4 to int16x4 and combine to int16x8 */
++                    G8_op = vcombine_s16(vmovn_s32(vcvtq_s32_f32(G8_s)), vmovn_s32(vcvtq_s32_f32(G8_f)));
++
++                    vst1q_s16(pOut + pos_x, G8_op);
++                }
++#else
++                pos_x = 0;
++#endif
++                for(; pos_x < prms->input_width; pos_x++)
++                {
++                    int16_t G8 = pIn[pos_x];
++                    pOut[pos_x] = (int16_t)((G8 - prms->mean[0]) * prms->scale[0]);
++                }
++            }
++        }
++    }
++    else if(prms->tensor_data_type == 0x005)
++    /* prms->tensor_data_type == VX_TYPE_UINT16
++       VX_TYPE_UINT16          = 0x005 */
++    {
++        if(skip_mean_scale)
++        {
++            for(pos_y = 0; pos_y < prms->input_height; pos_y++)
++            {
++                uint8_t *pIn  = (uint8_t *)prms->in_img_target_ptr[0] + (pos_y * prms->in_stride_y);
++                uint16_t *pOut = (uint16_t *)prms->out_tensor_target_ptr + (pos_y * row_stride);
++
++#if defined(TARGET_CPU_A72) || defined(TARGET_CPU_A53)
++                for(pos_x = 0; pos_x < ((prms->input_width >> 3) << 3); pos_x+=8)
++                {
++                    uint8x8_t G8_ip;
++                    uint16x8_t G8_op;
++
++                    G8_ip = vld1_u8(pIn+pos_x);
++
++                    G8_op = vmovl_u8(G8_ip);
++
++                    vst1q_u16(pOut + pos_x, G8_op);
++                }
++#else
++                pos_x = 0;
++#endif
++                for(; pos_x < prms->input_width; pos_x++)
++                {
++                    uint16_t G8 = pIn[pos_x];
++                    pOut[pos_x] = (uint16_t)G8;
++                }
++            }
++        }
++        else
++        {
++            for(pos_y = 0; pos_y < prms->input_height; pos_y++)
++            {
++                uint8_t *pIn  = (uint8_t *)prms->in_img_target_ptr[0] + (pos_y * prms->in_stride_y);
++                uint16_t *pOut = (uint16_t *)prms->out_tensor_target_ptr + (pos_y * row_stride);
++
++#if defined(TARGET_CPU_A72) || defined(TARGET_CPU_A53)
++                for(pos_x = 0; pos_x < ((prms->input_width >> 3) << 3); pos_x+=8)
++                {
++                    uint8x8_t G8_ip;
++                    uint16x8_t G8;
++                    float32x4_t G8_f, G8_s;
++                    uint16x8_t G8_op;
++
++                    G8_ip = vld1_u8(pIn+pos_x);
++
++                    /* 8x8 to 16x8 */
++                    G8 = vmovl_u8(G8_ip);
++
++                    /* uint16x8 to two uint16x4 to two uint16x4 to float32x4 */
++                    G8_f = vcvtq_f32_u32(vmovl_u16(vget_high_u16(G8)));
++                    G8_s = vcvtq_f32_u32(vmovl_u16(vget_low_u16(G8)));
++
++                    /* G8 = (G8 - mean) * scale */
++                    G8_f = vmulq_n_f32(vsubq_f32(G8_f, vdupq_n_f32(prms->mean[0])), prms->scale[0]);
++                    G8_s = vmulq_n_f32(vsubq_f32(G8_s, vdupq_n_f32(prms->mean[0])), prms->scale[0]);
++
++                    /* From float32x4 to uint32x4 to uint16x4 and combine to uint16x8 */
++                    G8_op = vcombine_u16(vmovn_u32(vcvtq_u32_f32(G8_s)), vmovn_u32(vcvtq_u32_f32(G8_f)));
++
++                    vst1q_u16(pOut + pos_x, G8_op);
++                }
++#else
++                pos_x = 0;
++#endif
++                for(; pos_x < prms->input_width; pos_x++)
++                {
++                    uint16_t G8 = pIn[pos_x];
++                    pOut[pos_x] = (uint16_t)((G8 - prms->mean[0]) * prms->scale[0]);
++                }
++            }
++        }
++    }
++    else if(prms->tensor_data_type == 0x006)
++    /* prms->tensor_data_type == VX_TYPE_INT32
++       VX_TYPE_INT32           = 0x006 */
++    {
++        if(skip_mean_scale)
++        {
++            for(pos_y = 0; pos_y < prms->input_height; pos_y++)
++            {
++                uint8_t *pIn  = (uint8_t *)prms->in_img_target_ptr[0] + (pos_y * prms->in_stride_y);
++                int32_t *pOut = (int32_t *)prms->out_tensor_target_ptr + (pos_y * row_stride);
++
++#if defined(TARGET_CPU_A72) || defined(TARGET_CPU_A53)
++                for(pos_x = 0; pos_x < ((prms->input_width >> 3) << 3); pos_x+=8)
++                {
++                    uint8x8_t G8_ip;
++                    uint16x8_t G8;
++                    int32x4_t G8_op1, G8_op2;
++
++                    G8_ip = vld1_u8(pIn+pos_x);
++
++                    /* 8x8 to 16x8 */
++                    G8 = vmovl_u8(G8_ip);
++
++                    /* uint16x8 to two uint16x4 to two int16x4 to int32x4 */
++                    G8_op1 = vmovl_s16(vreinterpret_s16_u16(vget_high_u16(G8)));
++                    G8_op2 = vmovl_s16(vreinterpret_s16_u16(vget_low_u16(G8)));
++
++                    vst1q_s32(pOut + pos_x, G8_op2);
++                    vst1q_s32(pOut + pos_x + 4, G8_op1);
++                }
++#else
++                pos_x = 0;
++#endif
++                for(; pos_x < prms->input_width; pos_x++)
++                {
++                    int32_t G8 = pIn[pos_x];
++                    pOut[pos_x] = (int32_t)G8;
++                }
++            }
++        }
++        else
++        {
++            for(pos_y = 0; pos_y < prms->input_height; pos_y++)
++            {
++                uint8_t *pIn  = (uint8_t *)prms->in_img_target_ptr[0] + (pos_y * prms->in_stride_y);
++                int32_t *pOut = (int32_t *)prms->out_tensor_target_ptr + (pos_y * row_stride);
++
++#if defined(TARGET_CPU_A72) || defined(TARGET_CPU_A53)
++                for(pos_x = 0; pos_x < ((prms->input_width >> 3) << 3); pos_x+=8)
++                {
++                    uint8x8_t G8_ip;
++                    uint16x8_t G8;
++                    float32x4_t G8_f, G8_s;
++                    int32x4_t G8_op1, G8_op2;
++
++                    G8_ip = vld1_u8(pIn+pos_x);
++
++                    /* 8x8 to 16x8 */
++                    G8 = vmovl_u8(G8_ip);
++
++                    /* uint16x8 to two uint16x4 to two uint16x4 to float32x4 */
++                    G8_f = vcvtq_f32_u32(vmovl_u16(vget_high_u16(G8)));
++                    G8_s = vcvtq_f32_u32(vmovl_u16(vget_low_u16(G8)));
++
++                    /* G8 = (G8 - mean) * scale */
++                    G8_f = vmulq_n_f32(vsubq_f32(G8_f, vdupq_n_f32(prms->mean[0])), prms->scale[0]);
++                    G8_s = vmulq_n_f32(vsubq_f32(G8_s, vdupq_n_f32(prms->mean[0])), prms->scale[0]);
++
++                    /* From float32x4 to int32x4 */
++                    G8_op1 = vcvtq_s32_f32(G8_f);
++                    G8_op2 = vcvtq_s32_f32(G8_s);
++
++                    vst1q_s32(pOut + pos_x, G8_op2);
++                    vst1q_s32(pOut + pos_x + 4, G8_op1);
++                }
++#else
++                pos_x = 0;
++#endif
++                for(; pos_x < prms->input_width; pos_x++)
++                {
++                    int32_t G8 = pIn[pos_x];
++                    pOut[pos_x] = (int32_t)((G8 - prms->mean[0]) * prms->scale[0]);
++                }
++            }
++        }
++    }
++    else if(prms->tensor_data_type == 0x007)
++    /* prms->tensor_data_type == VX_TYPE_UINT32
++       VX_TYPE_UINT32          = 0x007 */
++    {
++        if(skip_mean_scale)
++        {
++            for(pos_y = 0; pos_y < prms->input_height; pos_y++)
++            {
++                uint8_t *pIn  = (uint8_t *)prms->in_img_target_ptr[0] + (pos_y * prms->in_stride_y);
++                uint32_t *pOut = (uint32_t *)prms->out_tensor_target_ptr + (pos_y * row_stride);
++
++#if defined(TARGET_CPU_A72) || defined(TARGET_CPU_A53)
++                for(pos_x = 0; pos_x < ((prms->input_width >> 3) << 3); pos_x+=8)
++                {
++                    uint8x8_t G8_ip;
++                    uint16x8_t G8;
++                    uint32x4_t G8_op1, G8_op2;
++
++                    G8_ip = vld1_u8(pIn+pos_x);
++
++                    /* 8x8 to 16x8 */
++                    G8 = vmovl_u8(G8_ip);
++
++                    /* uint16x8 to two uint16x4 to two uint32x4 */
++                    G8_op2 = vmovl_u16(vget_low_u16(G8));
++                    G8_op1 = vmovl_u16(vget_high_u16(G8));
++
++                    vst1q_u32(pOut + pos_x, G8_op2);
++                    vst1q_u32(pOut + pos_x + 4, G8_op1);
++                }
++#else
++                pos_x = 0;
++#endif
++                for(; pos_x < prms->input_width; pos_x++)
++                {
++                    uint32_t G8 = pIn[pos_x];
++                    pOut[pos_x] = (uint32_t)G8;
++                }
++            }
++        }
++        else
++        {
++            for(pos_y = 0; pos_y < prms->input_height; pos_y++)
++            {
++                uint8_t *pIn  = (uint8_t *)prms->in_img_target_ptr[0] + (pos_y * prms->in_stride_y);
++                uint32_t *pOut = (uint32_t *)prms->out_tensor_target_ptr + (pos_y * row_stride);
++
++#if defined(TARGET_CPU_A72) || defined(TARGET_CPU_A53)
++                for(pos_x = 0; pos_x < ((prms->input_width >> 3) << 3); pos_x+=8)
++                {
++                    uint8x8_t G8_ip;
++                    uint16x8_t G8;
++                    float32x4_t G8_f, G8_s;
++                    uint32x4_t G8_op1, G8_op2;
++
++                    G8_ip = vld1_u8(pIn+pos_x);
++
++                    /* 8x8 to 16x8 */
++                    G8 = vmovl_u8(G8_ip);
++
++                    /* uint16x8 to two uint16x4 to two uint16x4 to float32x4 */
++                    G8_f = vcvtq_f32_u32(vmovl_u16(vget_high_u16(G8)));
++                    G8_s = vcvtq_f32_u32(vmovl_u16(vget_low_u16(G8)));
++
++                    /* G8 = (G8 - mean) * scale */
++                    G8_f = vmulq_n_f32(vsubq_f32(G8_f, vdupq_n_f32(prms->mean[0])), prms->scale[0]);
++                    G8_s = vmulq_n_f32(vsubq_f32(G8_s, vdupq_n_f32(prms->mean[0])), prms->scale[0]);
++
++                    /* From float32x4 to uint32x4 */
++                    G8_op1 = vcvtq_u32_f32(G8_f);
++                    G8_op2 = vcvtq_u32_f32(G8_s);
++
++                    vst1q_u32(pOut + pos_x, G8_op2);
++                    vst1q_u32(pOut + pos_x + 4, G8_op1);
++                }
++#else
++                pos_x = 0;
++#endif
++                for(; pos_x < prms->input_width; pos_x++)
++                {
++                    uint32_t G8 = pIn[pos_x];
++                    pOut[pos_x] = (uint32_t)((G8 - prms->mean[0]) * prms->scale[0]);
++                }
++            }
++        }
++    }
++    else if(prms->tensor_data_type == 0x00A)
++    /* prms->tensor_data_type == VX_TYPE_FLOAT32
++       VX_TYPE_FLOAT32         = 0x00A */
++    {
++        if(skip_mean_scale)
++        {
++            for(pos_y = 0; pos_y < prms->input_height; pos_y++)
++            {
++                uint8_t *pIn  = (uint8_t *)prms->in_img_target_ptr[0] + (pos_y * prms->in_stride_y);
++                float *pOut = (float *)prms->out_tensor_target_ptr + (pos_y * row_stride);
++
++#if defined(TARGET_CPU_A72) || defined(TARGET_CPU_A53)
++                for(pos_x = 0; pos_x < ((prms->input_width >> 3) << 3); pos_x+=8)
++                {
++                    uint8x8_t G8_ip;
++                    uint16x8_t G8;
++                    float32x4_t G8_op1, G8_op2;
++
++                    G8_ip = vld1_u8(pIn+pos_x);
++
++                    /* 8x8 to 16x8 */
++                    G8 = vmovl_u8(G8_ip);
++
++                    /* uint16x8 to two uint16x4 to two uint32x4 to two float32x4 */
++                    G8_op2 = vcvtq_f32_u32(vmovl_u16(vget_low_u16(G8)));
++                    G8_op1 = vcvtq_f32_u32(vmovl_u16(vget_high_u16(G8)));
++
++                    vst1q_f32(pOut + pos_x, G8_op2);
++                    vst1q_f32(pOut + pos_x + 4, G8_op1);
++                }
++#else
++                pos_x = 0;
++#endif
++                for(; pos_x < prms->input_width; pos_x++)
++                {
++                    float G8 = pIn[pos_x];
++                    pOut[pos_x] = (float)G8;
++                }
++            }
++        }
++        else
++        {
++            for(pos_y = 0; pos_y < prms->input_height; pos_y++)
++            {
++                uint8_t *pIn  = (uint8_t *)prms->in_img_target_ptr[0] + (pos_y * prms->in_stride_y);
++                float *pOut = (float *)prms->out_tensor_target_ptr + (pos_y * row_stride);
++
++#if defined(TARGET_CPU_A72) || defined(TARGET_CPU_A53)
++                for(pos_x = 0; pos_x < ((prms->input_width >> 3) << 3); pos_x+=8)
++                {
++                    uint8x8_t G8_ip;
++                    uint16x8_t G8;
++                    float32x4_t G8_f, G8_s;
++                    float32x4_t G8_op1, G8_op2;
++
++                    G8_ip = vld1_u8(pIn+pos_x);
++
++                    /* 8x8 to 16x8 */
++                    G8 = vmovl_u8(G8_ip);
++
++                    /* uint16x8 to two uint16x4 to two uint16x4 to float32x4 */
++                    G8_f = vcvtq_f32_u32(vmovl_u16(vget_high_u16(G8)));
++                    G8_s = vcvtq_f32_u32(vmovl_u16(vget_low_u16(G8)));
++
++                    /* G8 = (G8 - mean) * scale */
++                    G8_op1 = vmulq_n_f32(vsubq_f32(G8_f, vdupq_n_f32(prms->mean[0])), prms->scale[0]);
++                    G8_op2 = vmulq_n_f32(vsubq_f32(G8_s, vdupq_n_f32(prms->mean[0])), prms->scale[0]);
++
++                    vst1q_f32(pOut + pos_x, G8_op2);
++                    vst1q_f32(pOut + pos_x + 4, G8_op1);
++                }
++#else
++                pos_x = 0;
++#endif
++                for(; pos_x < prms->input_width; pos_x++)
++                {
++                    float G8 = pIn[pos_x];
++                    pOut[pos_x] = (float)((G8 - prms->mean[0]) * prms->scale[0]);
++                }
++            }
++        }
++    }
++}

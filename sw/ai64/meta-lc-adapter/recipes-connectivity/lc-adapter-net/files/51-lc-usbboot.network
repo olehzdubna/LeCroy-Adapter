@@ -1,0 +1,13 @@
+# USB boot of the adapter BBB: its boot ROM, then U-Boot SPL and U-Boot, show up as RNDIS devices one after
+# the other. dnsmasq (lc-usbboot.conf) answers their BOOTP and TFTP requests on this subnet.
+[Match]
+Driver=rndis_host
+
+[Link]
+RequiredForOnline=no
+
+[Network]
+Address=10.58.5.1/24
+ConfigureWithoutCarrier=yes
+LinkLocalAddressing=no
+IPv6AcceptRA=no

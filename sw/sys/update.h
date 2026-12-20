@@ -15,6 +15,7 @@
 #define SYS_UPDATE_H
 
 #include <stdbool.h>
+#include <stdint.h>
 
 #define SD_MOUNT	"/sd"
 
@@ -35,7 +36,17 @@ int sd_flush(void);
 /* Mount /sd if needed, verify /sd/rtems.new (and am335x-boneblack.dtb.new if present), install them. 0 or -1. */
 int update_install(void);
 
-/* Flush the card and reset the BBB after delay_ms, from a separate task, so the caller can still reply. */
-void update_reboot(unsigned delay_ms);
+/*
+ * Flush the card and reset the BBB after delay_ms, from a separate task, so the caller can still reply.
+ * cold: the AM335x global cold software reset; otherwise the BSP's warm software reset (bsp_reset()).
+ */
+void update_reboot(unsigned delay_ms, bool cold);
+
+/* Read and clear PRM_RSTST, once at boot. */
+void update_reset_cause_init(void);
+
+/* PRM_RSTST as found at boot: the reset sources since the previous boot (bit 0 cold, 1 warm software,
+ * 4 watchdog 1, 5 external warm, 9 ICEPick). */
+uint32_t update_reset_cause(void);
 
 #endif

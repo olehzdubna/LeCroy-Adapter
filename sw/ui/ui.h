@@ -82,6 +82,15 @@ void ui_apply_all(struct ui *u);
 /* Panel events by fp_map name ("CHANNEL 1", "TIME/DIV", ...). Unknown names give a notice. */
 void ui_key(struct ui *u, const char *name);
 void ui_knob(struct ui *u, const char *name, int delta);	/* + = clockwise */
+/*
+ * After a host changed u->s itself (its own menus, sw/scopegui): send the changed settings to the ui_host.
+ * what: UI_CHG_* bits; ch: the channel for UI_CHG_VERT.
+ */
+#define UI_CHG_VERT	1u
+#define UI_CHG_TIMEBASE	2u
+#define UI_CHG_TRIGGER	4u
+void ui_changed(struct ui *u, unsigned what, int ch);
+
 /* A bottom-line notice, as for an unknown key (the host's errors) */
 void ui_notice(struct ui *u, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 

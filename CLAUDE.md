@@ -50,10 +50,11 @@ make -C sw images                   # bootable µSD images
 make -C sw deploy [APP=adaptertest] [BBB=<ip>]   # in-place update over the network (sw/README.md)
 make -C sw/host                     # host tests with ASan + UBSan; run these after any change to bus/, model/, panel/, ui/
 cmake -S sw/scopepanel -B sw/scopepanel/build && cmake --build sw/scopepanel/build   # Qt6 panel mock-up
+cmake -S sw/scopegui -B sw/scopegui/build && cmake --build sw/scopegui/build       # AI-64 scope screen (desktop build)
 ```
 
 Talking to a running adapter: `tools/bbbcmd.py HOST 'ad init' 'ad reset 0' ...` (command port 5000; telnet on 23
-gives the same shell; the wave port is 5001).
+gives the same shell; the wave port is 5001, the front-panel event port 5002).
 
 Hardware (inside a board directory; KiCad 10, set `KPY` to a python that imports `pcbnew`, `KICAD_CLI`,
 `KICAD10_SYMBOL_DIR`, `KICAD10_FOOTPRINT_DIR`, and `FREEROUTING`):

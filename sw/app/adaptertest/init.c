@@ -2148,10 +2148,36 @@ static int cmd_update(int argc, char **argv)
 
 static int cmd_reboot(int argc, char **argv)
 {
+	bool cold = argc < 2 || strcmp(argv[1], "cold") == 0;
+
+	if (argc > 2 || (argc == 2 && !cold && strcmp(argv[1], "warm") != 0)) {
+		printf("usage: reboot [cold|warm]\n");
+		return 1;
+	}
+	printf("rebooting in 0.5 s (%s software reset)\n", cold ? "cold" : "warm");
+	update_reboot(500, cold);
+	return 0;
+}
+
+/* The reset sources since the previous boot, from PRM_RSTST (read and cleared at boot). */
+static int cmd_resetcause(int argc, char **argv)
+{
+	static const struct { uint32_t bit; const char *name; } src[] = {
+		{ 1u << 0, "cold" }, { 1u << 1, "warm software" }, { 1u << 4, "watchdog 1" },
+		{ 1u << 5, "external warm" }, { 1u << 9, "ICEPick" },
+	};
+	uint32_t v = update_reset_cause();
+	const char *sep = ": ";
+
 	(void)argc;
 	(void)argv;
-	printf("rebooting in 0.5 s\n");
-	update_reboot(500);
+	printf("PRM_RSTST at boot 0x%03lx", (unsigned long)v);
+	for (size_t i = 0; i < sizeof(src) / sizeof(src[0]); i++)
+		if (v & src[i].bit) {
+			printf("%s%s", sep, src[i].name);
+			sep = ", ";
+		}
+	printf("\n");
 	return 0;
 }
 
@@ -2506,6 +2532,45 @@ static int cmd_scope(int argc, char **argv)
 	return 0;
 }
 
+/*
+ * The panel port (net.h, docs/20 §7): the front panel's messages for the AI-64's GUI. It waits for 'ad init' (it
+ * never starts the bus itself) and leaves the panel to the HDMI scope screen while that runs.
+ */
+static int panel_hello(char *line, size_t n)
+{
+	const char *model;
+	int rv;
+
+	if (!bus_ready)
+		return -ENXIO;
+	if (scope.run)
+		return -EBUSY;
+	rtems_recursive_mutex_lock(&cmd_lock);
+	rv = fp_start();
+	rtems_recursive_mutex_unlock(&cmd_lock);
+	if (rv < 0)
+		return rv;
+	model = mi.family == FAMILY_LC584 ? "lc584" : is937x() ? "937x" : is9304() ? "9304" : "unknown";
+	snprintf(line, n, "LCPANEL 1 %s %02x", model, rv);
+	return 0;
+}
+
+static int panel_poll(struct fp_event *ev)
+{
+	int rv;
+
+	if (scope.run)
+		return -EBUSY;
+	rtems_recursive_mutex_lock(&cmd_lock);
+	rv = fp_ready ? fp_poll(&fp, ev) : -ENXIO;
+	if (rv == 0 && fp_watchdog_expired(&fp))
+		rv = fp_restart(&fp, 1000) < 0 ? -EIO : 1;
+	rtems_recursive_mutex_unlock(&cmd_lock);
+	if (rv > 0)
+		ev->type = FP_EV_NONE;
+	return rv;
+}
+
 /* one adapter command at a time, whichever shell it comes from */
 #define LOCKED(fn)							\
 	static int fn##_locked(int argc, char **argv)			\
@@ -2571,6 +2636,7 @@ static rtems_task Init(rtems_task_argument arg)
 {
 	(void)arg;
 	leds_init();			/* first: from here on the LEDs show how far the boot got */
+	update_reset_cause_init();
 	printf("\nadaptertest: rev C/D GPMC adapter bring-up (docs/16 §4). 'help adapter' lists commands.\n"
 	    "Start with: ad init, ad reset 0, t16, fp init, fp watch\n");
 	rtems_shell_add_cmd("ad", "adapter", "ad init|reset 0|1|ctrl [mask val]|status|gpmcto on|off|rdfix ns|off",
@@ -2636,7 +2702,12 @@ static rtems_task Init(rtems_task_argument arg)
 	rtems_shell_add_cmd("pmic", "adapter", "pmic: BBB power inputs (adapter +5 V up?)", cmd_pmic_locked);
 	rtems_shell_add_cmd("sd", "system", "sd mount|umount: µSD at /sd and FTP, on demand", cmd_sd_locked);
 	rtems_shell_add_cmd("update", "system", "update: install /sd/rtems.new (make deploy)", cmd_update_locked);
-	rtems_shell_add_cmd("reboot", "system", "reboot: flush /sd, reset the BBB", cmd_reboot_locked);
+	rtems_shell_add_cmd("reboot", "system", "reboot [cold|warm]: flush /sd, reset the BBB (default cold)",
+	    cmd_reboot_locked);
+	rtems_shell_add_cmd("resetcause", "system", "resetcause: reset sources before this boot (PRM_RSTST)",
+	    cmd_resetcause);
+	rtems_shell_add_cmd("iperf3", "net", "iperf3 [port]: iperf3 server task for link tests (default 5201)",
+	    net_iperf3_cmd);
 
 	/* the console shell comes up even when the network does not (no cable, no DHCP server) */
 	{
@@ -2651,6 +2722,11 @@ static rtems_task Init(rtems_task_argument arg)
 		net_telnet_start(NET_TELNET_PORT, 3);
 		net_cmd_start(NET_CMD_PORT);
 		net_wave_start(WAVE_PORT, wave_frame);
+		{
+			static const struct net_panel_ops panel_ops = { .hello = panel_hello, .poll = panel_poll };
+
+			net_panel_start(NET_PANEL_PORT, &panel_ops);
+		}
 	}
 	rtems_shell_init("SHLL", 32 * 1024, 100, "/dev/console", true, true, NULL);
 	exit(0);

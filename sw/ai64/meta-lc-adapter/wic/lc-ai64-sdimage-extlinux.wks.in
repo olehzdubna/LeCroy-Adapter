@@ -1,0 +1,9 @@
+# short-description: SD card image for the BeagleBone AI-64 whose U-Boot boots the kernel itself
+# long-description: meta-ti's sdimage-2part-efi.wks.in with bootimg-partition in place of bootimg-efi: the first
+# vfat partition holds the boot loader files, the kernel, the device tree and a generated extlinux/extlinux.conf
+# (root=PARTUUID of the second partition). U-Boot's bootflow finds extlinux.conf before any EFI loader, and there is
+# no GRUB on the card. No GPT: the boot ROM wants an MBR.
+
+bootloader --append="rootfstype=ext4 ${TI_WKS_BOOTLOADER_APPEND}"
+part --source bootimg-partition --sourceparams="loader=u-boot" --fstype=vfat --label boot --active --align 1024 --use-uuid --fixed-size 128M
+part / --source rootfs --fstype=ext4 --label root --align 1024 --use-uuid

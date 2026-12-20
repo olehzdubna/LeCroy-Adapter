@@ -1,0 +1,46 @@
+Subject: [PATCH] dl_inferer: onnx: no graph optimisation with ONNX Runtime 1.23
+
+With TI's onnxruntime 1.23 a session with the TIDL provider fails to
+initialise at the default / extended optimisation level ("CHECK failed:
+(index) < (current_size_)" after the provider took all nodes): the artifacts
+are compiled with ORT_DISABLE_ALL and inference has to use the same
+(edgeai-tidl-tools docs/debugging.md). Seen on the MO-62A with the Python
+inferer, which runs with this change. The C++ side follows InHand's copy of
+the file, including the two validation switches; it was not run.
+
+Upstream-Status: Inappropriate [applies only with ONNX Runtime 1.23]
+---
+diff --git a/dl_inferer/src/ti_onnx_inferer.cpp b/dl_inferer/src/ti_onnx_inferer.cpp
+index 38b0755..86bbbf9 100644
+--- a/dl_inferer/src/ti_onnx_inferer.cpp
++++ b/dl_inferer/src/ti_onnx_inferer.cpp
+@@ -237,8 +237,13 @@ ORTInferer::ORTInferer(const InfererConfig &config):
+     c_api_tidl_options      tidlOpts{};
+     int32_t                 status;
+ 
++    /* ONNX Runtime 1.23 with the TIDL provider: the artifacts are compiled without
++     * graph optimisation and the session must not optimise either, and ORT's tensor
++     * type validation does not know the provider's tensors. */
+     sessionOpts.SetGraphOptimizationLevel(
+-            GraphOptimizationLevel::ORT_ENABLE_EXTENDED);
++            GraphOptimizationLevel::ORT_DISABLE_ALL);
++    sessionOpts.AddConfigEntry("session.disable_input_validation", "1");
++    sessionOpts.AddConfigEntry("session.disable_output_validation", "1");
+ 
+     sessionOpts.SetLogSeverityLevel(3);
+ 
+diff --git a/dl_inferer_python/edgeai_dl_inferer.py b/dl_inferer_python/edgeai_dl_inferer.py
+index 58aa6f4..3b8e7ee 100755
+--- a/dl_inferer_python/edgeai_dl_inferer.py
++++ b/dl_inferer_python/edgeai_dl_inferer.py
+@@ -129,6 +129,10 @@ try:
+                 }
+                 sess_options = _onnxruntime.SessionOptions()
+                 sess_options.log_severity_level=3
++                # ONNX Runtime 1.23 with the TIDL provider: no graph optimisation, as the
++                # artifacts were compiled; with it the session fails to initialise
++                # ("CHECK failed: (index) < (current_size_)")
++                sess_options.graph_optimization_level = _onnxruntime.GraphOptimizationLevel.ORT_DISABLE_ALL
+                 ep_list = ["TIDLExecutionProvider", "CPUExecutionProvider"]
+                 self.interpreter = _onnxruntime.InferenceSession(
+                     model_path,

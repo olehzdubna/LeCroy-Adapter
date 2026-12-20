@@ -1,0 +1,12 @@
+# USB link to the LC584 adapter (BBB, RTEMS, CDC Ethernet device ue0 = 10.58.4.2). The MAC is the one
+# FreeBSD's CDC template gives the host side.
+[Match]
+MACAddress=2a:02:03:04:05:06
+
+[Link]
+RequiredForOnline=no
+
+[Network]
+Address=10.58.4.1/24
+LinkLocalAddressing=no
+IPv6AcceptRA=no

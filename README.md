@@ -20,8 +20,8 @@ CPLD or FPGA. It has a PAGE/CTRL/STATUS register set, Intel→Motorola strobe lo
 | **Rev D board** | Built; runs in a 9314 and an LC584 since 2026-12-12 (`docs/12` §11). Turns the rev C bodges into parts and moves the BBB and J1 for the LC584's shield. Open on the 9314: MTB411 reads are stable only about 600 ns into the cycle. |
 | **Rev D1 board** | Rev D with side cut-outs at J1, the battery connector on the top side and a cleaned-up silkscreen. Fab files are done; not ordered yet (`docs/12` §9). |
 | **LC584** | Acquires on all four channels, 2 GS/s each, and 8 GS/s on one input with host scripts. The gain of all four inputs is calibrated with the CAL signal (`docs/12` §11.3–11.17); the tables are not in the firmware yet. |
-| **Firmware** | RTEMS 7 on the BBB. A bring-up shell, telnet and a script port over the network, in-place updates, the front-panel link and HDMI output (`sw/README.md`, `docs/17`). |
-| **Screen / UI** | Portable C, running today in a Qt6 desktop mock-up of the 93xx front panel (`docs/20`). |
+| **Firmware** | RTEMS 7 on the BBB. A bring-up shell, telnet and a script port over the network, in-place updates, the front-panel link and HDMI output (`sw/README.md`, `docs/17`). A USB CDC Ethernet link to a BeagleBone AI-64 host, with the front panel's key and knob events on TCP port 5002 (`docs/17` §4.7, `docs/20` §7). |
+| **Screen / UI** | Portable C core (`docs/20`). Runs in a Qt6 desktop mock-up of the 93xx front panel, and full screen on a BeagleBone AI-64 in the LC-series screen layout, driven by the LC584's own front panel over the USB link (`sw/scopegui`, `docs/20` §7). The traces there are simulated until the adapter serves LC584 records. |
 
 ## Layout
 
@@ -31,7 +31,7 @@ CPLD or FPGA. It has a PAGE/CTRL/STATUS register set, Intel→Motorola strobe lo
 | `hw/lc584gpmc_revD/` | Rev D adapter: the same flow. The routed board is rev D1; fab files are in `fab/` (rev D) and `fab/revD1/` |
 | `hw/front_panel_9374/` | 9374 front frame that takes an iPad 2 9.7" LCD in place of the CRT: FreeCAD script, STEP, STL print parts (`docs/21`) |
 | `hw/front_panel_lc584/` | LC584 frame that takes an iPad 3 9.7" LCD in place of the CRT: FreeCAD script, STEP, STL print parts |
-| `sw/` | Adapter firmware (RTEMS 7, BBB), host tests, Qt6 panel mock-up; see `sw/README.md` |
+| `sw/` | Adapter firmware (RTEMS 7, BBB), host tests, Qt6 panel mock-up, the AI-64 scope screen (`scopegui/`) and the AI-64's Yocto layer (`ai64/`); see `sw/README.md` and `sw/ai64/README.md` |
 | `tools/` | Network client for the adapter, front-panel capture decoder, the LC584 floppy-boot test rig (`lc584_test/`), the LC584 acquisition and gain-calibration scripts (`lc584_proto/`), Ghidra scripts, font generator |
 | `docs/` | Reverse-engineering notes and design documents; the index is `docs/README.md` |
 
@@ -46,6 +46,7 @@ make -C sw                 # build/adaptertest.exe, build/hdmitest.exe
 make -C sw images          # bootable µSD images
 make -C sw/host            # host tests (gcc, ASan + UBSan), no hardware needed
 cmake -S sw/scopepanel -B sw/scopepanel/build && cmake --build sw/scopepanel/build   # Qt6 mock-up
+cmake -S sw/scopegui -B sw/scopegui/build && cmake --build sw/scopegui/build         # AI-64 screen, desktop build
 ```
 
 **Hardware.** The KiCad files are generated: `circuit.py` is the source of truth for the netlist. The flow, run

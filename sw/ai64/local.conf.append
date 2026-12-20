@@ -1,0 +1,14 @@
+# Appended to the TI SDK build's conf/local.conf (sw/ai64/README.md)
+MACHINE = "beaglebone-ai64"
+
+# keep the work directories small, except the kernel and U-Boot, whose sources we look at
+INHERIT += "rm_work"
+RM_WORK_EXCLUDE += "linux-bb.org u-boot-bb.org"
+
+# Edge AI brand, as for BeagleY-AI. The vision apps are pinned back to 11.02.02.06 in meta-lc-adapter.
+ARAGO_BRAND = "edgeai"
+# Set these two for your machine (README.md, "Edge AI parts"):
+#   DSP/R5F firmware from our own RTOS SDK build (edgeai variant): the folder holding j721e/vision_apps_eaik
+#LC_AI64_FW_ROOT = "/path/to/ti-processor-sdk-rtos-j721e-evm-11_02_02_04/psdk_fw"
+#   the local manifest repository made by make-manifest-repo.sh
+#LC_AI64_MANIFEST_REPO = "/path/to/psdk_repo_manifests_lc.git"

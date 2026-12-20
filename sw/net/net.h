@@ -5,7 +5,7 @@
  *   UART0 console     the bring-up shell, always there
  *   telnet, port 23   interactive RTEMS shell on a pty, several sessions
  *   TCP port 5000     scripts: one command per line, its output, then the line ".rc <n>"
- * plus binary display frames on TCP port 5001 (ui/wave_proto.h).
+ * plus binary display frames on TCP port 5001 (ui/wave_proto.h) and the front panel's messages on TCP port 5002.
  * No login: lab LAN only.
  */
 #ifndef NET_NET_H
@@ -61,5 +61,29 @@ int net_cmd_start(uint16_t port);
  */
 typedef size_t (*net_wave_fn)(const struct wave_req *req, uint32_t seq, uint8_t *out, size_t max);
 int net_wave_start(uint16_t port, net_wave_fn fn);
+/*
+ * Panel port (docs/20 §7): the front panel's messages as text lines for a display host, one client at a time.
+ *   <- LCPANEL 1 <model> <version>   once the panel answers, again after a "restart"; model lc584, 937x, 9304 or
+ *                                    unknown (the key map to use), version the 68HC05's, hex
+ *   <- B <code> <1|0>                button code (scan line * 8 + data line, decimal), pressed / released
+ *   <- K <knob> <delta>              knob 0..19, signed steps, + = clockwise
+ *   <- H <ver>, A <code>             the panel's heartbeat and alive messages, hex
+ *   <- U <hex> [<hex>]               a message the parser does not know
+ *   <- W <text>                      not ready (no bus, no panel, the scope screen reads it) or an error, for logs
+ *   -> restart                       panel reset and init, then a new LCPANEL line
+ * The application owns the panel. hello() starts it and fills the LCPANEL line, or returns -errno: -ENXIO (no bus
+ * yet) or -EBUSY (panel in use) are tried again every 500 ms, others every 5 s. poll() reads one message: 0, 1 when
+ * the watchdog restarted the panel, or -errno.
+ */
+#define NET_PANEL_PORT		5002
+struct fp_event;
+struct net_panel_ops {
+	int (*hello)(char *line, size_t n);
+	int (*poll)(struct fp_event *ev);
+};
+int net_panel_start(uint16_t port, const struct net_panel_ops *ops);
+
+/* Shell command `iperf3 [port]`: starts an iperf3 server task (iperfd.c, iperf 3.14 in net/iperf3/). */
+int net_iperf3_cmd(int argc, char **argv);
 
 #endif

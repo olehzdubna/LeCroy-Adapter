@@ -13,6 +13,8 @@
 # v2.5 [user, 2026-12-16]: the bottom rail's bosses 162.5 apart; the frame's back end back where v1 had it and the
 # 45 mm depth gained at the front; gussets in the right corners too; the top's front edge cut at 45 degrees;
 # printed inserts fill the left corners' notches in front of the gussets.
+# v2.6 [user, 2026-12-19]: a bracket for the panel controller board inside the left wall, held by the wall's two M4
+# screws (M4 x 12 then); the board upright beside the wall, its connectors facing back out of the frame.
 #
 # Coordinates, mm, taken from the CRT mounting holes (the user measures from them):
 #   X to the right from the left side plate's inner face (front view);
@@ -127,6 +129,27 @@ P = {
     'top_face_w': 5.0,          # [user] the front face above the pocket, as wide as on the other sides; then 45
                                 # degrees back to the top
     'bed': 220.0,               # K1 SE
+
+    # ---- the panel controller board (RTD2556VD, PCB800869) on a printed bracket inside the frame's left wall
+    # [user, 2026-12-19]: upright beside the wall, its connector edge to the back so the plugs and cables stay
+    # outside the frame, the parts' side inward. The bracket hangs on the left wall's two M4 screws into the CRT
+    # bushes (longer screws), so the frame itself does not change. Board positions (u, v) as in the scan of its
+    # bottom side (the user's scan, not published): u along the long edge from the 5V IN end, v across from the
+    # edge opposite the connectors. With the parts inward and the connectors back, the 5V IN end is at the top
+    'cb_l': 89.13, 'cb_w': 46.86,           # [scan] outline
+    'cb_t': 1.6,                            # [est]
+    'cb_holes': ((2.13, 2.15), (87.48, 1.85), (2.01, 45.21), (87.44, 45.25)),   # [scan] the corner holes
+    'cb_hole_d': 3.3,                       # [scan] M3
+    'cb_parts_h': 9.0,                      # [est] the parts' side, kept clear round the holes for the screw heads
+    'cb_pins_h': 2.5,                       # [est] pins through the bottom side
+    'cb_conn_u': (4.0, 80.0), 'cb_conn_out': 3.0,   # [scan] the connectors' span and how far they stand out
+    'cb_conn_h': 7.0,                       # [est]
+    'br_t': 3.0,                # [design] the frame round the standoffs
+    'br_spine_t': 4.0,          # [design] the spine on the bosses: with M4 x 12 the screws reach as far into the
+                                # bushes as the M4 x 8 do without the bracket
+    'so_d': 6.0, 'so_h': 6.0,   # [design] standoffs
+    'so_pilot_d': 2.5,          # [design] self-tapping M3, through
+    'br_ring_clear': 1.0,       # [design] the bracket's front edge behind where the frame's slope reaches its plane
 }
 
 
@@ -394,6 +417,75 @@ def glass(p):
     return box(X0, X1, p['glass_front_y'], p['glass_back_y'], Z0, Z1)
 
 
+def place_board(p):
+    """The controller board's place, after printed_frame: the bracket's back face on the left wall's bosses; its
+    front edge br_ring_clear behind where the frame's slope (coming inward toward the panel) reaches that plane; the
+    board as far forward as the front standoffs then allow; centred in height between the CRT holes."""
+    fr = p['_frame']
+    lx0, wx0 = fr['ledge_inner'][0], fr['walls_inner'][0]
+    ly, sy = fr['ledge_back_y'], fr['slope_end_y']
+    xf = wx0 + p['boss_h']
+    p['br_x0'] = xf
+    p['br_y_meet'] = ly + (lx0 - xf) * (sy - ly) / (lx0 - wx0)
+    vmin = min(v for _, v in p['cb_holes'])
+    p['cb_y0'] = math.ceil((p['br_y_meet'] + p['br_ring_clear'] + p['so_d'] / 2 - vmin) * 2) / 2
+    p['cb_z1'] = sum(p['crt_holes_z']) / 2 + p['cb_l'] / 2
+    p['cb_x0'] = xf + p['br_t'] + p['so_h']         # the board's bottom face
+
+
+def cb_point(p, u, v):
+    """(Y, Z) of a board position: u down from the top (5V IN) end, v back from the front edge."""
+    return p['cb_y0'] + v, p['cb_z1'] - u
+
+
+def ctrl_board(p):
+    """The board with its holes, and an envelope for what is on it: the parts' side (clear round the holes), the
+    pins through the bottom side, the connectors past the back edge."""
+    x0, t = p['cb_x0'], p['cb_t']
+    y0, z1 = cb_point(p, 0, 0)
+    y1, z0 = y0 + p['cb_w'], z1 - p['cb_l']
+    pcb = box(x0, x0 + t, y0, y1, z0, z1)
+    corners = []
+    for u, v in p['cb_holes']:
+        y, z = cb_point(p, u, v)
+        pcb = pcb.cut(cyl_x(x0 - 1, x0 + t + 1, y, z, p['cb_hole_d']))
+        corners.append(box(x0 - 20, x0 + 20, y - 4, y + 4, z - 4, z + 4))
+    env = box(x0 + t, x0 + t + p['cb_parts_h'], y0, y1, z0, z1).fuse(box(x0 - p['cb_pins_h'], x0, y0, y1, z0, z1))
+    env = env.cut(corners)
+    ua, ub = p['cb_conn_u']
+    env = env.fuse(box(x0 + t, x0 + t + p['cb_conn_h'], y1, y1 + p['cb_conn_out'], z1 - ub, z1 - ua))
+    return pcb, env.removeSplitter()
+
+
+def board_bracket(p):
+    """A flat frame round the board's four standoffs and a spine across it from boss to boss: the spine lies on the
+    left wall's bosses at the CRT bushes, under the M4 screws' heads. Printed lying on its back face."""
+    x0, t, ts, r = p['br_x0'], p['br_t'], p['br_spine_t'], p['so_d'] / 2
+    holes = [cb_point(p, u, v) + (u, v) for u, v in p['cb_holes']]
+    front = [y for y, z, u, v in holes if v < p['cb_w'] / 2]
+    back = [y for y, z, u, v in holes if v >= p['cb_w'] / 2]
+    top = [z for y, z, u, v in holes if u < p['cb_l'] / 2]
+    low = [z for y, z, u, v in holes if u >= p['cb_l'] / 2]
+    outer = box(x0, x0 + t, min(front) - r, max(back) + r, min(low) - r, max(top) + r)
+    frame = outer.cut(box(x0 - 1, x0 + t + 1, max(front) + r, min(back) - r, max(low) + r, min(top) - r))
+    za, zb = p['crt_holes_z']
+    bd = p['boss_d']
+    spine = box(x0, x0 + ts, -bd / 2, p['fr_back_y'], za - bd / 2, zb + bd / 2)
+    posts = [cyl_x(x0, x0 + t + p['so_h'], y, z, p['so_d']) for y, z, _, _ in holes]
+    cuts = [cyl_x(x0 - 1, x0 + t + p['so_h'] + 1, y, z, p['so_pilot_d']) for y, z, _, _ in holes]
+    cuts += [cyl_x(x0 - 1, x0 + ts + 1, 0.0, z, p['m4_clear_d']) for z in p['crt_holes_z']]
+    return frame.fuse([spine] + posts).cut(cuts).removeSplitter()
+
+
+def lie_on_back(shape):
+    """A part lying on its -X face (holes upright)."""
+    s = shape.copy()
+    s.rotate(App.Vector(0, 0, 0), App.Vector(0, 1, 0), -90)     # X -> Z
+    b = s.optimalBoundingBox()
+    s.translate(App.Vector(-b.XMin, -b.YMin, -b.ZMin))
+    return s
+
+
 def build(doc):
     p = P
     shapes = frame_refs(p)
@@ -401,6 +493,9 @@ def build(doc):
     shapes['lcd_frame'], shapes['lcd_inserts'] = printed_frame(p)
     shapes['lcd_spacer'] = spacer_bar(p)
     shapes['acrylic'] = glass(p)
+    place_board(p)
+    shapes['lcd_bracket'] = board_bracket(p)
+    shapes['ref_ctrl_board'], shapes['ref_ctrl_parts'] = ctrl_board(p)
     for name, s in shapes.items():
         o = doc.addObject('Part::Feature', name)
         o.Shape = s
@@ -474,6 +569,27 @@ def fit_report(shapes):
     wx0, wx1 = fr_['walls_inner'][:2]
     rep['m4_room_under_head_left_right'] = (round(wx0 + p['boss_h'] + p['plate_t'], 2),
                                             round(p['divider_x'] + p['plate_t'] - (wx1 - p['boss_h']), 2))
+    # the controller board and its bracket
+    for a in ('lcd_bracket', 'ref_ctrl_board', 'ref_ctrl_parts'):
+        for ref in ('lcd_frame', 'lcd_inserts', 'ref_lcd', 'ref_lcd_flex', 'ref_left_plate', 'ref_rails',
+                    'ref_gussets', 'ref_bushes'):
+            rep['%s x %s mm3' % (a, ref)] = overlap(a, ref)
+    for a in ('ref_ctrl_board', 'ref_ctrl_parts'):
+        rep['%s x lcd_bracket mm3' % a] = overlap(a, 'lcd_bracket')
+    y0, z1 = p['cb_y0'], p['cb_z1']
+    rep['board_y_front_back'] = (y0, round(y0 + p['cb_w'], 2))
+    rep['board_z_bottom_top'] = (round(z1 - p['cb_l'], 2), round(z1, 2))
+    rep['board_x_bottom_top_faces'] = (round(p['cb_x0'], 2), round(p['cb_x0'] + p['cb_t'], 2))
+    rep['board_behind_frame_back_mm'] = round(y0 + p['cb_w'] - p['fr_back_y'], 2)
+    rep['board_front_behind_lcd_back_mm'] = round(y0 - p['lcd_back_y'], 2)
+    rep['board_holes_yz'] = [tuple(round(c, 2) for c in cb_point(p, u, v)) for u, v in p['cb_holes']]
+    rep['bracket_front_y_vs_slope_meet_y'] = (round(shapes['lcd_bracket'].optimalBoundingBox().YMin, 2),
+                                              round(p['br_y_meet'], 2))
+    b = shapes['lcd_bracket'].optimalBoundingBox()
+    rep['bracket_size_xyz'] = tuple(round(v, 1) for v in (b.XLength, b.YLength, b.ZLength))
+    rep['bracket_volume_cm3'] = round(shapes['lcd_bracket'].Volume / 1000, 1)
+    rep['bracket_mass_petg_g'] = round(shapes['lcd_bracket'].Volume / 1000 * 1.27)
+    rep['m4_room_under_head_left_with_bracket'] = round(wx0 + p['boss_h'] + p['br_spine_t'] + p['plate_t'], 2)
     return rep
 
 
@@ -522,7 +638,8 @@ def previews(shapes, prefix):
             'ref_bushes': (0.25, 0.27, 0.3, 1), 'lcd_frame': (0.9, 0.5, 0.15, 1),
             'lcd_spacer': (0.75, 0.38, 0.1, 1), 'lcd_inserts': (0.95, 0.68, 0.3, 1), 'ref_knob_panel': (0.82, 0.85, 0.88, 1),
             'ref_lcd': (0.1, 0.1, 0.12, 1), 'ref_lcd_flex': (0.85, 0.7, 0.2, 1),
-            'acrylic': (0.55, 0.8, 0.95, 1)}
+            'acrylic': (0.55, 0.8, 0.95, 1), 'lcd_bracket': (0.6, 0.25, 0.05, 1),
+            'ref_ctrl_board': (0.1, 0.35, 0.65, 1), 'ref_ctrl_parts': (0.75, 0.8, 0.86, 1)}
 
     def flat(names, ax, proj, depth, order=1):
         polys = []
@@ -572,7 +689,8 @@ def previews(shapes, prefix):
         ax.set_aspect('equal')
 
     names = ['ref_left_plate', 'ref_divider', 'ref_rails', 'ref_gussets', 'ref_bushes', 'ref_knob_panel',
-             'lcd_frame', 'lcd_spacer', 'lcd_inserts', 'ref_lcd', 'ref_lcd_flex', 'acrylic']
+             'lcd_frame', 'lcd_spacer', 'lcd_inserts', 'ref_lcd', 'ref_lcd_flex', 'acrylic', 'lcd_bracket',
+             'ref_ctrl_parts', 'ref_ctrl_board']
     fig, axs = plt.subplots(2, 1, figsize=(11, 7.8), dpi=120)
     lz = z0 + p['lcd_ears'][0][1][1]
     for ax, z, what in ((axs[0], lz, 'at the left / right high ears\' screws'),
@@ -600,6 +718,48 @@ def previews(shapes, prefix):
     fig.savefig(prefix + '_ends.png')
     plt.close(fig)
 
+    # the controller board's bracket: the left wall seen from inside the frame (the frame cut at X 30, the board as
+    # its outline), and sections from above
+    fig = plt.figure(figsize=(13, 9.6), dpi=120)
+    ax = fig.add_axes([0.04, 0.36, 0.5, 0.6])
+    for name in ('lcd_frame', 'ref_bushes'):
+        shapes['_left_' + name] = shapes[name].common(box(-5, 30, -60, 40, -5, 200))
+        cols['_left_' + name] = cols[name]
+    flat(['ref_left_plate', '_left_ref_bushes', '_left_lcd_frame', 'lcd_bracket'], ax, lambda q: (q.y, q.z),
+         lambda q: q.x)
+    y0, z1 = p['cb_y0'], p['cb_z1']
+    ax.plot([y0, y0 + p['cb_w'], y0 + p['cb_w'], y0, y0], [z1, z1, z1 - p['cb_l'], z1 - p['cb_l'], z1], '--',
+            color=cols['ref_ctrl_board'], lw=1.2)
+    ua, ub = p['cb_conn_u']
+    ax.plot([y0 + p['cb_w'] + p['cb_conn_out']] * 2, [z1 - ua, z1 - ub], '-', color=cols['ref_ctrl_board'], lw=3)
+    ax.text(y0 + 2, z1 + 2, 'board outline, 5V IN end at the top', fontsize=8, color=cols['ref_ctrl_board'])
+    ax.text(y0 + p['cb_w'] + 4, z1 - (ua + ub) / 2, 'connectors', fontsize=8, rotation=90, va='center',
+            color=cols['ref_ctrl_board'])
+    ax.axvline(p['fr_back_y'], color='k', lw=0.6, ls=':')
+    ax.text(p['fr_back_y'] + 0.5, 3, "frame's back end", fontsize=8)
+    ax.set_xlim(-45, 30)
+    ax.set_ylim(-5, 192)
+    ax.set_aspect('equal')
+    ax.set_title('Left wall from inside (front to the left): bracket (brown), frame cut at X 30', fontsize=10)
+    zh = z1 - p['cb_holes'][0][0]
+    for k, (z, what, xl, yl) in enumerate(((zh, "at the board's upper holes", (-5, 45), (-25, 45)),
+                                           (p['crt_holes_z'][1], 'at the upper CRT hole (3)', (-5, 30),
+                                            (-25, 45)))):
+        a = fig.add_axes([0.58, 0.55 - 0.5 * k, 0.4, 0.42])
+        section(a, z, xl, yl, names, 'k')
+        a.axhline(0, color='r', lw=0.6, ls=':')
+        a.grid(True, lw=0.3)
+        a.set_title('Section from above, Z = %.1f, %s (front up)' % (z, what), fontsize=9)
+    ax2 = fig.add_axes([0.04, 0.04, 0.5, 0.28])
+    section(ax2, p['crt_holes_z'][0] + 30, (-5, 45), (-25, 45), names, 'k')
+    ax2.axhline(0, color='r', lw=0.6, ls=':')
+    ax2.grid(True, lw=0.3)
+    ax2.set_title('Section from above, Z = %.1f (through the spine, under the board)' % (p['crt_holes_z'][0] + 30),
+                  fontsize=9)
+    fig.savefig(prefix + '_bracket.png')
+    plt.close(fig)
+    del shapes['_left_lcd_frame'], shapes['_left_ref_bushes']
+
 
 def main():
     place(P)
@@ -611,10 +771,12 @@ def main():
     bad = stl(print_pose(shapes['lcd_frame']), os.path.join(HERE, 'lcd_frame.stl'))
     bad_sp = stl(spacer_print(P), os.path.join(HERE, 'lcd_spacer.stl'))
     bad_in = stl(inserts_print(shapes), os.path.join(HERE, 'lcd_inserts.stl'))
+    bad_br = stl(lie_on_back(shapes['lcd_bracket']), os.path.join(HERE, 'lcd_bracket.stl'))
     rep = fit_report(shapes)
     rep['lcd_frame.stl edges not on two triangles'] = bad
     rep['lcd_spacer.stl edges not on two triangles'] = bad_sp
     rep['lcd_inserts.stl edges not on two triangles'] = bad_in
+    rep['lcd_bracket.stl edges not on two triangles'] = bad_br
     with open(base + '_fit.json', 'w') as f:
         json.dump({'parameters': {k: v for k, v in P.items() if not k.startswith('_')}, 'fit': rep}, f, indent=1)
     for k, v in rep.items():
