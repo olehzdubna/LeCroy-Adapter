@@ -42,10 +42,11 @@ One record at a time, no history between records:
    carrier's image, decimated to 8–16 samples a symbol.
 3. **Matched filter and the frequency error**: a root-raised-cosine filter of ±16 symbols, then the spectral line
    of the M-th power (M = 2 BPSK, 4 QPSK and 16-QAM, 8 8PSK), searched within half a symbol rate of zero (the
-   M-th power also has lines one symbol rate either side), refined by a golden-section search of the DTFT. The
-   baseband turned back by it and filtered again.
+   M-th power also has lines one symbol rate either side) in an FFT padded to four times the length, refined by
+   a golden-section search of the DTFT. The baseband turned back by it and filtered again.
 4. **Symbol timing**: the spectral line of |y|² at the symbol rate (Oerder & Meyr). The symbol rate is always
-   searched within ±2 % of the set one, and the matched filter rebuilt for the rate found. The symbols are
+   searched within ±2 % of the set one (the same padded FFT, then the DTFT), and the matched filter rebuilt for
+   the rate found. The symbols are
    interpolated (cubic) at the instants found.
 5. **Carrier phase**: the M-th power of the symbols in a sliding window of ±32 symbols (Viterbi & Viterbi),
    unwrapped. Then the whole phase is found twice more from the decisions, in the same window, from the symbols as
@@ -74,7 +75,8 @@ Results on this PC (2026-12-20):
 | BPSK, QPSK, 8PSK, 16-QAM on 70 MHz at 5 MBd, roll-off 0.25, 200 MS/s | EVM 0.29, 0.29, 0.20, 0.16 % |
 
 The floor without noise is set by the ends of the filters (±16 symbols here against ±32 in the test's
-transmitter): ±6 gave 0.7 % at roll-off 0.25. One 65535-point record takes about 30 ms on this PC (x86, one core).
+transmitter): ±6 gave 0.7 % at roll-off 0.25. One 65535-point record takes 10–13 ms on this PC (x86, one core;
+30–35 ms before the FFT searches, the phasor mixer and the split filter sums of 2026-12-20, same results).
 
 ## 4. On the screen
 
@@ -125,14 +127,20 @@ four channels still works after them.
 
 On the AI-64 (the simulator's channel 3, BPSK on 10 MHz at 1 MBd, 50 MS/s): dm_run takes 59 ms for 65535 samples
 (30 ms on the PC), the screen 24 ms at 1920 × 1080. With the 85–90 ms request that is 6–7 constellations a second;
-the DSPs are not needed for that. Asking for the next record before demodulating the last would bring it near the
-request's own rate (about 11 a second).
+the DSPs are not needed for that.
+
+Since then (firmware 1220-2104, scopegui r0.18): dm_run on the AI-64's A72 takes 29–35 ms for the seven records
+of the host bench (QPSK at 10 MHz, BPSK to 16-QAM at 70 MHz; 59–73 ms before, the same results to 4–5 digits).
+The next record is asked for before the last is demodulated and the plot is redrawn only when a record comes in,
+so the request's own 85–90 ms (about 11 constellations a second) should be the limit; not yet seen live without a
+modulated source. `roll584.py` and `longrec584.py` pass again on this firmware (6003 points in 6.00 s, 0 gaps,
+0 blocks lost; 65535 samples in 81–98 ms from 0.5 to 100 ns).
 
 ## 6. Open
 
 - A test with a real modulated signal needs a source (a vector signal generator, an SDR or an arbitrary waveform
   generator).
-- The next record asked for while the last is demodulated (§5).
+- The live rate with the overlapped requests, with a modulated source (§5).
 - More modulations (OQPSK, π/4-DQPSK, 32/64-QAM, GMSK), an eye diagram, a symbol table, and the spectrum with the
   occupied bandwidth.
 - If longer records or faster updates are wanted, the filtering could move to the AI-64's C7x/C66x DSPs.

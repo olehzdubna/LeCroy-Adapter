@@ -21,9 +21,7 @@ static int *nchecks, *nfail;
 } while (0)
 
 #define PI		3.14159265358979323846
-#ifndef SPAN
 #define SPAN		32		/* the generator's pulse: symbols each side */
-#endif
 #define TAB		4096		/* its table: points a symbol */
 #define NMAX		65535
 
@@ -67,25 +65,23 @@ static double gauss(unsigned *r)
 }
 
 /* symbol k of the record (the same k, the same symbol): a 64-bit mix of k (splitmix64), its top bits */
-static void symbol(const struct gen *g, long k, double *si, double *sq)
+static unsigned symbol(const struct gen *g, long k, unsigned np)
 {
-	float pi[16], pq[16];
 	unsigned long long z = (unsigned long long)k * 0x9e3779b97f4a7c15ull + g->seed;
-	unsigned np = dm_points(g->mod, pi, pq), m;
 
 	z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ull;
 	z = (z ^ (z >> 27)) * 0x94d049bb133111ebull;
 	z ^= z >> 31;
-	m = (unsigned)(z >> 60) % np;
-	*si = pi[m];
-	*sq = pq[m];
+	return (unsigned)(z >> 60) % np;
 }
 
 static void make(const struct gen *g)
 {
 	const double T = 1 / g->rs;
-	double p = 0, si, sq, t, u, w, bi, bq, sigma;
-	unsigned n, r = g->seed + 7;
+	float pi[16], pq[16];
+	const unsigned np = dm_points(g->mod, pi, pq);
+	double p = 0, t, u, w, bi, bq, sigma;
+	unsigned n, m, r = g->seed + 7;
 	long k, k0;
 	int j;
 
@@ -100,9 +96,9 @@ static void make(const struct gen *g)
 			w = (u - k + SPAN) * TAB;	/* the pulse's table index */
 			j = (int)w;
 			w = pulse[j] + (w - j) * (pulse[j + 1] - pulse[j]);
-			symbol(g, k, &si, &sq);
-			bi += w * si;
-			bq += w * sq;
+			m = symbol(g, k, np);
+			bi += w * pi[m];
+			bq += w * pq[m];
 		}
 		t = 2 * PI * g->fc * t + g->phi;
 		rec[n] = (float)(g->amp * (bi * cos(t) - bq * sin(t)));

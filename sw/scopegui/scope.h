@@ -122,9 +122,12 @@ private:
 	void notice(const QString &s);
 	static void hostVert(void *ctx, int ch, const struct ui_channel *c);
 	static void hostTimebase(void *ctx, double sample_ns, uint32_t rec_points);
+	void sendTimebase(double sample_ns, uint32_t rec_points);
 	static void hostTrigger(void *ctx, int src, int slope, int cpl, float level_div);
 	void adapterUp(bool up, const QString &why);
 	void adapterFrame(const QByteArray &f);
+	void requestNext();
+	void deliverFrame(const struct wave_hdr *h, const int8_t *d, bool demod);
 	void adapterDone(const QString &line, int rc, const QString &output);
 	void takeCoreNotice();
 	void channelMenus(LcGroup &g);
@@ -136,6 +139,7 @@ private:
 	void utilMenus(LcGroup &g);
 	void calbncMenus(LcGroup &g);
 	void demodMenus(LcGroup &g);
+	void demodStepMenu(LcMenu &m, const char *title, double &v, double &step, const char *unit, double max);
 	void setDemod(bool on);
 	void demodChanged();
 	bool nextRequest(struct wave_req *req);

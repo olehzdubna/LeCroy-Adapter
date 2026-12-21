@@ -14,6 +14,8 @@ HDR = struct.Struct('<IHHIHHBBBBIIIdffQ8x')              # 64 bytes, then 4 x wa
 CH = struct.Struct('<fffBBBB')                           # 16 bytes
 REQ_MAGIC, HDR_MAGIC, VERSION = 0x5257434c, 0x4657434c, 1
 ST = {1: 'TRIGGERED', 2: 'AUTO', 4: 'TIMEOUT', 8: 'ERROR'}
+REQ_AUTO, REQ_FORCE, REQ_ROLL = 1, 2, 4                 # wave_req.flags
+ST_ERROR, ST_ROLL, ST_ROLL_START = 0x8, 0x20, 0x40      # wave_hdr.status
 CPL = ['DC1M', 'AC1M', 'GND', 'DC50']
 BWL = ['full', '200M', '25M']
 

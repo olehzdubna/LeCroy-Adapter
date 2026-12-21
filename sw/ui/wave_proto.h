@@ -102,6 +102,26 @@ static inline unsigned wave_points_max(uint8_t ch_mask)
 }
 #define WAVE_FRAME_MAX		(sizeof(struct wave_hdr) + WAVE_POINTS_LONG)	/* > 4 x WAVE_POINTS_MAX too */
 
+/* the channels in a ch_mask */
+static inline unsigned wave_ch_count(uint8_t ch_mask)
+{
+	return (unsigned)__builtin_popcount(ch_mask);
+}
+
+/* roll: the number of the first point after the client's, from its roll_pos (low 16 bits) and the points so far */
+static inline uint32_t wave_roll_from(uint32_t wr, uint16_t roll_pos)
+{
+	return wr - (uint16_t)(wr - roll_pos);
+}
+
+/* a request's fixed part; the rest zero */
+static inline void wave_req_init(struct wave_req *r)
+{
+	memset(r, 0, sizeof(*r));
+	r->magic = WAVE_REQ_MAGIC;
+	r->version = WAVE_VERSION;
+}
+
 /* the fixed part of a frame header; the rest zero (trig_level_div NaN unknown is the caller's) */
 static inline void wave_hdr_init(struct wave_hdr *h, uint32_t seq, unsigned points)
 {

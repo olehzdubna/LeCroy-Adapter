@@ -2754,19 +2754,21 @@ ERJ-3GEY0R00V C122704.
 
 Firmware 1220-1938, scopegui r0.16. Sources: `sw/app/adaptertest/init.c` (`l584r`, `roll_task`,
 `wave_roll_lc584`), `sw/model/lc584.c` (`lc584_roll_*`), `sw/ui/wave_proto.h` (`WAVE_REQ_ROLL`), `sw/ui/ui.c`
-(`roll_frame`, `ui_rolling`, `ui_trace_tp`, `ui_trace_first`), `sw/ui/wave_sim.c` (`sim_roll`), `tools/roll584.py`.
+(`roll_frame`, `ui_rolling`, `ui_trace_tp`), `sw/ui/wave_sim.c` (`sim_roll`), `tools/roll584.py`.
 
 - **The roll task** (priority 80, above the other adapter tasks) runs every 1 ms tick under the command lock: it
   takes up to two waiting blocks (§11.21), reads 64 words from each of the four inputs, and keeps every
   `decim`-th sample in a ring per input (8192 points). It counts the blocks and estimates the lost ones from the
   gap between blocks. It starts with the first roll request (acquisition armed for the 10k record, roll bits on)
-  and stops after 1.5 s without one, on a frame request and on `lc584 init`. From 50 µs a sample only.
+  and stops after 1.5 s without one, on a frame request, on `tb584` and on `lc584 init`, `acq`, `rec` and `buf`.
+  From 50 µs a sample only.
 - **The wave port** (docs/20 §2): a request with flag ROLL carries the low 16 bits of the next point the client
   wants; the reply has the points after it (at most `points`, the newest if more came in) and the number of the
   first. It waits for new points up to 200 ms, without the command lock. Every client keeps its own position, so
   two screens can roll at once. A new time base or point count starts again (ROLL_START).
 - **The screen** rolls from 100 ms/div to 10 s/div on the LC584: the newest point at the right edge, the trace
-  growing from there, "ROLL" in the status, STOP holds it. Math and FFT take only the points with samples.
+  growing from there, "ROLL" in the status, STOP holds it. The ui core keeps only the points with samples,
+  oldest first (`hdr.points` of them), so math and FFT take them as a frame.
   The trigger is not used yet (NORMAL and SINGLE roll as AUTO).
 - **Test** (`tools/roll584.py`, 100 ms/div: 100 µs a sample, 10 samples a point, the CAL output on BNC 1, the
   screen stopped):

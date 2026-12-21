@@ -2152,7 +2152,6 @@ static struct {
 	bool falling;
 	float level;		/* counts */
 	bool stride;		/* decimated reads with lc584_rec_read()'s stride (docs/12 §11.18) */
-	uint32_t tb_gen;	/* tb584 settings so far: a roll at the old rate starts again */
 } l584 = { .rec = 1072, .stride = true };
 static int8_t l584_src[LC584_ACQ_MAX];
 
@@ -2169,7 +2168,7 @@ static int8_t l584_src[LC584_ACQ_MAX];
 #define L584_ROLL_STALE		8u		/* the first block's first reads (9.3.0 drops them) */
 static struct {
 	bool on;
-	uint32_t decim, phase, tb_gen;
+	uint32_t decim, phase;
 	volatile uint32_t wr;		/* points written, never reset: a request names a point by it */
 	unsigned stale;
 	uint64_t block_ns, last_req_ns, last_read_ns;
@@ -2178,15 +2177,22 @@ static struct {
 } l584r;
 static uint16_t l584r_blk[4][LC584_MAM_BLOCK];
 
+/* the roll bits off, the acquisition stopped */
+static void l584_roll_halt(struct lc584_acq_info *ai)
+{
+	lc584_roll_off(&bus);
+	lc584_acq_stop(&bus, &lregs, ai);
+}
+
+/* a roll ends: before every other acquisition, buffer read and time base change */
 static void l584_roll_stop(void)
 {
 	struct lc584_acq_info ai;
 
-	if (!l584r.on)
-		return;
-	l584r.on = false;
-	lc584_roll_off(&bus);
-	lc584_acq_stop(&bus, &lregs, &ai);
+	if (l584r.on) {
+		l584r.on = false;
+		l584_roll_halt(&ai);
+	}
 }
 
 static int l584_roll_start(uint32_t decim)
@@ -2195,14 +2201,13 @@ static int l584_roll_start(uint32_t decim)
 	if (lc584_period_ps(&lregs) < L584_ROLL_MIN_PS || decim == 0)
 		return -ERANGE;
 	if (lc584_acq_arm(&bus, &lregs, L584_REC_TARGET) != 0 || lc584_roll_on(&bus) != 0) {
-		lc584_roll_off(&bus);
-		l584r.on = true;
-		l584_roll_stop();
+		struct lc584_acq_info ai;
+
+		l584_roll_halt(&ai);
 		return -EIO;
 	}
 	l584r.decim = decim;
 	l584r.phase = 0;
-	l584r.tb_gen = l584.tb_gen;
 	l584r.stale = L584_ROLL_STALE;
 	l584r.block_ns = lc584_period_ps(&lregs) * LC584_MAM_BLOCK / 1000u;
 	l584r.last_read_ns = rtems_clock_get_uptime_nanoseconds();
@@ -2243,7 +2248,6 @@ static void l584_roll_poll(void)
 
 				for (ch = 0; ch < 4; ch++)
 					l584r.ring[ch][w] = (int8_t)(l584r_blk[ch][i] >> 8);
-				__asm__ volatile("" ::: "memory");
 				l584r.wr++;
 			}
 			l584r.phase = l584r.phase + 1 < l584r.decim ? l584r.phase + 1 : 0;
@@ -2258,11 +2262,13 @@ static rtems_task roll_task(rtems_task_argument arg)
 		rtems_task_wake_after(1);
 		if (!l584r.on)
 			continue;
-		rtems_recursive_mutex_lock(&cmd_lock);
-		if (l584r.on && rtems_clock_get_uptime_nanoseconds() - l584r.last_req_ns > L584_ROLL_IDLE_MS * 1000000ull)
-			l584_roll_stop();
-		else if (l584r.on)
-			l584_roll_poll();
+		rtems_recursive_mutex_lock(&cmd_lock);	/* (and on again under it) */
+		if (l584r.on) {
+			if (rtems_clock_get_uptime_nanoseconds() - l584r.last_req_ns > L584_ROLL_IDLE_MS * 1000000ull)
+				l584_roll_stop();
+			else
+				l584_roll_poll();
+		}
 		rtems_recursive_mutex_unlock(&cmd_lock);
 	}
 }
@@ -2336,6 +2342,7 @@ static int cmd_lc584(int argc, char **argv)
 			printf("acq: after lc584 init; n %u..%u\n", LC584_ACQ_MIN, LC584_ACQ_MAX);
 			return 1;
 		}
+		l584_roll_stop();
 		rv = lc584_acq(&bus, &lregs, n, 0, delay_ms, NULL, &ai);
 		if (rv != 0) {
 			printf("acq: %s\n", rv == -ERANGE ? "stop block outside the ring" :
@@ -2347,10 +2354,13 @@ static int cmd_lc584(int argc, char **argv)
 		    lregs.seglen, ai.stop, ai.rs, ai.skip);
 		return lc584_print(&ai, n, argc > 3 && strcmp(argv[3], "dump") == 0);
 	}
-	if (argc == 6 && strcmp(argv[1], "rec") == 0)
+	if (argc == 6 && strcmp(argv[1], "rec") == 0) {
+		l584_roll_stop();
 		return lc584_rec_check((int)strtol(argv[2], NULL, 10) - 1, (uint32_t)strtoul(argv[3], NULL, 10),
 		    (unsigned)strtoul(argv[4], NULL, 10), (unsigned)strtoul(argv[5], NULL, 10));
+	}
 	if (argc >= 3 && strcmp(argv[1], "buf") == 0) {
+		l584_roll_stop();
 		ch = (int)hex(argv[2]) - 1;
 		first = argc > 3 ? hex(argv[3]) : 0;
 		n = argc > 4 ? hex(argv[4]) : 0x20;
@@ -2422,10 +2432,10 @@ static int cmd_tb584(int argc, char **argv)
 		printf("tb584: no sample period of the LC584 divides %llu ps\n", (unsigned long long)ps);
 		return 1;
 	}
+	l584_roll_stop();		/* the next roll request starts again at the new rate */
 	lc584_rate_set(&lregs, n);
 	rec = pts * (ps / lc584_period_ps(&lregs));
 	l584.rec = rec < L584_REC_MAX ? (uint32_t)rec : L584_REC_MAX;
-	l584.tb_gen++;
 	printf("tb584: %.2f ns per sample (divider %u%s), record %u samples%s\n", lc584_period_ps(&lregs) / 1000.0,
 	    (unsigned)n, n >= 200 && n % 100 == 0 ? ", through the MTB411" : "", (unsigned)l584.rec,
 	    rec > L584_REC_MAX ? ", the longest (the trace is shorter than asked for)" : "");
@@ -2546,8 +2556,7 @@ static int cmd_roll584(int argc, char **argv)
 		nb++;
 	}
 stop:
-	lc584_roll_off(&bus);
-	lc584_acq_stop(&bus, &lregs, &ai);
+	l584_roll_halt(&ai);
 	printf("%u blocks in %.1f ms (asked %u); MTB status at the stop %02x\n", nb,
 	    (rtems_clock_get_uptime_nanoseconds() - t0) / 1e6, blocks, ai.mtb_st);
 	if (nb == 0)
@@ -2819,18 +2828,17 @@ static size_t wave_roll_lc584(const struct wave_req *req, uint32_t seq, uint8_t 
 	h->trig_level_div = NAN;
 	rtems_recursive_mutex_lock(&cmd_lock);
 	if (!bus_ready || !lc584_ready || points < 16 || points > WAVE_POINTS_MAX || points > l584.rec ||
-	    sizeof(*h) + 4u * points > max)
+	    sizeof(*h) + wave_ch_count(req->ch_mask) * points > max)
 		goto fail;
 	decim = l584.rec / points;
-	if (!l584r.on || l584r.decim != decim || l584r.tb_gen != l584.tb_gen) {
+	if (!l584r.on || l584r.decim != decim) {
 		if (l584_roll_start(decim) != 0)
 			goto fail;
 		start = true;
 	}
 	l584r.last_req_ns = t0;
 	wr = l584r.wr;
-	/* the newest point numbered roll_pos (low 16 bits), or now */
-	from = start ? wr : wr - (uint16_t)(wr - req->roll_pos);
+	from = start ? wr : wave_roll_from(wr, req->roll_pos);
 	if (wr - from > L584_ROLL_RING)
 		from = wr - points;
 	rtems_recursive_mutex_unlock(&cmd_lock);
@@ -2838,7 +2846,6 @@ static size_t wave_roll_lc584(const struct wave_req *req, uint32_t seq, uint8_t 
 		rtems_task_wake_after(1);
 	rtems_recursive_mutex_lock(&cmd_lock);
 	wr = l584r.wr;
-	__asm__ volatile("" ::: "memory");
 	n = wr - from < points ? wr - from : points;
 	from = wr - n;
 	for (k = 0; k < 4; k++) {
@@ -2886,8 +2893,7 @@ static size_t wave_frame_lc584(const struct wave_req *req, uint32_t seq, uint8_t
 		return wave_roll_lc584(req, seq, out, max);
 	wave_hdr_init(h, seq, points);
 	h->trig_level_div = NAN;
-	for (k = 0; k < 4; k++)
-		nch += (req->ch_mask >> k) & 1u;
+	nch = wave_ch_count(req->ch_mask);
 	rtems_recursive_mutex_lock(&cmd_lock);
 	l584_roll_stop();
 	rtems_recursive_mutex_unlock(&cmd_lock);

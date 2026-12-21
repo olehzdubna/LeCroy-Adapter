@@ -35,7 +35,10 @@ struct wave_sim {
 	bool mod_on;
 	int mod;			/* 0 BPSK, 1 QPSK, 2 8PSK, 3 16-QAM (enum dm_mod) */
 	double mod_fc, mod_rs, mod_v;
-	float mod_pulse[2 * 16 * 256 + 2];	/* the pulse, +-16 symbols, 256 points a symbol */
+	float mod_pt[16][2];		/* the points (i, q), rms 1 */
+#define WAVE_SIM_MOD_SPAN	16	/* the pulse: symbols each side */
+#define WAVE_SIM_MOD_TAB	256	/* points a symbol */
+	float mod_pulse[2 * WAVE_SIM_MOD_SPAN * WAVE_SIM_MOD_TAB + 2];
 };
 
 void wave_sim_init(struct wave_sim *w);

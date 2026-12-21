@@ -13,6 +13,7 @@
 #include <QImage>
 #include <QOpenGLTextureBlitter>
 #include <QOpenGLWindow>
+#include <array>
 #include <memory>
 #include <vector>
 
@@ -62,6 +63,7 @@ private:
 	QByteArray layerRec;				// the key it was drawn for
 	QOpenGLTextureBlitter blitter;
 	QImage iq;					// the symbols, plotted (drawDemod)
+	std::array<qint64, 5> iqKey{};			// what iq was plotted from: redrawn when it changes
 	int layerCount = 0, layerRate = 0;		// layer redraws, per second
 	QElapsedTimer layerClock;
 };

@@ -153,11 +153,6 @@ float ui_var_step(float v, int n)
 	return grid[i];
 }
 
-void ui_apply_timebase(struct ui *u)
-{
-	push_timebase(u);
-}
-
 void ui_apply_all(struct ui *u)
 {
 	int i;
@@ -210,42 +205,37 @@ double ui_trace_tp(const struct ui *u)
 	return (h->status & WAVE_ST_TRIGGERED) ? h->trig_pos : h->points * u->s.trig_pct / 100.0;
 }
 
-int ui_trace_first(const struct ui *u)
-{
-	return (u->hdr.status & WAVE_ST_ROLL) ? u->hdr.points - u->roll_valid : 0;
-}
-
-/* a roll reply: its points in at the right of data[], the rest moved left; a new start clears the traces */
-static void roll_frame(struct ui *u, const struct wave_hdr *hdr, const int8_t *data)
+/* the points a request asks for at this time base */
+static int req_points(const struct ui *u)
 {
 	double s;
 	uint32_t n;
-	int p, k = hdr->points, i, j = 0;
 
 	ui_timebase(u, &s, &n);
-	p = (int)(n <= WAVE_POINTS_MAX ? n : WAVE_POINTS_DEFAULT);	/* as ui_next_request asked */
-	if ((hdr->status & WAVE_ST_ROLL_START) || !(u->hdr.status & WAVE_ST_ROLL) || u->hdr.points != p ||
-	    u->hdr.decim != hdr->decim || u->hdr.sample_ns != hdr->sample_ns) {
-		memset(u->data, 0, sizeof(u->data));
-		u->roll_valid = 0;
-	}
-	if (k > p) {
-		data += k - p;	/* only the newest p of each channel */
-		j = 0;
-	}
-	for (i = 0; i < UI_CHANNELS; i++) {
-		const int m = k < p ? k : p;
+	return (int)(n <= WAVE_POINTS_MAX ? n : WAVE_POINTS_DEFAULT);
+}
 
-		memmove(u->data[i], u->data[i] + m, (size_t)(p - m));
-		if (hdr->ch_mask & (1u << i))
-			memcpy(u->data[i] + p - m, data + (size_t)j++ * k, (size_t)m);
+/* a roll reply: its points after the ones held, the oldest dropped beyond the screen's; a new start clears them */
+static void roll_frame(struct ui *u, const struct wave_hdr *hdr, const int8_t *data)
+{
+	const int p = req_points(u), k = hdr->points, m = k < p ? k : p;
+	int i, j = 0, v = u->hdr.points, drop;
+
+	if ((hdr->status & WAVE_ST_ROLL_START) || !(u->hdr.status & WAVE_ST_ROLL) || u->roll_points != p ||
+	    u->hdr.decim != hdr->decim || u->hdr.sample_ns != hdr->sample_ns)
+		v = 0;
+	drop = v + m > p ? v + m - p : 0;
+	for (i = 0; i < UI_CHANNELS; i++) {
+		memmove(u->data[i], u->data[i] + drop, (size_t)(v - drop));
+		if (hdr->ch_mask & (1u << i))	/* the newest m of the channel's k */
+			memcpy(u->data[i] + v - drop, data + (size_t)j++ * k + (k - m), (size_t)m);
 		else
-			memset(u->data[i] + p - m, 0, (size_t)m);
+			memset(u->data[i] + v - drop, 0, (size_t)m);
 	}
-	u->roll_valid = u->roll_valid + k < p ? u->roll_valid + k : p;
 	u->roll_next = hdr->roll_first + (uint32_t)k;
+	u->roll_points = p;
 	u->hdr = *hdr;
-	u->hdr.points = (uint16_t)p;
+	u->hdr.points = (uint16_t)(v - drop + m);
 	u->have_frame = true;
 }
 
@@ -259,13 +249,11 @@ bool ui_next_request(struct ui *u, struct wave_req *req)
 		return false;
 	ui_timebase(u, &s, &n);
 	rec_ms = s * n * 1e-6;
-	memset(req, 0, sizeof(*req));
-	req->magic = WAVE_REQ_MAGIC;
-	req->version = WAVE_VERSION;
+	wave_req_init(req);
 	req->flags = u->s.trig_mode == UI_TRIG_AUTO ? WAVE_REQ_AUTO : 0;
 	/* auto: a free run after twice the record time, at least 100 ms; else poll every half second */
 	req->timeout_ms = (uint16_t)(u->s.trig_mode == UI_TRIG_AUTO ? fmin(fmax(2 * rec_ms, 100), 60000) : 500);
-	req->points = (uint16_t)(n <= WAVE_POINTS_MAX ? n : WAVE_POINTS_DEFAULT);
+	req->points = (uint16_t)req_points(u);
 	req->ch_mask = 0;
 	for (int i = 0; i < UI_CHANNELS; i++)
 		if (u->s.ch[i].on || i == u->s.trig_src || (u->need_mask & (1u << i)))
@@ -407,12 +395,10 @@ void ui_key(struct ui *u, const char *name)
 			push_trigger(u);
 	} else if (strcmp(name, "FIND") == 0) {
 		/* centre the active trace: its mean to the middle of the screen */
-		const int f = ui_trace_first(u);
-
-		if (u->have_frame && (u->hdr.ch_mask & (1u << u->active_ch)) && u->hdr.points > f) {
-			for (int i = f; i < u->hdr.points; i++)
+		if (u->have_frame && (u->hdr.ch_mask & (1u << u->active_ch)) && u->hdr.points > 0) {
+			for (int i = 0; i < u->hdr.points; i++)
 				mean += u->data[u->active_ch][i];
-			mean /= (float)(u->hdr.points - f) * u->hdr.ch[u->active_ch].counts_per_div;
+			mean /= (float)u->hdr.points * u->hdr.ch[u->active_ch].counts_per_div;
 			u->s.ch[u->active_ch].offset_div -= mean;
 			push_vert(u, u->active_ch);
 		}
@@ -572,10 +558,10 @@ static void draw_traces(struct ui *u, struct ui_canvas *c, const struct layout *
 		cpd = h->ch[ch].counts_per_div > 0 ? h->ch[ch].counts_per_div : UI_COUNTS_PER_DIV;
 		for (v = -128; v < 128; v++)
 			ypx[v + 128] = (int16_t)lround(cy - v / cpd * l->div);
-		for (i = ui_trace_first(u); i < h->points; i++) {
+		for (i = 0; i < h->points; i++) {
 			x = (int)(x0 + i * step + 0.5);
 			y = ypx[u->data[ch][i] + 128];
-			if (i > ui_trace_first(u))
+			if (i > 0)
 				ui_line(c, px, py, x, y, ch_col[ch]);
 			px = x;
 			py = y;

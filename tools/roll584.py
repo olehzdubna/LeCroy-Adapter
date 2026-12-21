@@ -10,31 +10,26 @@ Ends with calbnc default and tb584 10 1072."""
 import os, socket, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bbbcmd import Adapter  # noqa: E402
-from wavecat import frame, PORT  # noqa: E402
-
-ROLL, START, ST_ROLL = 4, 0x40, 0x20
+from wavecat import frame, PORT, REQ_ROLL, ST_ROLL, ST_ROLL_START  # noqa: E402
 
 
 def cmd(a, line):
-    rc, out = a.cmd(line)
-    if rc != 0:
-        raise SystemExit(f'{line}: rc {rc}: {out}')
-    return out.strip()
+    return a.cmd(line, check=True)[1].strip()
 
 
 def run(s, secs, step=None):
     """roll requests for secs: the points of BNC 1 by number, the replies, and step(t) called between them. A
     first request gives the position (its points are older than the run and not kept)."""
     pts, replies, starts, gaps = {}, 0, 0, 0
-    h = frame(s, 1072, 0x1, 200, ROLL, 50, 0)
+    h = frame(s, 1072, 0x1, 200, REQ_ROLL, 50, 0)
     pos = h['roll_first'] + h['points']
     t0 = time.monotonic()
     while time.monotonic() - t0 < secs:
-        h = frame(s, 1072, 0x1, 200, ROLL, 50, pos)
+        h = frame(s, 1072, 0x1, 200, REQ_ROLL, 50, pos)
         if not h['status'] & ST_ROLL:
             raise SystemExit(f'not a roll reply: status {h["status"]:#x}')
         replies += 1
-        if h['status'] & START:
+        if h['status'] & ST_ROLL_START:
             starts += 1
         elif h['roll_first'] != pos:
             gaps += 1

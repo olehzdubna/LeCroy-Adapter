@@ -91,12 +91,8 @@ Scope::Scope(QObject *parent)
 	struct ui_host host;
 
 	wave_sim_init(sim);
-	// the simulator's channel 3: QPSK on 10 MHz at 1 MBd, for the demodulator (docs/23); it follows the
-	// demodulation setup (demodChanged)
-	wave_sim_mod(sim, DM_QPSK, 10.004e6, 1e6, 0.35, 0.2);
 	dmSt = dm_new();
-	dmRes->n = 0;
-	dmRes->err = nullptr;
+	demodChanged();		// the simulator's channel 3: a modulated carrier as the setup (docs/23)
 	host.ctx = this;
 	host.vert = hostVert;
 	host.timebase = hostTimebase;
@@ -142,30 +138,17 @@ void Scope::tick()
 
 	u->need_mask = uint8_t(wm_channels_needed(&wm));
 	if (live) {
-		if (wl.isConnected() && !wl.waiting() && nextRequest(&req)) {
-			reqDemod = dmOn;
-			wl.request(req);
-			reqAge.start();
-			reqLimitMs = req.timeout_ms + 3000;
-		} else if (wl.waiting() && reqAge.isValid() && reqAge.elapsed() > reqLimitMs) {
+		requestNext();
+		if (wl.waiting() && reqAge.isValid() && reqAge.elapsed() > reqLimitMs) {
 			// no frame: start again (the adapter went away without closing the link)
 			adapterUp(false, "no frame for " + QString::number(reqAge.elapsed() / 1000.0, 'f', 1) + " s");
 			wl.disconnectFrom();
 		}
 	} else if (nextRequest(&req)) {
 		n = wave_sim_frame(sim, &req, seq++, frame.data(), frame.size());
-		if (n >= sizeof(struct wave_hdr)) {
-			const auto *h = reinterpret_cast<const struct wave_hdr *>(frame.data());
-			const auto *d = reinterpret_cast<const int8_t *>(frame.data() + sizeof(struct wave_hdr));
-
-			fpsFrames++;
-			if (dmOn) {
-				demodFrame(h, d);
-			} else {
-				ui_frame(u, h, d);
-				runMath();
-			}
-		}
+		if (n >= sizeof(struct wave_hdr))
+			deliverFrame(reinterpret_cast<const struct wave_hdr *>(frame.data()),
+			    reinterpret_cast<const int8_t *>(frame.data() + sizeof(struct wave_hdr)), dmOn);
 	}
 	if (fpsClock.elapsed() >= 1000) {
 		u->fps = float(fpsFrames * 1000.0 / double(fpsClock.restart()));
@@ -203,15 +186,12 @@ void Scope::adapterUp(bool up, const QString &why)
 void Scope::adapterFrame(const QByteArray &f)
 {
 	const auto *h = reinterpret_cast<const struct wave_hdr *>(f.constData());
+	const bool demod = reqDemod;
 	QString st = "adapter " + adapterHost;
 
-	fpsFrames++;
-	if (reqDemod) {
-		demodFrame(h, reinterpret_cast<const int8_t *>(f.constData() + sizeof(struct wave_hdr)));
-	} else {
-		ui_frame(u, h, reinterpret_cast<const int8_t *>(f.constData() + sizeof(struct wave_hdr)));
-		runMath();
-	}
+	if (demod)		// the next record comes in while this one is demodulated
+		requestNext();
+	deliverFrame(h, reinterpret_cast<const int8_t *>(f.constData() + sizeof(struct wave_hdr)), demod);
 	if (h->status & WAVE_ST_ERROR)
 		st += ": no frames (lc584 init?)";
 	// lc584 init forgets the front-end settings: send them again
@@ -223,6 +203,31 @@ void Scope::adapterFrame(const QByteArray &f)
 	if (st != adapter) {
 		adapter = st;
 		qInfo().noquote() << adapter;
+	}
+}
+
+// a request to the adapter when none is out
+void Scope::requestNext()
+{
+	struct wave_req req;
+
+	if (wl.isConnected() && !wl.waiting() && nextRequest(&req)) {
+		reqDemod = dmOn;
+		wl.request(req);
+		reqAge.start();
+		reqLimitMs = req.timeout_ms + 3000;
+	}
+}
+
+// a frame to the demodulator or to the ui core, as its request was
+void Scope::deliverFrame(const struct wave_hdr *h, const int8_t *d, bool demod)
+{
+	fpsFrames++;
+	if (demod) {
+		demodFrame(h, d);
+	} else {
+		ui_frame(u, h, d);
+		runMath();
 	}
 }
 
@@ -252,13 +257,22 @@ void Scope::hostVert(void *ctx, int ch, const struct ui_channel *c)
 		    .arg(bwl[c->bwl >= 0 && c->bwl <= 2 ? c->bwl : 0]), "vert" + n);
 }
 
+// demodulating, the demodulator owns the time base: the core's push sends the demodulator's again instead
 void Scope::hostTimebase(void *ctx, double sample_ns, uint32_t rec_points)
 {
 	auto *s = static_cast<Scope *>(ctx);
 
-	wave_sim_timebase(s->sim, sample_ns, rec_points);
-	if (s->live)
-		s->wl.command(QString("tb584 %1 %2").arg(sample_ns, 0, 'g', 9).arg(rec_points), "tb");
+	if (s->dmOn)
+		s->dmPeriod = 0;
+	else
+		s->sendTimebase(sample_ns, rec_points);
+}
+
+void Scope::sendTimebase(double sample_ns, uint32_t rec_points)
+{
+	wave_sim_timebase(sim, sample_ns, rec_points);
+	if (live)
+		wl.command(QString("tb584 %1 %2").arg(sample_ns, 0, 'g', 9).arg(rec_points), "tb");
 }
 
 void Scope::hostTrigger(void *ctx, int src, int slope, int cpl, float level_div)
@@ -274,7 +288,6 @@ void Scope::hostTrigger(void *ctx, int src, int slope, int cpl, float level_div)
 // every setting to the adapter: the ui core's, and the CAL BNC (lc584 init sets it to its default)
 void Scope::applyAll()
 {
-	dmPeriod = 0;		// the demodulator's time base again after the core's
 	ui_apply_all(u);
 	sendCalBnc();
 }
@@ -299,7 +312,7 @@ void Scope::runMath()
 
 	for (int k = 0; k < WM_TRACES; k++)
 		any |= wm.show[k];
-	if (!any || !u->have_frame || h.points == 0 || ui_trace_first(u) >= h.points)
+	if (!any || !u->have_frame || h.points == 0)
 		return;
 	if (std::memcmp(&s, &mathSettings, sizeof(s)) != 0) {
 		wm_clear(&wm);
@@ -307,7 +320,6 @@ void Scope::runMath()
 	}
 	const double dt = h.sample_ns * (h.decim != 0 ? h.decim : 1) * 1e-9;
 	const double tp = ui_trace_tp(u);
-	const int f = ui_trace_first(u);
 	const double tdiv = ui_tdiv_s(u);
 
 	for (int c = 0; c < WM_CHANNELS; c++) {
@@ -323,12 +335,11 @@ void Scope::runMath()
 		w.valid = (h.ch_mask & (1u << c)) != 0;
 		if (!w.valid)
 			continue;
-		// in roll only the points with samples (from f on)
-		w.n = std::min<uint32_t>(h.points, WAVE_POINTS_MAX) - uint32_t(f);
+		w.n = std::min<uint32_t>(h.points, WAVE_POINTS_MAX);
 		for (uint32_t i = 0; i < w.n; i++)
-			w.y[i] = float((u->data[c][f + i] / cpd - off) * vdiv);
+			w.y[i] = float((u->data[c][i] / cpd - off) * vdiv);
 		w.dx = dt;
-		w.x0 = (f - tp) * dt;
+		w.x0 = -tp * dt;
 		w.sweeps = 1;
 		w.div_hint = float(vdiv);
 		std::strcpy(w.unit, "V");
@@ -995,18 +1006,18 @@ void Scope::demodMenus(LcGroup &g)
 		dms.auto_fc = !dms.auto_fc;
 		demodChanged();
 	};
-	m[5].title = "carrier";
-	m[5].value = stepValue(dms.fc_hz, dmFcStep, "Hz");
-	m[5].press = [this] { dmFcStep = nextStep(dms.fc_hz, dmFcStep); };
-	m[5].turn = [this](int d) {
-		dms.fc_hz = qBound(dmFcStep, dms.fc_hz + d * dmFcStep, 1e9);
-		demodChanged();
-	};
-	m[6].title = "symbol rate";
-	m[6].value = stepValue(dms.rs_hz, dmRsStep, "Bd");
-	m[6].press = [this] { dmRsStep = nextStep(dms.rs_hz, dmRsStep); };
-	m[6].turn = [this](int d) {
-		dms.rs_hz = qBound(dmRsStep, dms.rs_hz + d * dmRsStep, 500e6);
+	demodStepMenu(m[5], "carrier", dms.fc_hz, dmFcStep, "Hz", 1e9);
+	demodStepMenu(m[6], "symbol rate", dms.rs_hz, dmRsStep, "Bd", 500e6);
+}
+
+// a value the menu knob sets in steps; a press: the next step down
+void Scope::demodStepMenu(LcMenu &m, const char *title, double &v, double &step, const char *unit, double max)
+{
+	m.title = title;
+	m.value = stepValue(v, step, unit);
+	m.press = [&v, &step] { step = nextStep(v, step); };
+	m.turn = [this, &v, &step, max](int d) {
+		v = qBound(step, v + d * step, max);
 		demodChanged();
 	};
 }
@@ -1017,15 +1028,14 @@ void Scope::setDemod(bool on)
 	dmPeriod = 0;
 	demodChanged();
 	if (!on)		// the time base the screen had
-		ui_apply_timebase(u);
+		ui_changed(u, UI_CHG_TIMEBASE, 0);
 }
 
 // a setting changed: the symbols kept are of the old one
 void Scope::demodChanged()
 {
-	// without the adapter the simulated transmitter follows: the carrier 0.04 % off, for "find carrier"
-	if (!live)
-		wave_sim_mod(sim, dms.mod, dms.fc_hz * 1.0004, dms.rs_hz, dms.alpha, 0.2);
+	// the simulated transmitter follows, as the other settings: the carrier 0.04 % off, for "find carrier"
+	wave_sim_mod(sim, dms.mod, dms.fc_hz * 1.0004, dms.rs_hz, dms.alpha, 0.2);
 	dmTrail.clear();
 	dmRes->n = 0;
 	dmRes->err = nullptr;
@@ -1053,11 +1063,9 @@ bool Scope::demodRequest(struct wave_req *req)
 	if (p != dmPeriod || n != dmPoints) {
 		dmPeriod = p;
 		dmPoints = n;
-		hostTimebase(this, p * 1e9, n);
+		sendTimebase(p * 1e9, n);
 	}
-	std::memset(req, 0, sizeof(*req));
-	req->magic = WAVE_REQ_MAGIC;
-	req->version = WAVE_VERSION;
+	wave_req_init(req);
 	req->flags = WAVE_REQ_FORCE;
 	req->timeout_ms = 100;
 	req->points = uint16_t(n);
@@ -1070,15 +1078,13 @@ void Scope::demodFrame(const struct wave_hdr *h, const int8_t *data)
 {
 	const int c = dmSrc;
 	QElapsedTimer t;
-	unsigned k = 0, clip = 0;
+	unsigned clip = 0;
 
 	// a frame from before the setup or time base changed: the next one
 	if (!dmOn || !(h->status & (WAVE_ST_AUTO | WAVE_ST_TRIGGERED)) || !(h->ch_mask & (1u << c)) ||
 	    h->points != dmPoints || std::fabs(h->sample_ns - dmPeriod * 1e9) > 1e-6 * h->sample_ns)
 		return;
-	for (int i = 0; i < c; i++)
-		k += (h->ch_mask >> i) & 1u;
-	data += size_t(k) * h->points;
+	data += size_t(wave_ch_count(uint8_t(h->ch_mask & ((1u << c) - 1)))) * h->points;
 	const double cpd = h->ch[c].counts_per_div > 0 ? h->ch[c].counts_per_div : UI_COUNTS_PER_DIV;
 	const double vdiv = h->ch[c].volts_per_div > 0 ? h->ch[c].volts_per_div : ui_vdiv(&u->s.ch[c]);
 

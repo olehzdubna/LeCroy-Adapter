@@ -292,24 +292,29 @@ void LcScreen::drawDemod(QPainter &p)
 	// as a path of its own (150 ms for 10 000 on a PC)
 	const double sc = p.transform().m11();
 	const int side = std::max(1, int(GH * sc + 0.5)), dot = std::max(2, int(1.6 * sc + 0.5));
+	// a new record a few times a second, a paint every tick: the image (and its texture) kept in between
+	const std::array<qint64, 5> key{ scope->demodCaptures(), qint64(trail.size()), side, dot, c.rgb() };
 	size_t k = 0;
 
-	if (iq.width() != side)
-		iq = QImage(side, side, QImage::Format_ARGB32_Premultiplied);
-	iq.fill(Qt::transparent);
-	for (const auto &v : trail) {
-		const int a = int(50 + 205 * double(++k) / double(trail.size()));
-		const QRgb px = qPremultiply(qRgba(c.red(), c.green(), c.blue(), a));
+	if (key != iqKey || iq.isNull()) {
+		iqKey = key;
+		if (iq.width() != side)
+			iq = QImage(side, side, QImage::Format_ARGB32_Premultiplied);
+		iq.fill(Qt::transparent);
+		for (const auto &v : trail) {
+			const int a = int(50 + 205 * double(++k) / double(trail.size()));
+			const QRgb px = qPremultiply(qRgba(c.red(), c.green(), c.blue(), a));
 
-		for (size_t i = 0; i < v.size() / 2; i++) {
-			const int x0 = int((GH / 2.0 + v[2 * i] * IQ_UNIT) * sc) - dot / 2;
-			const int y0 = int((GH / 2.0 - v[2 * i + 1] * IQ_UNIT) * sc) - dot / 2;
+			for (size_t i = 0; i < v.size() / 2; i++) {
+				const int x0 = int((GH / 2.0 + v[2 * i] * IQ_UNIT) * sc) - dot / 2;
+				const int y0 = int((GH / 2.0 - v[2 * i + 1] * IQ_UNIT) * sc) - dot / 2;
 
-			for (int y = std::max(0, y0); y < std::min(side, y0 + dot); y++) {
-				QRgb *row = reinterpret_cast<QRgb *>(iq.scanLine(y));
+				for (int y = std::max(0, y0); y < std::min(side, y0 + dot); y++) {
+					QRgb *row = reinterpret_cast<QRgb *>(iq.scanLine(y));
 
-				for (int x = std::max(0, x0); x < std::min(side, x0 + dot); x++)
-					row[x] = px;
+					for (int x = std::max(0, x0); x < std::min(side, x0 + dot); x++)
+						row[x] = px;
+				}
 			}
 		}
 	}
@@ -371,11 +376,9 @@ void LcScreen::drawTraces(QPainter &p)
 			continue;
 		const float cpd = h.ch[ch].counts_per_div > 0 ? h.ch[ch].counts_per_div : UI_COUNTS_PER_DIV;
 
-		const int f = ui_trace_first(&u);
-
-		poly.resize(h.points - f);
-		for (int i = f; i < h.points; i++)
-			poly[i - f] = QPointF(x0 + i * step, cy - u.data[ch][i] / cpd * DIV);
+		poly.resize(h.points);
+		for (int i = 0; i < h.points; i++)
+			poly[i] = QPointF(x0 + i * step, cy - u.data[ch][i] / cpd * DIV);
 		if (scope->dotJoin) {
 			p.setPen(cosmetic(chCol[ch], 1.4));
 			p.drawPolyline(poly);

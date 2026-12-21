@@ -20,8 +20,8 @@ static double grand(struct wave_sim *w)
 	return sqrt(-2 * log(a)) * cos(2 * PI * b);
 }
 
-#define MOD_SPAN	16
-#define MOD_TAB		256
+#define MOD_SPAN	WAVE_SIM_MOD_SPAN
+#define MOD_TAB		WAVE_SIM_MOD_TAB
 
 static double rrc(double t, double b)
 {
@@ -37,6 +37,7 @@ static double rrc(double t, double b)
 void wave_sim_mod(struct wave_sim *w, int mod, double fc_hz, double rs_hz, double alpha, double v)
 {
 	int j;
+	unsigned m;
 
 	w->mod_on = v > 0 && rs_hz > 0 && mod >= 0 && mod <= 3;
 	w->mod = mod;
@@ -45,42 +46,44 @@ void wave_sim_mod(struct wave_sim *w, int mod, double fc_hz, double rs_hz, doubl
 	w->mod_v = v;
 	for (j = 0; j <= 2 * MOD_SPAN * MOD_TAB + 1; j++)
 		w->mod_pulse[j] = (float)rrc((double)j / MOD_TAB - MOD_SPAN, alpha);
+	/* the points by the hash's top 4 bits (BPSK, QPSK and 8PSK take its low ones), as sw/math/demod.c's */
+	for (m = 0; m < 16; m++)
+		switch (mod) {
+		case 0:
+			w->mod_pt[m][0] = m & 1 ? -1 : 1;
+			w->mod_pt[m][1] = 0;
+			break;
+		case 1:
+			w->mod_pt[m][0] = (float)((m & 1 ? -1 : 1) / sqrt(2));
+			w->mod_pt[m][1] = (float)((m & 2 ? -1 : 1) / sqrt(2));
+			break;
+		case 2:
+			w->mod_pt[m][0] = (float)cos((m & 7) * PI / 4);
+			w->mod_pt[m][1] = (float)sin((m & 7) * PI / 4);
+			break;
+		default:
+			w->mod_pt[m][0] = (float)((2.0 * (m & 3) - 3) / sqrt(10));
+			w->mod_pt[m][1] = (float)((2.0 * (m >> 2) - 3) / sqrt(10));
+			break;
+		}
 }
 
-/* symbol k: a hash of k (splitmix64) picks the point; rms 1 */
-static void mod_symbol(int mod, long k, double *si, double *sq)
+/* symbol k: a hash of k (splitmix64), its top 4 bits */
+static unsigned mod_symbol(long k)
 {
 	uint64_t z = (uint64_t)k * 0x9e3779b97f4a7c15ull;
-	unsigned m;
 
 	z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ull;
 	z = (z ^ (z >> 27)) * 0x94d049bb133111ebull;
-	m = (unsigned)((z ^ (z >> 31)) >> 60);
-	switch (mod) {
-	case 0:
-		*si = m & 1 ? -1 : 1;
-		*sq = 0;
-		break;
-	case 1:
-		*si = (m & 1 ? -1 : 1) / sqrt(2);
-		*sq = (m & 2 ? -1 : 1) / sqrt(2);
-		break;
-	case 2:
-		*si = cos((m & 7) * PI / 4);
-		*sq = sin((m & 7) * PI / 4);
-		break;
-	default:
-		*si = (2.0 * (m & 3) - 3) / sqrt(10);
-		*sq = (2.0 * (m >> 2) - 3) / sqrt(10);
-		break;
-	}
+	return (unsigned)((z ^ (z >> 31)) >> 60);
 }
 
 static double mod_sig(const struct wave_sim *w, double t)
 {
 	const double u = t * w->mod_rs;
 	const long k0 = (long)floor(u);
-	double bi = 0, bq = 0, x, si, sq;
+	double bi = 0, bq = 0, x;
+	const float *pt;
 	long k;
 	int j;
 
@@ -88,9 +91,9 @@ static double mod_sig(const struct wave_sim *w, double t)
 		x = (u - (double)k + MOD_SPAN) * MOD_TAB;
 		j = (int)x;
 		x = w->mod_pulse[j] + (x - j) * (w->mod_pulse[j + 1] - w->mod_pulse[j]);
-		mod_symbol(w->mod, k, &si, &sq);
-		bi += x * si;
-		bq += x * sq;
+		pt = w->mod_pt[mod_symbol(k)];
+		bi += x * pt[0];
+		bq += x * pt[1];
 	}
 	x = 2 * PI * fmod(w->mod_fc * t, 1.0);
 	return w->mod_v * (bi * cos(x) - bq * sin(x));
@@ -239,7 +242,7 @@ static int8_t sim_count(struct wave_sim *w, int ch, double t)
 }
 
 /* roll as the adapter does it (wave_proto.h): the points after roll_pos, here 20 ms of signal a request */
-static size_t sim_roll(struct wave_sim *w, const struct wave_req *req, uint32_t seq, uint8_t *out, unsigned points)
+static size_t sim_roll(struct wave_sim *w, const struct wave_req *req, uint8_t *out, unsigned points)
 {
 	struct wave_hdr *h = (struct wave_hdr *)out;
 	int8_t *data = (int8_t *)(out + sizeof(*h));
@@ -255,7 +258,7 @@ static size_t sim_roll(struct wave_sim *w, const struct wave_req *req, uint32_t 
 		w->roll_ns = w->sample_ns;
 		w->roll_acc = 0;
 	}
-	from = start ? w->roll_wr : w->roll_wr - (uint16_t)(w->roll_wr - req->roll_pos);
+	from = start ? w->roll_wr : wave_roll_from(w->roll_wr, req->roll_pos);
 	w->roll_acc += 20e6 / (w->sample_ns * decim);
 	k = (unsigned)w->roll_acc;
 	w->roll_acc -= k;
@@ -277,7 +280,6 @@ static size_t sim_roll(struct wave_sim *w, const struct wave_req *req, uint32_t 
 	h->rec_points = w->rec;
 	h->sample_ns = w->sample_ns;
 	sim_channels(w, h);
-	(void)seq;
 	w->t_us += 20000;
 	h->time_us = (uint64_t)w->t_us;
 	return sizeof(*h) + (size_t)m * n;
@@ -287,7 +289,7 @@ size_t wave_sim_frame(struct wave_sim *w, const struct wave_req *req, uint32_t s
 {
 	struct wave_hdr *h = (struct wave_hdr *)out;
 	int8_t *data = (int8_t *)(out + sizeof(*h));
-	unsigned points = req->points != 0 ? req->points : WAVE_POINTS_DEFAULT, pct, decim, i, k = 0, nch = 0;
+	unsigned points = req->points != 0 ? req->points : WAVE_POINTS_DEFAULT, pct, decim, i, k = 0;
 	double t0, tc, ip, s = w->sample_ns * 1e-9;
 	bool trig;
 	int ch;
@@ -296,14 +298,13 @@ size_t wave_sim_frame(struct wave_sim *w, const struct wave_req *req, uint32_t s
 	h->trig_level_div = w->trig_level_div;
 	h->trig_src = (uint8_t)(w->trig_src + 1);
 	h->trig_slope = (uint8_t)w->trig_slope;
-	for (ch = 0; ch < UI_CHANNELS; ch++)
-		nch += (req->ch_mask >> ch) & 1u;
-	if (points < 16 || points > wave_points_max(req->ch_mask) || points > w->rec || sizeof(*h) + nch * points > max) {
+	if (points < 16 || points > wave_points_max(req->ch_mask) || points > w->rec ||
+	    sizeof(*h) + wave_ch_count(req->ch_mask) * points > max) {
 		h->status = WAVE_ST_ERROR;
 		return sizeof(*h);
 	}
 	if (req->flags & WAVE_REQ_ROLL)
-		return sim_roll(w, req, seq, out, points);
+		return sim_roll(w, req, out, points);
 	w->roll_on = false;	/* a frame ends a roll, as on the adapter */
 	decim = w->rec / points;
 	pct = req->trig_pct != 0 ? req->trig_pct : 50;

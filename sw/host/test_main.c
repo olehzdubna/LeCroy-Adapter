@@ -1745,15 +1745,16 @@ static void test_ui_roll(void)
 	CHECK(h->status == (WAVE_ST_ROLL | WAVE_ST_ROLL_START) && h->points == 20 && h->roll_first == 0 &&
 	    len == sizeof(struct wave_hdr) + 20u * (unsigned)__builtin_popcount(h->ch_mask));
 	ui_frame(&u, h, (const int8_t *)(frame + sizeof(struct wave_hdr)));
-	CHECK(u.roll_valid == 20 && u.roll_next == 20 && u.hdr.points == 1072 && ui_trace_first(&u) == 1052);
-	CHECK(fabs(ui_trace_tp(&u) - (1071 - 500)) < 1e-9);	/* the newest point at the right edge */
-	CHECK(memcmp(u.data[1] + 1052, frame + sizeof(struct wave_hdr) + 20, 20) == 0);	/* ch2 */
-	memcpy(before, u.data[1] + 1052, 20);
+	CHECK(u.hdr.points == 20 && u.roll_next == 20 && u.roll_points == 1072);
+	CHECK(fabs(ui_trace_tp(&u) - (19 - 500)) < 1e-9);	/* the newest point at the right edge */
+	CHECK(memcmp(u.data[1], frame + sizeof(struct wave_hdr) + 20, 20) == 0);	/* ch2 */
+	memcpy(before, u.data[1], 20);
 	CHECK(ui_next_request(&u, &req) && req.roll_pos == 20);
 	wave_sim_frame(&w, &req, 1, frame, sizeof(frame));
 	CHECK(h->status == WAVE_ST_ROLL && h->roll_first == 20 && h->points == 20);
 	ui_frame(&u, h, (const int8_t *)(frame + sizeof(struct wave_hdr)));
-	CHECK(u.roll_valid == 40 && memcmp(u.data[1] + 1032, before, 20) == 0 && ui_trace_first(&u) == 1032);
+	CHECK(u.hdr.points == 40 && memcmp(u.data[1], before, 20) == 0 &&
+	    memcmp(u.data[1] + 20, frame + sizeof(struct wave_hdr) + 20, 20) == 0);
 	/* a slow client gets the newest points only */
 	for (i = 0; i < 100; i++)
 		wave_sim_frame(&w, &req, 2, frame, sizeof(frame));
@@ -1761,16 +1762,17 @@ static void test_ui_roll(void)
 	wave_sim_frame(&w, &req, 3, frame, sizeof(frame));
 	CHECK(h->points == 1072 && h->roll_first == w.roll_wr - 1072 && !(h->status & WAVE_ST_ROLL_START));
 	ui_frame(&u, h, (const int8_t *)(frame + sizeof(struct wave_hdr)));
-	CHECK(u.roll_valid == 1072 && ui_trace_first(&u) == 0 && u.roll_next == w.roll_wr);
+	CHECK(u.hdr.points == 1072 && u.roll_next == w.roll_wr &&
+	    memcmp(u.data[1], frame + sizeof(struct wave_hdr) + 1072, 1072) == 0);
 	/* a new time base starts again; STOP holds the trace; 1 ms/div is frames again */
 	ui_knob(&u, "TIME/DIV", -1);
 	CHECK(ui_next_request(&u, &req) && (req.flags & WAVE_REQ_ROLL));
 	wave_sim_frame(&w, &req, 4, frame, sizeof(frame));
 	CHECK((h->status & WAVE_ST_ROLL_START) && h->points == 10);
 	ui_frame(&u, h, (const int8_t *)(frame + sizeof(struct wave_hdr)));
-	CHECK(u.roll_valid == 10);
+	CHECK(u.hdr.points == 10);
 	ui_key(&u, "STOP");
-	CHECK(!ui_next_request(&u, &req) && u.roll_valid == 10);
+	CHECK(!ui_next_request(&u, &req) && u.hdr.points == 10);
 	ui_key(&u, "AUTO");
 	while (ui_tdiv_s(&u) > 1e-3)
 		ui_knob(&u, "TIME/DIV", 1);
@@ -1778,7 +1780,7 @@ static void test_ui_roll(void)
 	wave_sim_frame(&w, &req, 5, frame, sizeof(frame));
 	CHECK(!(h->status & WAVE_ST_ROLL) && !w.roll_on);
 	ui_frame(&u, h, (const int8_t *)(frame + sizeof(struct wave_hdr)));
-	CHECK(ui_trace_first(&u) == 0 && !(u.hdr.status & WAVE_ST_ROLL));
+	CHECK(!(u.hdr.status & WAVE_ST_ROLL) && u.hdr.points == req.points);
 }
 
 /* VAR: the key, the fine steps, the way back to 1-2-5, the 10 V range of the LC584 */

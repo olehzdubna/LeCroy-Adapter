@@ -8,17 +8,13 @@ calbnc default and tb584 10 1072."""
 import os, socket, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bbbcmd import Adapter  # noqa: E402
-from wavecat import frame, PORT  # noqa: E402
+from wavecat import frame, PORT, REQ_AUTO, REQ_FORCE, ST_ERROR  # noqa: E402
 
-FORCE, AUTO = 2, 1
 CASES = [(20, 65535), (20, 16384), (100, 65535), (2, 65535), (1, 65535), (0.5, 65535)]
 
 
 def cmd(a, line):
-    rc, out = a.cmd(line)
-    if rc != 0:
-        raise SystemExit(f'{line}: rc {rc}: {out}')
-    return out.strip()
+    return a.cmd(line, check=True)[1].strip()
 
 
 with Adapter(sys.argv[1]) as a:
@@ -27,13 +23,13 @@ with Adapter(sys.argv[1]) as a:
     print(cmd(a, 'calbnc cal square 1000000 1000'))
     for ns, n in CASES:
         print(cmd(a, f'tb584 {ns} {n}'))
-        frame(s, n, 0x1, 100, FORCE)            # the first after the change
+        frame(s, n, 0x1, 100, REQ_FORCE)        # the first after the change
         times, freqs, his, los = [], [], [], []
         for k in range(5):
             t0 = time.monotonic()
-            h = frame(s, n, 0x1, 100, FORCE)
+            h = frame(s, n, 0x1, 100, REQ_FORCE)
             times.append(time.monotonic() - t0)
-            if h['status'] & 0x8 or h['points'] != n:
+            if h['status'] & ST_ERROR or h['points'] != n:
                 print(f'  {ns} ns {n}: status {h["status"]:#x}, points {h["points"]}')
                 break
             v = h['data'][1]
@@ -50,7 +46,7 @@ with Adapter(sys.argv[1]) as a:
               f'square {f / 1e6:.6f} MHz ({(f / 1e6 - 1) * 1e6:+.0f} ppm), levels {sum(his) / len(his):+.1f} / '
               f'{sum(los) / len(los):+.1f} counts')
     print(cmd(a, 'tb584 10 1072'))
-    h = frame(s, 1072, 0xf, 200, AUTO)
+    h = frame(s, 1072, 0xf, 200, REQ_AUTO)
     print(f'  four channels, 1072 points: status {h["status"]:#x}, points {h["points"]}, mask {h["ch_mask"]:#x}')
     s.close()
     print('end:', cmd(a, 'calbnc default'))

@@ -76,7 +76,7 @@ struct ui {
 	bool var_ok;			/* the host sets any V/div (VAR key; the LC584) */
 	double roll_from_s;		/* roll from this time/div on (the LC584: 0.1 s), 0 = never */
 	uint32_t roll_next;		/* roll: the point the next request asks for (wave_req.roll_pos) */
-	int roll_valid;			/* roll: points at the right end of data[] that hold samples */
+	int roll_points;		/* roll: the points the screen takes (hdr.points: those held, newest last) */
 	/* the soft-key boxes beside the MENU 1..7 keys: box 1's centre and the pitch, in screen pixels; pitch 0
 	   (ui_init) spreads them evenly over the grid's height */
 	float menu_y0, menu_pitch;
@@ -85,8 +85,6 @@ struct ui {
 void ui_init(struct ui *u, const struct ui_host *host);
 /* push every setting to the host (after a connection) */
 void ui_apply_all(struct ui *u);
-/* push the time base again (after the host set one of its own: the demodulator's records) */
-void ui_apply_timebase(struct ui *u);
 
 /* Panel events by fp_map name ("CHANNEL 1", "TIME/DIV", ...). Unknown names give a notice. */
 void ui_key(struct ui *u, const char *name);
@@ -109,7 +107,6 @@ void ui_timebase(const struct ui *u, double *sample_ns, uint32_t *rec_points);
 bool ui_rolling(const struct ui *u);
 /* where a trace lies: the point (fractional) at trig_pct of the screen, and the first point with a sample */
 double ui_trace_tp(const struct ui *u);
-int ui_trace_first(const struct ui *u);
 /* a channel's V/div: VAR's, else its range's */
 double ui_vdiv(const struct ui_channel *c);
 /* VAR's grid, about 2 %: 1.00, 1.02 .. 1.98, 2.00, 2.05 .. 4.95, 5.0, 5.1 .. 9.9 per decade; n steps from v */

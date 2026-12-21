@@ -21,13 +21,9 @@
 #include "fft.h"
 
 #define PI		3.14159265358979323846
-#ifndef RRC_SPAN
 #define RRC_SPAN	16		/* the matched filter: symbols each side */
-#endif
 #define SPS_MIN		8.0		/* samples a symbol after the decimation: SPS_MIN up to twice that */
-#ifndef PH_WIN
 #define PH_WIN		32		/* the carrier phase: symbols each side */
-#endif
 #define TAPS_MAX	16383		/* the low pass */
 #define RS_RANGE	0.02		/* auto_rs: the symbol rate within this of the guess */
 #define REC_SYMBOLS	2000		/* dm_record */
@@ -39,8 +35,7 @@ struct dm_state {
 	float *h, *mf, *pw, *sel;
 	struct fft_cpx *fa, *fb;
 	size_t mix_n, z_n, y_n, s_n, h_n, mf_n, pw_n, sel_n, fa_n, fb_n;
-	struct fft_plan *plan;
-	unsigned plan_n;
+	struct fft_plan *plan, *plan4;	/* the record's spectrum (step 1); the filtered signal's, 4 times padded */
 };
 
 /* the buffer f of st at least n long (tmp: a void * in the caller) */
@@ -71,6 +66,7 @@ void dm_free(struct dm_state *st)
 	free(st->fa);
 	free(st->fb);
 	fft_plan_free(st->plan);
+	fft_plan_free(st->plan4);
 	free(st);
 }
 
@@ -189,21 +185,80 @@ static void lowpass(float *h, unsigned n, double fcut)
 		h[k] = (float)(h[k] / sum);
 }
 
-/* out[m] = sum of h[k] in[m + k], m = 0 .. n - nh; the outputs */
-static unsigned filter(cf *out, const cf *in, unsigned n, const float *h, unsigned nh)
+/* out[m] = sum of h[k] in[m step + k] for every m with all of in; the outputs */
+static unsigned filter(cf *out, const cf *in, unsigned n, const float *h, unsigned nh, unsigned step)
 {
-	unsigned m, k;
+	unsigned m, k, no;
 
 	if (n < nh)
 		return 0;
-	for (m = 0; m + nh <= n; m++) {
-		cf acc = 0;
+	no = (n - nh) / step + 1;
+	for (m = 0; m < no; m++) {
+		const cf *p = in + (size_t)m * step;
+		cf a0 = 0, a1 = 0, a2 = 0, a3 = 0;	/* four sums: they pipeline (and vectorise) */
 
-		for (k = 0; k < nh; k++)
-			acc += h[k] * in[m + k];
-		out[m] = acc;
+		for (k = 0; k + 4 <= nh; k += 4) {
+			a0 += h[k] * p[k];
+			a1 += h[k + 1] * p[k + 1];
+			a2 += h[k + 2] * p[k + 2];
+			a3 += h[k + 3] * p[k + 3];
+		}
+		for (; k < nh; k++)
+			a0 += h[k] * p[k];
+		out[m] = (a0 + a1) + (a2 + a3);
 	}
-	return n - nh + 1;
+	return no;
+}
+
+static inline float norm2(cf v)
+{
+	return crealf(v) * crealf(v) + cimagf(v) * cimagf(v);
+}
+
+/* v^M / |v|^(M - 2), M a power of 2: the angle times M, the magnitude squared */
+static cf mpow(cf v, unsigned M)
+{
+	double complex p = v;
+	double q = 1;
+	unsigned k;
+
+	for (k = 1; k < M; k *= 2)
+		p *= p;
+	for (k = 2; k < M; k += 2)
+		q *= norm2(v);
+	return q > 0 ? (cf)(p / q) : 0;
+}
+
+/* v[m] times e^(-2 pi i f m) (a phasor, its magnitude put back every 1024 steps) */
+static void turn(cf *v, unsigned n, double f)
+{
+	const double complex rot = cexp(-2 * PI * I * f);
+	double complex ph = 1;
+	unsigned m;
+
+	for (m = 0; m < n; m++) {
+		v[m] *= (cf)ph;
+		ph *= rot;
+		if ((m & 1023) == 1023)
+			ph /= cabs(ph);
+	}
+}
+
+/* w[j] = the sum of z over j - PH_WIN .. j + PH_WIN within 0 .. n - 1 */
+static void window_sum(cf *w, const cf *z, unsigned n)
+{
+	double complex acc = 0;
+	unsigned j;
+
+	for (j = 0; j <= PH_WIN && j < n; j++)
+		acc += z[j];
+	for (j = 0; j < n; j++) {
+		w[j] = (cf)acc;
+		if (j + PH_WIN + 1 < n)
+			acc += z[j + PH_WIN + 1];
+		if (j >= PH_WIN)
+			acc -= z[j - PH_WIN];
+	}
 }
 
 /* the k-th smallest of a[0..n-1] (reorders a) */
@@ -255,14 +310,14 @@ static double dtft(const cf *v, unsigned n, double f, double c, double complex *
 	return cabs(acc);
 }
 
-/* the f in [a, b] where dtft() peaks (golden section; one peak in there) */
+/* the f in [a, b] where dtft() peaks (golden section, one peak in there): 28 steps narrow [a, b] 7e5 times */
 static double peak(const cf *v, unsigned n, double a, double b, double c)
 {
 	const double g = (sqrt(5) - 1) / 2;
 	double x1 = b - g * (b - a), x2 = a + g * (b - a), f1 = dtft(v, n, x1, c, NULL), f2 = dtft(v, n, x2, c, NULL);
 	int it;
 
-	for (it = 0; it < 40; it++) {
+	for (it = 0; it < 28; it++) {
 		if (f1 < f2) {
 			a = x1;
 			x1 = x2;
@@ -280,6 +335,48 @@ static double peak(const cf *v, unsigned n, double a, double b, double c)
 	return (a + b) / 2;
 }
 
+/* *pp a plan of L points, kept from the last call when it is one; false: no memory */
+static bool plan_for(struct fft_plan **pp, unsigned L)
+{
+	if (*pp != NULL && fft_plan_size(*pp) == L)
+		return true;
+	fft_plan_free(*pp);
+	*pp = fft_plan_new(L);
+	return *pp != NULL;
+}
+
+/* v[0 .. nv - 1] zero-padded to L points, its spectrum into st->fb; false: no memory */
+static bool spectrum(struct dm_state *st, const cf *v, unsigned nv, unsigned L)
+{
+	unsigned j;
+	void *tmp;
+
+	if (!plan_for(&st->plan4, L) || !GROW(st, fa, L) || !GROW(st, fb, L))
+		return false;
+	for (j = 0; j < L; j++) {
+		st->fa[j].re = j < nv ? crealf(v[j]) : 0;
+		st->fa[j].im = j < nv ? cimagf(v[j]) : 0;
+	}
+	fft_forward(st->plan4, st->fa, st->fb);
+	return true;
+}
+
+/* the frequency (cycles a sample) of the strongest bin of X (L points) in (lo, hi) */
+static double strongest(const struct fft_cpx *X, unsigned L, double lo, double hi)
+{
+	double best = -1, f = 0, fk, p;
+	unsigned k;
+
+	for (k = 0; k < L; k++) {
+		fk = (k <= L / 2 ? (double)k : (double)k - L) / L;
+		if (fk > lo && fk < hi && (p = norm2(X[k].re + I * X[k].im)) > best) {
+			best = p;
+			f = fk;
+		}
+	}
+	return f;
+}
+
 /* step 1: the carrier from the record's spectrum, starting at *fc; false: no memory or no signal there */
 static bool coarse_fc(struct dm_state *st, const float *x, unsigned n, double mean, double fs, double b, double rs,
     double *fc)
@@ -289,20 +386,19 @@ static bool coarse_fc(struct dm_state *st, const float *x, unsigned n, double me
 	unsigned k, lo, hi, it;
 	void *tmp;
 
-	if (st->plan == NULL || st->plan_n != L) {
-		fft_plan_free(st->plan);
-		st->plan = fft_plan_new(L);
-		st->plan_n = st->plan != NULL ? L : 0;
-	}
-	if (st->plan == NULL || !GROW(st, fa, L) || !GROW(st, fb, L) || !GROW(st, pw, h + 1) || !GROW(st, sel, h))
+	if (!plan_for(&st->plan, L) || !GROW(st, fa, L) || !GROW(st, fb, L) || !GROW(st, pw, h + 1) || !GROW(st, sel, h))
 		return false;
 	for (k = 0; k < L; k++) {
-		st->fa[k].re = (float)((x[k] - mean) * (0.5 - 0.5 * cos(2 * PI * k / L)));
+		st->fa[k].re = (float)(x[k] - mean);
 		st->fa[k].im = 0;
 	}
 	fft_forward(st->plan, st->fa, st->fb);
-	for (k = 0; k <= h; k++)
-		st->pw[k] = st->fb[k].re * st->fb[k].re + st->fb[k].im * st->fb[k].im;
+	/* the Hann window 0.5 - 0.5 cos(2 pi k / L), in the spectrum: 1/2 of a bin less 1/4 of each neighbour */
+	for (k = 0; k <= h; k++) {
+		const struct fft_cpx *a = &st->fb[(k + L - 1) % L], *c = &st->fb[k], *e = &st->fb[k + 1 < L ? k + 1 : 0];
+
+		st->pw[k] = norm2(0.5f * (c->re + I * c->im) - 0.25f * ((a->re + e->re) + I * (a->im + e->im)));
+	}
 	memcpy(st->sel, st->pw + 1, h * sizeof(float));
 	fl = kth(st->sel, h, h / 2) / log(2);	/* the noise's mean: a periodogram's median is ln 2 of it */
 	for (it = 0; it < 8; it++) {
@@ -330,7 +426,7 @@ static cf decide(cf s, const float *pi, const float *pq, unsigned np)
 	float d, dmin = INFINITY;
 
 	for (k = 0; k < np; k++) {
-		d = (crealf(s) - pi[k]) * (crealf(s) - pi[k]) + (cimagf(s) - pq[k]) * (cimagf(s) - pq[k]);
+		d = norm2(s - (pi[k] + I * pq[k]));
 		if (d < dmin) {
 			dmin = d;
 			best = k;
@@ -350,10 +446,10 @@ int dm_run(struct dm_state *st, const struct dm_setup *s, const float *x, unsign
     struct dm_result *res)
 {
 	float pi[16], pq[16];
-	unsigned np, M, D, nt, nz, nmf, ny, ns, k, j, skip;
+	unsigned np, M, D, nt, nz, nmf, ny, ns, k, j, skip, L;
 	double mean = 0, var = 0, fc, rs, b, fsd, fp, fstop, fi, sps, f, f0, df, S, t0 = 0, mc, ref, theta, prev = 0, d;
-	double complex c, acc, g, num, den, sum;
-	double e2 = 0, d2 = 0, emax = 0, mag2 = 0, ph2 = 0;
+	double complex c, g, num, den, sum;
+	double e2 = 0, d2 = 0, emax = 0, mag2 = 0, ph2 = 0, rms;
 	long kmin, kmax;
 	void *tmp;
 
@@ -409,88 +505,46 @@ int dm_run(struct dm_state *st, const struct dm_setup *s, const float *x, unsign
 	    !GROW(st, s, nz))
 		return fail(res, "no memory");
 	lowpass(st->h, nt, (fp + fstop) / 2 / fs);
-	for (k = 0; k < n; k++) {
-		const double ph = 2 * PI * fmod(fc / fs * k, 1.0);
-
-		st->mix[k] = (float)(x[k] - mean) * (float)cos(ph) - I * ((float)(x[k] - mean) * (float)sin(ph));
-	}
-	for (j = 0; j < nz; j++) {
-		const cf *p = st->mix + (size_t)j * D;
-		cf a = 0;
-
-		for (k = 0; k < nt; k++)
-			a += st->h[k] * p[k];
-		st->z[j] = a;
-	}
+	for (k = 0; k < n; k++)
+		st->mix[k] = (float)(x[k] - mean);
+	turn(st->mix, n, fc / fs);
+	filter(st->z, st->mix, n, st->h, nt, D);
 
 	/* step 3: matched filter, the frequency error from the M-th power's line, turned back, filtered again */
 	sps = fsd / rs;		/* (fixed: the search below needs it before the step) */
 	nmf = rrc_taps(st->mf, sps, s->alpha);
-	ny = filter(st->y, st->z, nz, st->mf, nmf);
+	ny = filter(st->y, st->z, nz, st->mf, nmf, 1);
 	if (ny < 16)
 		return fail(res, "too few symbols in the record");
-	{
-		const unsigned L = fft_smooth_size(4 * ny);
-
-		if (st->plan == NULL || st->plan_n != L) {
-			fft_plan_free(st->plan);
-			st->plan = fft_plan_new(L);
-			st->plan_n = st->plan != NULL ? L : 0;
-		}
-		if (st->plan == NULL || !GROW(st, fa, L) || !GROW(st, fb, L))
-			return fail(res, "no memory");
-		for (j = 0; j < L; j++) {
-			cf v = 0;
-
-			if (j < ny) {
-				const float a = cabsf(st->y[j]);
-
-				v = cpowf(st->y[j], (float)M) / (a > 0 ? powf(a, (float)M - 2) : 1);
-				st->s[j] = v;
-			}
-			st->fa[j].re = crealf(v);
-			st->fa[j].im = cimagf(v);
-		}
-		fft_forward(st->plan, st->fa, st->fb);
-		/* within half a symbol rate: the M-th power also has lines a symbol rate either side */
-		k = 0;
-		for (j = 1; j < L; j++)
-			if (fabs((j <= L / 2 ? (double)j : (double)j - L) / L) < 0.45 / sps &&
-			    st->fb[j].re * st->fb[j].re + st->fb[j].im * st->fb[j].im >
-			    st->fb[k].re * st->fb[k].re + st->fb[k].im * st->fb[k].im)
-				k = j;
-		f = (k <= L / 2 ? (double)k : (double)k - L) / L;
-		f = peak(st->s, ny, f - 1.0 / L, f + 1.0 / L, ny / 2.0);
-		df = f / M * fsd;
-	}
+	L = fft_smooth_size(4 * ny);
+	for (j = 0; j < ny; j++)
+		st->s[j] = mpow(st->y[j], M);
+	if (!spectrum(st, st->s, ny, L))
+		return fail(res, "no memory");
+	/* within half a symbol rate: the M-th power also has lines a symbol rate either side */
+	f = strongest(st->fb, L, -0.45 / sps, 0.45 / sps);
+	f = peak(st->s, ny, f - 1.0 / L, f + 1.0 / L, ny / 2.0);
+	df = f / M * fsd;
 	fc += df;
-	for (j = 0; j < nz; j++)
-		st->z[j] *= (float)cos(2 * PI * df / fsd * j) - I * (float)sin(2 * PI * df / fsd * j);
-	ny = filter(st->y, st->z, nz, st->mf, nmf);
+	turn(st->z, nz, df / fsd);
+	ny = filter(st->y, st->z, nz, st->mf, nmf, 1);
 
 	/* step 4: the symbol timing (and rate) from the line of |y|^2 */
 	f0 = 1 / sps;
 	S = sps;
 	for (int pass = 0; pass < 2; pass++) {
 		mc = ny / 2.0;
-		sum = 0;
+		d = 0;
 		for (j = 0; j < ny; j++)
-			sum += st->pw[j] = crealf(st->y[j]) * crealf(st->y[j]) + cimagf(st->y[j]) * cimagf(st->y[j]);
+			d += st->pw[j] = norm2(st->y[j]);
 		for (j = 0; j < ny; j++)
-			st->s[j] = st->pw[j] - (float)(creal(sum) / ny);
+			st->s[j] = st->pw[j] - (float)(d / ny);
 		f = f0;
 		if (s->auto_rs && pass == 0) {
-			const double step = 0.25 / ny;
-			double best = -1, v;
-
-			for (d = f0 * (1 - RS_RANGE); d <= f0 * (1 + RS_RANGE); d += step) {
-				v = dtft(st->s, ny, d, mc, NULL);
-				if (v > best) {
-					best = v;
-					f = d;
-				}
-			}
-			f = peak(st->s, ny, f - step, f + step, mc);
+			if (!spectrum(st, st->s, ny, L))
+				return fail(res, "no memory");
+			f = strongest(st->fb, L, f0 * (1 - RS_RANGE), f0 * (1 + RS_RANGE));
+			f = peak(st->s, ny, f - 1.0 / L, f + 1.0 / L, mc);
 		} else if (s->auto_rs) {
 			f = 1 / S;
 		}
@@ -501,7 +555,7 @@ int dm_run(struct dm_state *st, const struct dm_setup *s, const float *x, unsign
 			break;
 		/* a symbol rate off the guess: the matched filter for the one found */
 		nmf = rrc_taps(st->mf, S, s->alpha);
-		ny = filter(st->y, st->z, nz, st->mf, nmf);
+		ny = filter(st->y, st->z, nz, st->mf, nmf, 1);
 		if (ny < 16)
 			return fail(res, "too few symbols in the record");
 	}
@@ -528,16 +582,11 @@ int dm_run(struct dm_state *st, const struct dm_setup *s, const float *x, unsign
 	for (k = 0; k < np; k++)
 		sum += cpow(pi[k] + I * pq[k], M);
 	ref = carg(sum);
+	for (j = 0; j < ns; j++)
+		st->z[j] = mpow(st->s[j], M);
+	window_sum(st->mix, st->z, ns);
 	for (j = 0; j < ns; j++) {
-		const float a = cabsf(st->s[j]);
-
-		st->z[j] = cpowf(st->s[j], (float)M) / (a > 0 ? powf(a, (float)M - 2) : 1);
-	}
-	acc = 0;
-	for (j = 0; j <= PH_WIN && j < ns; j++)
-		acc += st->z[j];
-	for (j = 0; j < ns; j++) {
-		theta = (carg(acc) - ref) / M;
+		theta = (cargf(st->mix[j]) - ref) / M;
 		if (j > 0) {
 			d = theta - prev;
 			d -= 2 * PI / M * round(d / (2 * PI / M));
@@ -545,10 +594,6 @@ int dm_run(struct dm_state *st, const struct dm_setup *s, const float *x, unsign
 		}
 		prev = theta;
 		st->y[j] = st->s[j] * (float)cos(theta) - I * (st->s[j] * (float)sin(theta));
-		if (j + PH_WIN + 1 < ns)
-			acc += st->z[j + PH_WIN + 1];
-		if (j >= PH_WIN)
-			acc -= st->z[j - PH_WIN];
 	}
 
 	/*
@@ -556,23 +601,16 @@ int dm_run(struct dm_state *st, const struct dm_setup *s, const float *x, unsign
 	 * symbols as interpolated (s), in place of the M-th power's, whose jitter from symbol to symbol (16-QAM) would
 	 * otherwise stay in them.
 	 */
-	sum = 0;
+	d = 0;
 	for (j = 0; j < ns; j++)
-		sum += cabsf(st->y[j]) * cabsf(st->y[j]);
-	g = sqrt(creal(sum) / ns);
+		d += norm2(st->y[j]);
+	g = sqrt(d / ns);
 	for (int it = 0; it < 2; it++) {
 		for (j = 0; j < ns; j++)
 			st->z[j] = st->s[j] * conjf(decide(st->y[j] / (float complex)g, pi, pq, np));
-		acc = 0;
-		for (j = 0; j <= PH_WIN && j < ns; j++)
-			acc += st->z[j];
-		for (j = 0; j < ns; j++) {
-			st->y[j] = st->s[j] * (float complex)cexp(-I * carg(acc));
-			if (j + PH_WIN + 1 < ns)
-				acc += st->z[j + PH_WIN + 1];
-			if (j >= PH_WIN)
-				acc -= st->z[j - PH_WIN];
-		}
+		window_sum(st->mix, st->z, ns);
+		for (j = 0; j < ns; j++)
+			st->y[j] = st->s[j] * (float complex)cexp(-I * cargf(st->mix[j]));
 	}
 
 	/* step 6: the gain and rotation against the decisions, three times; the errors */
@@ -582,7 +620,7 @@ int dm_run(struct dm_state *st, const struct dm_setup *s, const float *x, unsign
 			const cf v = st->y[j] / (float complex)g, dd = decide(v, pi, pq, np);
 
 			num += conjf(dd) * st->y[j];
-			den += crealf(dd) * crealf(dd) + cimagf(dd) * cimagf(dd);
+			den += norm2(dd);
 		}
 		if (cabs(num) > 0)
 			g = num / den;
@@ -591,25 +629,27 @@ int dm_run(struct dm_state *st, const struct dm_setup *s, const float *x, unsign
 	for (j = 0; j < ns; j++) {
 		const cf v = st->y[j] / (float complex)g, dd = decide(v, pi, pq, np), e = v - dd;
 		const double ae = cabsf(e);
+		const float dv = cabsf(v) - cabsf(dd);
 
 		res->i[j] = crealf(v);
 		res->q[j] = cimagf(v);
 		sum += e;			/* the origin offset: the errors' mean, not the data's */
 		e2 += ae * ae;
-		d2 += crealf(dd) * crealf(dd) + cimagf(dd) * cimagf(dd);
+		d2 += norm2(dd);
 		emax = fmax(emax, ae);
-		mag2 += (cabsf(v) - cabsf(dd)) * (cabsf(v) - cabsf(dd));
+		mag2 += dv * dv;
 		ph2 += pow(cargf(v * conjf(dd)), 2);
 	}
+	rms = sqrt(d2 / ns);
 	res->n = ns;
 	res->fc_hz = fc;
 	res->rs_hz = rs;
 	res->sps = S * D;
 	res->evm_rms = 100 * sqrt(e2 / d2);
-	res->evm_peak = 100 * emax / sqrt(d2 / ns);
+	res->evm_peak = 100 * emax / rms;
 	res->mer_db = e2 > 0 ? 10 * log10(d2 / e2) : 99;
-	res->mag_err = 100 * sqrt(mag2 / ns) / sqrt(d2 / ns);
+	res->mag_err = 100 * sqrt(mag2 / ns) / rms;
 	res->phase_err_deg = sqrt(ph2 / ns) * 180 / PI;
-	res->origin_db = cabs(sum) / ns > 1e-5 ? 20 * log10(cabs(sum) / ns / sqrt(d2 / ns)) : -99;
+	res->origin_db = cabs(sum) / ns > 1e-5 ? 20 * log10(cabs(sum) / ns / rms) : -99;
 	return 0;
 }
