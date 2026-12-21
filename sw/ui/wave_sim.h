@@ -4,8 +4,9 @@
  * settings here instead of to the adapter.
  *   ch1  1 MHz sine, 0.8 Vpp, a little noise
  *   ch2  1 MHz square 0 .. 0.5 V, 3 ns edges (the CAL output on the bench)
- *   ch3  noise, 20 mV rms
+ *   ch3  noise, 20 mV rms; or a modulated carrier (wave_sim_mod: root-raised-cosine BPSK, QPSK, 8PSK, 16-QAM)
  *   ch4  100 kHz triangle, 2 Vpp
+ * Frames of one channel go up to WAVE_POINTS_LONG points, as on the LC584.
  */
 #ifndef UI_WAVE_SIM_H
 #define UI_WAVE_SIM_H
@@ -26,12 +27,24 @@ struct wave_sim {
 	double t_us;			/* simulated uptime */
 	double tc;			/* the source's level crossing in its period (find_crossing), cached */
 	bool tc_valid, tc_stale;
+	/* roll (WAVE_REQ_ROLL): 20 ms of signal a request, the points numbered as on the adapter */
+	bool roll_on;
+	uint32_t roll_wr, roll_decim;
+	double roll_ns, roll_acc;
+	/* ch3 as a modulated carrier (wave_sim_mod) */
+	bool mod_on;
+	int mod;			/* 0 BPSK, 1 QPSK, 2 8PSK, 3 16-QAM (enum dm_mod) */
+	double mod_fc, mod_rs, mod_v;
+	float mod_pulse[2 * 16 * 256 + 2];	/* the pulse, +-16 symbols, 256 points a symbol */
 };
 
 void wave_sim_init(struct wave_sim *w);
 void wave_sim_vert(void *sim, int ch, const struct ui_channel *c);
 void wave_sim_timebase(void *sim, double sample_ns, uint32_t rec_points);
 void wave_sim_trigger(void *sim, int src, int slope, int cpl, float level_div);
+/* ch3 a carrier at fc_hz modulated at rs_hz symbols a second (root raised cosine, roll-off alpha), v volts a unit
+ * symbol, random symbols; v = 0: noise again */
+void wave_sim_mod(struct wave_sim *w, int mod, double fc_hz, double rs_hz, double alpha, double v);
 /* the same contract as the adapter's frame function (net_wave_fn) */
 size_t wave_sim_frame(struct wave_sim *w, const struct wave_req *req, uint32_t seq, uint8_t *out, size_t max);
 

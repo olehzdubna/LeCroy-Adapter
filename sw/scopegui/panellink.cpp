@@ -26,6 +26,13 @@ PanelLink::PanelLink(QObject *parent) : QObject(parent)
 	connect(&sock, &QTcpSocket::readyRead, this, &PanelLink::readLines);
 }
 
+// The socket goes after the retry timer (members go in reverse order) and, if connected, emits disconnected on the
+// way, whose handler starts that timer: a write into freed memory (glibc: "unaligned fastbin chunk" at exit).
+PanelLink::~PanelLink()
+{
+	sock.disconnect(this);
+}
+
 void PanelLink::start(const QString &h, quint16 p)
 {
 	host = h;

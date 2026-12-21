@@ -59,6 +59,8 @@ User menu mode (`DAT_0030b6e0`) → logical (`calBncUserModeToHw` fd668):
 
 - `wa_cal_pulse` fcc58 sets logical 5 (vcc), busy-waits, then logical 4 (ground): a DC step [read].
 - The DC level of the CAL BNC comes from the precision DAC "CAL out ampl" (0x3441_B800 addr 1) [read].
+- The rebuild's `lc584_calbnc()` and the `calbnc` command follow these tables (user modes in the order of the
+  operator's CAL BNC Setup menu: CAL signal, Off, Pass/Fail, Trigger Out, Trigger Rdy, DC Level; docs/22 §4).
 - docs/03 §5 reads the user map as if it gave `_CALBNC` codes directly. Through table 0x308B28, user 1/2 gives
   `_CALBNC` 3 ("ground level") and user 4 gives 6 ("trigger enable") [read]. The user-menu names are not
   confirmed [open].

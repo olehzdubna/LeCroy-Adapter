@@ -139,6 +139,16 @@ typedef void (*model_log_fn)(void *arg, const char *fmt, ...);
 #define   MAM_OA		0x09
 #define   MAM_TC		0x0f
 #define LC584_MAM_BLOCK		64u	/* samples of a channel per MAM block */
+/*
+ * Roll (9.3.0, docs/12 §11.21): SR bit 4 on every chip puts the MAMs in roll mode, SR bit 5 on the reference chip
+ * of a letter (channel D, path d) flags each new block in its ST bit 7 (and on the time-base interrupt). The
+ * samples of the block come out of the data ports, one read a sample, path a, b, c, d in turn. CS 0x01 acknowledges.
+ */
+#define LC584_MAM_DATA(ch, path)	(0x23030000u | (0x8000u >> (ch)) | (0x0800u >> (path)))
+#define   MAM_SR_ROLL		0x10
+#define   MAM_SR_ROLL_FLAG	0x20
+#define   MAM_ST_BLOCK		0x80	/* roll: a block waits */
+#define   MAM_ST_ACTIVE		0x40	/* the letter recording now */
 /* MNX427 min/max and format chips, one per channel (A = bit 15); several address bits = write to several */
 #define LC584_MNX(ch)		(0x23480000u | (0x8000u >> (ch)))
 #define LC584_MNX_ALL		0x2348f000u
@@ -154,11 +164,13 @@ typedef void (*model_log_fn)(void *arg, const char *fmt, ...);
 #define   MCG_ST		0x00	/* R */
 #define     MCG_ST_S2EDGE	0x10u	/* base period 250 ps instead of 500 ps */
 #define   MCG_CS		0x01
+#define     MCG_CS_ENMTB	0x08u	/* the MTB411's divider in the clock path, with MCG_FD_MTB */
 #define     MCG_CS_ENPHDET	0x04u
 #define   MCG_FD		0x02	/* divider code; 0xEE goes first whenever it is written */
 #define     MCG_FD_FIRST	0xeeu
 #define     MCG_FD_20		0x30u	/* base period x 20 */
 #define     MCG_FD_40		0x72u	/* base period x 40 */
+#define     MCG_FD_MTB		0x7du	/* base period x 100 x (the MTB411's FD + 1) */
 #define   MCG_MC		0x03	/* W: 0 = clear */
 /* MTB411(A) time base, same part as on the 93xx at another address and with normal read timing */
 #define LC584_MTB		0x23430000u
@@ -225,7 +237,8 @@ typedef void (*model_log_fn)(void *arg, const char *fmt, ...);
 #define LC584_SER_DAC_E		0x3441b800u
 #define   LDAC_GAIN(k)		(1u + 4u * ((k) & 1))
 #define   LDAC_OFFSET(k)	(2u + 4u * ((k) & 1))
-#define   LDAC_E_CALBNC		1u		/* CAL BNC amplitude, 0x2000 = 0 V */
+#define   LDAC_E_CALBNC		1u		/* CAL BNC amplitude: lc584_calbnc() */
+#define   LCB_CODE_ZERO		8191.8		/* its 0 V, from the line through 50 mV .. 1 V (docs/12 §11.14) */
 #define   LDAC_CODE_MAX		0x3fffu
 #define   LDAC_GAIN_NOM		0x1000u		/* 10 div/V nominal */
 #define   LDAC_OFFSET_NOM	0x1fffu		/* 0 V nominal */
@@ -246,6 +259,21 @@ typedef void (*model_log_fn)(void *arg, const char *fmt, ...);
 #define   CALOSC_BUZZER		0x04u
 #define   CALOSC_OSC		0x10u
 #define   CALOSC_BNC(n)		((uint8_t)((n) << 5))	/* CAL BNC: 0 square wave, 1 pulse, 2 trigger out, 3 ground */
+#define   CALOSC_BNC_MASK	0xe0u			/* 4 DC level, 5 test trigger, 6 trigger enable (ready) */
+/*
+ * The CAL BNC as the operator sets it (UTILITIES, CAL BNC Setup; docs/chips/lc584/calosc_beep.md §4.1): the signal
+ * selector above, its high level from DAC E output 1 (0 V at code 8191.8, 1.000 V at 0x3fff into 1 Mohm, half of it
+ * into 50 ohm) and its repetition from the MTB411's DV register. Pass/Fail has no output of its own here yet: it is
+ * the ground of Off.
+ */
+enum lc584_calbnc_mode {
+	LCB_CAL, LCB_OFF, LCB_PASSFAIL, LCB_TRIG_OUT, LCB_TRIG_RDY, LCB_DC, LCB_MODES
+};
+#define LCB_MV_MIN		50u
+#define LCB_MV_MAX		1000u
+#define LCB_FREQS		12		/* 500 Hz .. 2 MHz, 1-2-5 */
+#define LCB_HZ_DEFAULT		1000u
+#define LCB_MV_DEFAULT		1000u
 /*
  * Buffer memory (docs/04 §5): 16-bit words, ADC code in the high byte, 4 MB used per channel. PP1 = 1 and PP2 = 1
  * select it (BBB 2026-12-12). Each read returns the word of the previous access (the MTC428's read latch).
@@ -499,7 +527,7 @@ int m93xx_vcal_run(struct bus *bus, struct m93xx_regs *r, int ch, int range, uns
  * damaged image (r untouched).
  */
 #define M93_CAL_VERSION		1
-#define M93_CAL_IMAGE_MAX	1024
+#define M93_CAL_IMAGE_MAX	8192
 int m93xx_cal_pack(const struct m93xx_regs *r, uint8_t *buf, unsigned len);
 int m93xx_cal_unpack(struct m93xx_regs *r, const uint8_t *buf, unsigned len);
 
@@ -795,6 +823,25 @@ struct lc584_vcal {
 	bool valid;
 };
 
+/*
+ * VAR, any V/div from LC584_VDIV_MIN to LC584_VDIV_MAX (docs/12 §11.20): for each front end and gain step (x1, x2,
+ * x5) the hybrid's sensitivity against the gain code, as knots in rising code and sensitivity: the tuned codes of
+ * the V/div table and the calibration's sweeps between them (tools/lc584_proto/gaincal/vcal584.py, vvar584).
+ */
+#define LC584_VDIV_MIN		0.002
+#define LC584_VDIV_MAX		10.0
+#define LC584_VAR_KNOTS		24
+struct lc584_var {
+	float att[2];		/* the /10 and /100 factors: hybrid input volts per BNC volt, inverted */
+	uint8_t n[3];		/* knots of the x1, x2, x5 steps */
+	struct lc584_var_knot {
+		uint16_t code;
+		float ln_s;	/* ln of the sensitivity, counts per volt at the hybrid's input */
+		float zero;	/* offset DAC for 0 counts at 0 V */
+		float kappa;	/* counts per offset DAC step, over the sensitivity (negative) */
+	} k[3][LC584_VAR_KNOTS];
+};
+
 struct lc584_regs {
 	bool mtb_a;		/* MTB411A */
 	bool s2edge;		/* MCG426 base period 250 ps */
@@ -802,13 +849,19 @@ struct lc584_regs {
 	uint8_t mam_st;		/* MAM D/d chip a +8 as found (bit 3: 256K part) */
 	uint32_t fe[4];		/* front-end frames as written */
 	uint8_t calosc;		/* calibrator latch as written */
+	struct lc584_calbnc {	/* the CAL BNC as lc584_calbnc() set it */
+		uint8_t mode;	/* enum lc584_calbnc_mode */
+		bool pulse;	/* LCB_CAL: the 25 ns pulse, else the square wave */
+		uint32_t hz;
+		uint16_t mv;
+	} calbnc;
 	/* the armed acquisition, in MAM blocks except n and delay */
 	uint32_t n;		/* samples per channel */
 	uint32_t delay;		/* samples from the start of the record to the trigger point */
 	uint16_t seglen;	/* ring the MAMs record into */
 	uint16_t pre, post;
-	/* time base: the MCG426 divider; 0 = LC584_SAMPLE_PS (lc584_rate_set) */
-	uint8_t div_n;
+	/* time base: the divider n of the sample period T0 x n (lc584_rate_set); 0 = LC584_SAMPLE_PS */
+	uint32_t div_n;
 	/* by front-end frame (= BNC - 1), as lc584_vert_set() left them; range 0 = not set */
 	uint8_t range[4];
 	bool ac[4];
@@ -820,6 +873,9 @@ struct lc584_regs {
 		uint16_t gain[4], offset[4];	/* ADC a..d */
 		bool valid;
 	} trim[4];
+	struct lc584_var var[4];
+	/* by front-end frame: the V/div set (lc584_vert_set, lc584_vert_var), 0 = not set */
+	float vdiv[4];
 };
 
 struct lc584_acq_info {
@@ -833,7 +889,8 @@ struct lc584_acq_info {
 /*
  * Power-on set-up: MTC428, buffer-memory test, MNX427, MAM424 presence and the write-all address, MCG426, MTB411,
  * HSY and digitizerInSel for 4 channels, then the digitizer trims at mid-scale, the front-end DACs at their nominal
- * codes, the calibrator off, every front end at LFE_NORMAL and the time base at LC584_SAMPLE_PS. Nothing is
+ * codes, the calibrator off, the CAL BNC at its default (a 1 kHz square wave of 1 V), every front end at
+ * LFE_NORMAL and the time base at LC584_SAMPLE_PS. Nothing is
  * armed. The front-end frames are written as after _RESET, without the clamp sequence: a front end left in the
  * calibration position goes back with lc584_fe_set() first. delay is used for the MNX427 reset. 0, -ENODEV (no
  * LC584 board) or -EIO (a step failed; the log says which).
@@ -856,6 +913,14 @@ int lc584_di_delay(struct bus *bus, int ch, int adc, uint8_t val);
 /* the calibrator latch. -EINVAL with CALOSC_POWERSD, -EIO. */
 int lc584_calosc(struct bus *bus, struct lc584_regs *r, uint8_t val);
 /*
+ * The CAL BNC: mode (enum lc584_calbnc_mode), the pulse or the square wave for LCB_CAL, hz one of
+ * lc584_calbnc_hz[] and mv LCB_MV_MIN..LCB_MV_MAX (the high level in every mode, the level of LCB_DC). The other
+ * latch bits stay. 0, -EINVAL or -EIO.
+ */
+int lc584_calbnc(struct bus *bus, struct lc584_regs *r, int mode, bool pulse, uint32_t hz, unsigned mv);
+extern const uint32_t lc584_calbnc_hz[LCB_FREQS];
+extern const char *const lc584_calbnc_names[LCB_MODES];	/* "cal", "off", "passfail", "trigout", "trigrdy", "dc" */
+/*
  * Tuning word of the DDS for hz, as 9.3.0 rounds it, and the load: two short frames that put the AD9850 in serial
  * mode with a clear control byte, then the word, bit 0 first. Lost unless CALOSC_OSC is set: lc584_cal().
  */
@@ -868,14 +933,16 @@ void lc584_nco_load(struct bus *bus, uint32_t word);
 int lc584_cal(struct bus *bus, struct lc584_regs *r, uint32_t hz, m93xx_delay_fn delay, void *darg);
 
 /*
- * Sample period T0 x n (T0 = 250 ps, or 500 ps without S2EDGE) for the next lc584_acq_arm(). Only the dividers
- * measured on the instrument with ENPP 0 (docs/chips/lc584/mcg426.md §3.4): 2, 4, 5, 8, 10, 20, 40; -EINVAL else.
- * lc584_rate_best() is the divider of the longest of those periods that divides ps (ps a multiple of T0 / 2 at
- * least), or 0. lc584_period_ps() is the period that will be used.
+ * Sample period T0 x n (T0 = 250 ps, or 500 ps without S2EDGE) for the next lc584_acq_arm(): the MCG426 dividers
+ * measured on the instrument with ENPP 0 (docs/chips/lc584/mcg426.md §3.4) 2, 4, 5, 8, 10, 20, 40; 80 and 160 of
+ * 9.3.0's table; and every multiple of 100 from 200 on, through the MTB411 divider (MCG code 0x7D, MTB411 FD =
+ * n / 100 - 1, docs/04 §3.1). -EINVAL else.
+ * lc584_rate_best() is the divider of the longest of those periods, up to max_ps, that divides ps; 0 if there is
+ * none. lc584_period_ps() is the period that will be used.
  */
-int lc584_rate_set(struct lc584_regs *r, unsigned n);
-unsigned lc584_rate_best(const struct lc584_regs *r, uint32_t ps);
-uint32_t lc584_period_ps(const struct lc584_regs *r);
+int lc584_rate_set(struct lc584_regs *r, uint32_t n);
+uint32_t lc584_rate_best(const struct lc584_regs *r, uint64_t ps, uint64_t max_ps);
+uint64_t lc584_period_ps(const struct lc584_regs *r);
 
 /*
  * Front end k (BNC k + 1) to a calibrated range (M93_RANGE_MIN..MAX), 1 Mohm DC or AC, the ground level
@@ -888,10 +955,28 @@ int lc584_vert_set(struct bus *bus, struct lc584_regs *r, int k, int range, bool
 uint32_t lc584_fe_word(int k, int range, bool ac, uint32_t bwl);
 
 /*
+ * VAR: input k (BNC k + 1) to any V/div from LC584_VDIV_MIN to LC584_VDIV_MAX, otherwise as lc584_vert_set(). A
+ * value of the V/div table (2 mV .. 5 V, 1-2-5) takes its tuned entry; any other the attenuator and gain step of
+ * the table's setting at or below it (lc584_fe_word, 10 V: /100) and the gain code from r->var, whose sensitivity
+ * is 32 counts per division times the attenuator factor (a monotone cubic of its logarithm between the knots).
+ * lc584_var_point() is that set-up alone: the range of the path (M93_RANGE_MIN.., 10 V = M93_RANGE_MAX + 1) and
+ * the entry. 0, -EINVAL, -ENODATA (no VAR data, or the value outside the knots), or -EIO.
+ */
+int lc584_var_point(const struct lc584_regs *r, int k, double vdiv, int *range, struct lc584_vcal *out);
+int lc584_vert_var(struct bus *bus, struct lc584_regs *r, int k, double vdiv, bool ac, float offset_div, uint32_t bwl,
+    m93xx_delay_fn delay, void *darg);
+/*
+ * The VAR data of input k: lc584_var_att() sets the attenuator factors and drops the knots, lc584_var_add() adds a
+ * knot to gain step 1, 2 or 5 (code and sensitivity above the last one's). 0, -EINVAL or -ENOSPC.
+ */
+int lc584_var_att(struct lc584_regs *r, int k, double a10, double a100);
+int lc584_var_add(struct lc584_regs *r, int k, int step, unsigned code, double s, double zero, double kappa);
+
+/*
  * r->vcal and r->trim as a file image: "L584", version, size, the arrays, a 32-bit sum (as m93xx_cal_pack()).
  * Unpack also takes version 1 (the table alone, every trim invalid).
  */
-#define LC584_CAL_VERSION	2
+#define LC584_CAL_VERSION	3		/* 1: the table; 2: and the trims; 3: and VAR */
 int lc584_cal_pack(const struct lc584_regs *r, uint8_t *buf, unsigned len);
 int lc584_cal_unpack(struct lc584_regs *r, const uint8_t *buf, unsigned len);
 /* the valid r->trim entries to their digitizers (lc584_init leaves the trims mid-scale). 0 or -EINVAL. */
@@ -901,6 +986,17 @@ int lc584_trims_apply(struct bus *bus, const struct lc584_regs *r);
 int lc584_acq_arm(struct bus *bus, struct lc584_regs *r, uint32_t n);
 /* Stop the clock generator and read the stop block. 0, -EIO, or -ERANGE (stop block outside the ring). */
 int lc584_acq_stop(struct bus *bus, struct lc584_regs *r, struct lc584_acq_info *ai);
+/*
+ * Roll, after lc584_acq_arm (docs/12 §11.21): on for both letters, off again before or after lc584_acq_stop.
+ * lc584_roll_st reads a letter's reference chip status; lc584_roll_ack acknowledges a block given that status.
+ * lc584_roll_read reads n samples of a channel from its data ports, path a, b, c, d in turn, each as one word
+ * access or (bytes) as two byte reads, high byte first.
+ */
+int lc584_roll_on(struct bus *bus);
+int lc584_roll_off(struct bus *bus);
+int lc584_roll_st(struct bus *bus, unsigned chip, uint8_t *st);
+int lc584_roll_ack(struct bus *bus, unsigned chip, uint8_t st);
+int lc584_roll_read(struct bus *bus, int ch, uint16_t *buf, unsigned n, bool bytes);
 /*
  * Move the n samples that end just before the stop block into each channel's buffer memory from word 0, oldest
  * first, and read the MNX427 minima and maxima. 0, -EIO or -ETIMEDOUT (MTC428 stays busy).

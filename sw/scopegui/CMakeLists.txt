@@ -1,7 +1,7 @@
 # The scope's screen on the J721E host (BeagleBone AI-64), docs/20 §7: an LC-series style display in Qt6, driven by
 # the front panel's keys and knobs from the adapter's panel port over the USB link, with the LC584's frames from its
 # wave port. The settings, time base and frame requests are the portable ui core (sw/ui); the menus and the drawing
-# are here, the adapter link is the panel mock-up's (sw/scopepanel/link.cpp). The screen is a QOpenGLWindow,
+# are here, the adapter link is the panel mock-up's (sw/scopepanel/link.cpp), the traces A-D are sw/math. The screen is a QOpenGLWindow,
 # so the drawing runs on the GPU (OpenGL ES on the AI-64).
 #   cmake -S sw/scopegui -B sw/scopegui/build && cmake --build sw/scopegui/build
 #   sw/scopegui/build/scopegui --help
@@ -18,11 +18,13 @@ find_package(Qt6 REQUIRED COMPONENTS Gui OpenGL Network)
 
 set(UI ${CMAKE_CURRENT_SOURCE_DIR}/../ui)
 set(PANEL ${CMAKE_CURRENT_SOURCE_DIR}/../panel)
+set(MATH ${CMAKE_CURRENT_SOURCE_DIR}/../math)
 add_executable(scopegui
 	main.cpp scope.cpp scope.h lcscreen.cpp lcscreen.h panellink.cpp panellink.h
 	${CMAKE_CURRENT_SOURCE_DIR}/../scopepanel/link.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../scopepanel/link.h
-	${UI}/ui.c ${UI}/ui_draw.c ${UI}/font_8x16.c ${UI}/font_6x12.c ${UI}/wave_sim.c ${PANEL}/fp_map.c)
-target_include_directories(scopegui PRIVATE ${UI} ${PANEL})
+	${UI}/ui.c ${UI}/ui_draw.c ${UI}/font_8x16.c ${UI}/font_6x12.c ${UI}/wave_sim.c ${PANEL}/fp_map.c
+	${MATH}/fft.c ${MATH}/wmath.c ${MATH}/demod.c)
+target_include_directories(scopegui PRIVATE ${UI} ${PANEL} ${MATH})
 target_compile_options(scopegui PRIVATE -Wall -Wextra)
 target_link_libraries(scopegui PRIVATE Qt6::Gui Qt6::OpenGL Qt6::Network m)
 install(TARGETS scopegui RUNTIME DESTINATION bin)

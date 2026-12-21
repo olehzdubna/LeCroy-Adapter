@@ -38,11 +38,12 @@ are little-endian and naturally aligned; the structs have no padding (checked wi
 |---|---|---|
 | 0 | `magic` u32 | `"LCWR"` 0x5257434C |
 | 4 | `version` u16 | 1 |
-| 6 | `flags` u16 | bit 0 AUTO: untriggered frame after the timeout; bit 1 FORCE: untriggered at once |
+| 6 | `flags` u16 | bit 0 AUTO: untriggered frame after the timeout; bit 1 FORCE: untriggered at once; bit 2 ROLL (below) |
 | 8 | `timeout_ms` u16 | trigger wait, 1..60000 |
-| 10 | `points` u16 | per channel, 16..4096, ≤ the record; 0 = 1024 |
+| 10 | `points` u16 | per channel, 16..4096 (up to 65535 when `ch_mask` has one channel: full-rate records, docs/23), ≤ the record; 0 = 1024 |
 | 12 | `ch_mask` u8 | bit 0 = ch1 |
 | 13 | `trig_pct` u8 | trigger position in the record, % from the start; 0 = 50 |
+| 14 | `roll_pos` u16 | ROLL: the low 16 bits of the next point wanted (`roll_first` + `points` of the last reply) |
 
 **Frame: `struct wave_hdr` (128 bytes), then for each channel in `ch_mask` (ch1 first) `points` int8 samples.**
 
@@ -51,15 +52,24 @@ are little-endian and naturally aligned; the structs have no padding (checked wi
 | 0 | `magic` u32 | `"LCWF"` 0x4657434C |
 | 4 | `version`, `hdr_bytes` u16 | 1, 128 |
 | 8 | `seq` u32 | frame number per connection |
-| 12 | `status` u16 | 1 TRIGGERED, 2 AUTO (untriggered), 4 TIMEOUT (no data), 8 ERROR (no data), 16 RETRY (no data: another acquisition, or a new record or time base, came in between; ask again) |
+| 12 | `status` u16 | 1 TRIGGERED, 2 AUTO (untriggered), 4 TIMEOUT (no data), 8 ERROR (no data), 16 RETRY (no data: another acquisition, or a new record or time base, came in between; ask again), 32 ROLL (new points), 64 ROLL_START (started again) |
 | 14 | `points` u16 | per channel |
 | 16 | `ch_mask`, `bits`, `trig_src`, `trig_slope` u8 | channels sent, 8, 0 none / 1..4 / 5 EXT, 0 rising / 1 falling |
 | 20 | `decim` u32 | record samples per point |
 | 24 | `rec_points` u32 | record length |
+| 28 | `roll_first` u32 | ROLL: the number of the first point (the adapter counts the points of a roll) |
 | 32 | `sample_ns` f64 | record sample period |
 | 40 | `trig_pos` f32 | trigger in points from the first point, fractional (the TDC, docs/19 §2.26) |
 | 44 | `trig_level_div` f32 | the level in divisions on the source's trace, NaN if unknown |
 | 48 | `time_us` u64 | adapter uptime at the end |
+
+**Roll (LC584, docs/12 §11.21–11.22).** A request with ROLL keeps the acquisition running on the adapter: a task
+takes the MAM424 blocks every 1 ms tick and keeps every `decim`-th sample (`decim` = record / `points`, as for a
+frame). The reply carries the points after `roll_pos` (at most `points`, the newest when more came in; maybe 0),
+the first numbered `roll_first`, and waits up to `timeout_ms` (200 at most) for one. The first request, a new time
+base or a new `points` starts again (ROLL_START). A frame request, `lc584 init` or 1.5 s without a roll request
+stop it. From 50 µs a sample (a block every 3.2 ms); `roll584` without arguments shows the points, blocks and
+blocks lost (a V/div change that switches relays holds the bus about 12 ms).
 | 64 | `ch[4]` 16 bytes each | `volts_per_div` f32, `offset_div` f32 (the ground level), `counts_per_div` f32 (25 on the 93xx, 32 on the LC584), `coupling` u8 (DC1M, AC1M, GND, DC50), `bwl` u8 (full, 200 MHz, 25 MHz), `range` u8 (model index), `flags` u8 (1 = set by `vert`) |
 
 A sample `c` is at `c / counts_per_div` divisions from the screen centre: the offset is analog, so it is already in
@@ -125,8 +135,8 @@ docs/12 §11.18):**
 
   | Command | What |
   |---|---|
-  | `tb584 <sample ns> <points>` | the MCG426 divider of the longest measured sample period that divides the one asked for (2 GS/s, 1 GS/s, 800, 500, 400, 200 and 100 MS/s; `lc584_rate_best()`), and a record of `points` samples of the period asked for. So 20 ns is every second sample at 100 MS/s. At most 98,976 samples of the hardware rate: slower than about 50 µs/div the trace is shorter than the screen until the MTB411 divider (§6 item 6) is in. |
-  | `vert <1..4\|all> <range> [dc\|ac] [offset div] [full\|200m\|25m]` | the front end from the gain calibration's table (`lc584_vert_set()`): attenuator /1 below 100 mV, /10 below 1 V, else /100; gain stage ×5 at 2 mV, ×2 at 5 mV; the gain DAC's code; the offset DAC's code for 0 V plus the offset in divisions. 32 counts per division. No GND and no 50 Ω yet (50 Ω needs the overload watch). |
+  | `tb584 <sample ns> <points>` | the hardware's sample period: the longest of the LC584's periods that divides the one asked for (`lc584_rate_best()`) and is no longer than 10 ns, or than a record of 10,000 samples allows if that is longer. The periods: the MCG426's own dividers (2 GS/s down to 25 MS/s) and, from 50 ns on, the MTB411's divider behind the MCG426's ÷100 (docs/12 §11.19). At 100 points a division 100 MS/s up to 10 µs/div, then 50 MS/s at 20 µs/div, 20 MS/s at 50 µs/div, 1 MS/s at 1 ms/div, as on an LC584 set to a 10 k record. The record is `points` samples of the period asked for, so every decim-th sample of the hardware's. At most 1 ms a point (100 ms/div). |
+  | `vert <1..4\|all> <V/div> [dc\|ac] [offset div] [full\|200m\|25m]` | the front end from the gain calibration's table (`lc584_vert_set()`) for 1-2-5 values from 2 mV to 5 V: attenuator /1 below 100 mV, /10 below 1 V, else /100; gain stage ×5 at 2 mV, ×2 at 5 mV; the gain DAC's code; the offset DAC's code for 0 V plus the offset in divisions. 32 counts per division. Any other value from 2 mV to 10 V (`0.62`, `620m`, `10`) through VAR (`lc584_vert_var()`, docs/12 §11.20): the path of the 1-2-5 setting at or below it and the gain code from the VAR data (`vvar584`). No GND and no 50 Ω yet (50 Ω needs the overload watch). |
   | `trig584 <1..4> <pos\|neg> <level div>` | the software trigger's source, slope and level |
   | `vcal584 <1..4> <range> <gain> <zero> <codes per div>` | one entry of the V/div table; `tools/lc584_proto/gaincal/vcal584.py HOST` sends all 44 from `cal_frame0..3.json`, and the ADC trims each input was calibrated with (`lc584 trim`), then `cal save` (`/sd/cal584.bin`, loaded by `lc584 init`, which also sets those trims again; a file from before the trims still loads, with the trims at mid-scale). The calibration has no zero code for 2 mV (and 5 mV on input 4); those entries take it from the next range up on the same attenuator, with the slope scaled by the V/div. |
 
@@ -158,9 +168,10 @@ docs/12 §11.18):**
   | TIMEBASE SETUP | sample period, record, trigger position 50 % |
   | AUTO / NORM / SNGL / STOP | trigger modes; SINGLE stops after one triggered frame |
   | MENU 1..7, RETURN | soft keys, close the menu |
-  | VOLTS/DIV | 2 mV … 5 V/div (clockwise = more sensitive) |
+  | VOLTS/DIV | 2 mV … 5 V/div (LC584: 10 V/div; clockwise = more sensitive); with VAR on about 2 % a click (1.00, 1.02 … 1.98, 2.00, 2.05 … 4.95, 5.0, 5.1 … 9.9 a decade) |
+  | VAR | the active channel's VOLTS/DIV in fine steps from its 1-2-5 value, or back to the nearest 1-2-5 value (LC584 only; the channel menu's V/div box says "V/div VAR", its button does the same) |
   | OFFSET | 0.04 div (1 count) per step |
-  | TIME/DIV | the 1-2-5 steps (clockwise = faster) |
+  | TIME/DIV | the 1-2-5 steps (clockwise = faster); on the LC584 roll from 100 ms/div (to 10 s/div): the newest point at the right edge, the trace growing from there, "ROLL" in the status; STOP holds it |
   | DELAY | trigger position, 1 % per step |
   | LEVEL | 0.04 div per step |
 
@@ -250,10 +261,14 @@ scope stop
 
 ## 6. Open
 
-1. **Tuning on the adapter:** knob steps and directions as they feel on the panel, the menu box positions,
+1. **Tuning on the adapter:** knob directions as they feel on the panel (the steps: four counts each, as 9.3.0,
+   docs/16 §2.7), the menu box positions,
    start at boot. The turned copy could be faster (32-bit stores).
-2. **Roll mode for slow time bases.** At 1 s/div a frame takes 10–20 s (fill plus record).
-3. Zoom, math, cursors and measurements, persistence, the menu knobs, VAR (fine gain), AUTO SETUP.
+2. **Roll mode for slow time bases:** in on the LC584 (docs/12 §11.22): free-running, the trigger not used yet
+   (NORMAL and SINGLE roll as AUTO). A roll that stops on a trigger (the operator's manual's NORMAL roll) needs
+   the hardware trigger.
+3. Cursors and measurements, persistence, AUTO SETUP (VAR: docs/12 §11.20). (Zoom and math on the AI-64 screen:
+   docs/22.)
 4. **Faster than 4 ns per sample** (combined channels, docs/19 §3 item 2).
 5. **The AI-64 screen (§7):** the iPad 3 panel. (The 9304 item is done: `wave_frame()` serves it since c799940.)
 6. **The LC584 on the wave port:** the hardware trigger (then the software search goes); slow time bases through
@@ -276,7 +291,7 @@ DisplayPort for now; the iPad 3 panel later.
 - **Panel port (`sw/net/panelport.c`, TCP 5002, firmware):** the panel's messages as text lines, one client at a
   time (protocol in `net/net.h`):
   - `LCPANEL 1 <model> <version>` once the panel answers: the model picks the key map (`lc584`, `937x`, `9304`);
-  - `B <code> <1|0>` key pressed / released, `K <knob> <delta>` knob turned, `H` / `A` heartbeat and alive, `U`
+  - `B <code> <1|0>` key pressed / released, `K <knob> <delta>` knob turned (the raw counts; the screens make steps of them, `fp_knob_steps()`), `H` / `A` heartbeat and alive, `U`
     unknown messages, `W <text>` not ready;
   - the client may send `restart`.
   - It polls every 40 ms like `fp watch`: the panel's watchdog counts polls (166 without a heartbeat restart it).
@@ -292,8 +307,13 @@ DisplayPort for now; the iPad 3 panel later.
     `sw/scopepanel/link.cpp`, reconnecting every 2 s), else from the simulator (`wave_sim.c`; `--sim` keeps it).
     The links use TCP keepalive (2 s idle, 3 probes 1 s apart), and a frame that does not come within its trigger
     wait plus 3 s drops the link: after a BBB reboot the old connections never get a close, and the app would
-    wait for ever.
-    The settings go to the command port as `vert`, `tb584` and `trig584` (§2, LC584), the simulator gets them too.
+    wait for ever. Both link classes (`ScopeLink`, `PanelLink`) cut their sockets' signals in their destructors: a
+    socket destroyed while connected emits `disconnected`, and the handlers ran on members already destroyed (the
+    panel link restarted its freed retry timer, which glibc reported at exit as "malloc(): unaligned fastbin chunk
+    detected"; found 2026-12-20 with an AddressSanitizer build on the PC, connected to the adapter through an SSH
+    tunnel to the AI-64).
+    The settings go to the command port as `vert`, `tb584`, `trig584` and `calbnc` (§2, LC584; docs/22 §4), the
+    simulator gets them too.
     On a new connection the app sends every setting; it sends them again when a frame shows a channel without
     `WAVE_CH_SET` (after `lc584 init`), at most every 3 s. A command that fails shows on the message line. The line
     above the grid names the frame source ("simulated signals" or the adapter's address) and the panel link.
@@ -318,8 +338,10 @@ DisplayPort for now; the iPad 3 panel later.
   | TRIGGER SETUP | type Edge, trigger on 1–4, coupling DC/AC/LFREJ/HFREJ/HF, slope Pos/Neg | level (key: zero) | mode Auto/Norm/Single/Stop |
   | TIMEBASE SETUP | sampling Real Time, record, sample rate, CENTER TRIGGER | pre-trigger % | time/div |
   | DISPLAY | dot join, trace labels | grid intensity | |
+  | MATH SETUP, UTILITIES | the traces A–D and the CAL BNC: docs/22 §3; MATH SETUP, DEMODULATION: docs/23 §4 | | |
 
-  RETURN closes the menus. Keys without a function yet show "not available yet" on the message line.
+  RETURN goes up one level or closes the menus. Keys without a function yet show "not available yet" on the
+  message line.
 - **Menu knobs:** the upper one works the menu beside MENU 6, the lower one the menu beside MENU 7; lines on the
   LC panel join each knob to its key (the operator's manual's front panel drawing).
 - **Key map:** `fp_map_lc584` (`sw/panel/fp_map.c`), measured 2026-12-20: every key pressed and every knob turned
@@ -332,15 +354,16 @@ DisplayPort for now; the iPad 3 panel later.
   TI's Edge AI demo. The image leaves the demo (`edgeai-init`) and Weston (`emptty`) installed but disabled, since
   eglfs needs the display to itself (`sw/ai64/README.md`, "The scope screen").
 - **Keyboard** (bench, desktop): F1–F7 MENU 1–7, Esc RETURN, 1–4 CHANNEL, T / B / D trigger / timebase / display
-  setup, Q/W and A/S the menu knobs, arrows TIME/DIV and VOLTS/DIV, PgUp/PgDn OFFSET, +/− LEVEL, Space STOP/AUTO,
-  N NORM, G SNGL, F FIND, Ctrl+X quit.
+  setup, Q/W and A/S the menu knobs, arrows TIME/DIV and VOLTS/DIV, V VAR, PgUp/PgDn OFFSET, +/− LEVEL, Space
+  STOP/AUTO, N NORM, G SNGL, F FIND, Ctrl+X quit; the math and zoom keys in docs/22 §3.
 - **Build:**
   - on a desktop: `cmake -S sw/scopegui -B sw/scopegui/build && cmake --build sw/scopegui/build`;
   - for the AI-64: the recipe `lc-scopegui` in `sw/ai64/meta-lc-adapter`. The image's Qt is cross-built and has
     no moc on the board, so the app cannot be built there.
   - `scopegui --help` lists the options (`--adapter`, `--no-panel`, `--sim`, `--window`, and `--events` / `--shot` for
-    scripted screenshots). The screen is an OpenGL window, so the screenshots need a platform with OpenGL (eglfs,
-    xcb), not `offscreen`.
+    scripted screenshots). The screen is an OpenGL window, so the screenshots need a platform with OpenGL: eglfs,
+    xcb, or `offscreen` where Qt's offscreen platform has it (Mesa on a PC: `QT_QPA_PLATFORM=offscreen scopegui
+    --sim --no-panel --events "MATH SETUP;MENU 1" --shot a.png`).
 - **CPU load on the AI-64** (1920 × 1080, 50 frames/s, measured with `top` and `perf`, 2026-12-20):
   - First version, a `QWidget`: about 112 % (1.1 of the two A72 cores). The app's own code, the signal simulator
     and the ui core included, was under 1 % of the samples. Qt's software painter took 44 % (mostly scan-converting

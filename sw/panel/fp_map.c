@@ -93,6 +93,35 @@ const char *fp_map_button(const struct fp_map *m, uint8_t code)
 	return code < 64 ? m->button[code] : NULL;
 }
 
+#define FP_COUNTS	4				/* a step */
+#define FP_DETENT_KNOBS	(1u << 4 | 1u << 7 | 1u << 13 | 1u << 16)
+
+int fp_knob_steps(struct fp_knob_acc *a, uint8_t code, int delta)
+{
+	int v, n;
+
+	if (code >= FP_KNOBS || delta == 0)
+		return 0;
+	if (!(FP_DETENT_KNOBS & (1u << code))) {
+		v = a->rest[code] + delta;
+		n = v / FP_COUNTS;			/* toward zero */
+		a->rest[code] = (int16_t)(v - n * FP_COUNTS);
+		return n;
+	}
+	if (delta > 0 && a->dir[code] < 0)
+		a->rest[code]++;
+	else if (delta < 0 && a->dir[code] > 0)
+		a->rest[code]--;
+	a->dir[code] = delta > 0 ? 1 : -1;
+	v = a->rest[code] + delta;
+	n = v > 0 ? (v + 2) / FP_COUNTS : (v - 1) / FP_COUNTS;
+	v -= n * FP_COUNTS;
+	if (n != 0)
+		v = v > 1 ? 1 : v < -1 ? -1 : v;
+	a->rest[code] = (int16_t)v;
+	return n;
+}
+
 const char *fp_map_knob(const struct fp_map *m, uint8_t code)
 {
 	return code < 20 ? m->knob[code] : NULL;

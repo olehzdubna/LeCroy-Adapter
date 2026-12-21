@@ -9,7 +9,7 @@ import struct
 import time
 
 PORT = 5001
-REQ = struct.Struct('<IHHHHBB2x')                        # 16 bytes
+REQ = struct.Struct('<IHHHHBBH')                         # 16 bytes
 HDR = struct.Struct('<IHHIHHBBBBIIIdffQ8x')              # 64 bytes, then 4 x wave_ch
 CH = struct.Struct('<fffBBBB')                           # 16 bytes
 REQ_MAGIC, HDR_MAGIC, VERSION = 0x5257434c, 0x4657434c, 1
@@ -28,12 +28,13 @@ def recv_all(s, n):
     return bytes(b)
 
 
-def frame(s, points=1024, mask=0xf, timeout_ms=200, flags=1, pct=50):
-    s.sendall(REQ.pack(REQ_MAGIC, VERSION, flags, timeout_ms, points, mask, pct))
+def frame(s, points=1024, mask=0xf, timeout_ms=200, flags=1, pct=50, roll_pos=0):
+    """one request (flags 1 AUTO, 2 FORCE, 4 ROLL: the points after roll_pos, wave_proto.h)"""
+    s.sendall(REQ.pack(REQ_MAGIC, VERSION, flags, timeout_ms, points, mask, pct, roll_pos & 0xffff))
     raw = recv_all(s, 128)
     f = HDR.unpack_from(raw)
     h = dict(zip(('magic', 'version', 'hdr_bytes', 'seq', 'status', 'points', 'ch_mask', 'bits', 'trig_src',
-                  'trig_slope', 'decim', 'rec_points', 'reserved0', 'sample_ns', 'trig_pos', 'trig_level_div',
+                  'trig_slope', 'decim', 'rec_points', 'roll_first', 'sample_ns', 'trig_pos', 'trig_level_div',
                   'time_us'), f))
     if h['magic'] != HDR_MAGIC:
         raise ValueError('bad magic %08x' % h['magic'])

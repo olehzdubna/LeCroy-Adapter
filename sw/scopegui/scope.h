@@ -1,6 +1,6 @@
 // The scope behind the screen: the portable ui core (sw/ui/ui.c) for the settings, time base and frame requests, the
-// LC-series menus on the MENU keys, the frame source, and the panel's codes turned into key names
-// (sw/panel/fp_map.c). The frames come from the adapter's wave port while it is connected (the settings go to its
+// waveform math for the traces A-D (sw/math, docs/22), the LC-series menus on the MENU keys, the frame source, and
+// the panel's codes turned into key names (sw/panel/fp_map.c). The frames come from the adapter's wave port while it is connected (the settings go to its
 // command port as the LC584's shell commands), else from the simulator.
 #pragma once
 
@@ -9,15 +9,19 @@
 #include <QString>
 #include <QStringList>
 #include <QTimer>
+#include <deque>
 #include <functional>
+#include <memory>
 #include <vector>
 
 #include "../scopepanel/link.h"
 
 extern "C" {
+#include "demod.h"
 #include "fp_map.h"
 #include "ui.h"
 #include "wave_sim.h"
+#include "wmath.h"
 }
 
 #define LC_SLOTS	7	// the MENU 1..7 keys beside the screen
@@ -41,6 +45,24 @@ struct LcGroup {
 	LcMenu slot[LC_SLOTS];
 };
 
+// How a trace A-D is shown: its vertical scale and the position of its zero, and the horizontal zoom (a 1-2-5 step
+// from the source's own scale) and position of the zoom window's centre, in the source's divisions.
+struct TraceView {
+	double ydiv = 1;		// units/div
+	double ypos = 0;		// the zero level, divisions above the centre
+	int xzoom = 0;			// 0: x1, 1: x2, 2: x5, 3: x10 ...
+	double xoff = 0;		// the window's centre, source divisions from the screen's centre
+	bool fit = true;		// scale it from the next result
+};
+
+// The CAL BNC as UTILITIES, CAL BNC Setup sets it (the adapter's calbnc command)
+struct CalBnc {
+	int mode = 0;			// enum lc584_calbnc_mode: CAL signal, Off, Pass/Fail, Trigger Out, Trigger Rdy, DC
+	bool pulse = false;
+	int freq = 1;			// index of kCalHz: 1 kHz
+	int mv = 1000;
+};
+
 class Scope : public QObject {
 	Q_OBJECT
 public:
@@ -62,6 +84,27 @@ public:
 	bool traceLabels = true;
 	int gridPct = 60;
 
+	// the traces A-D: definitions, results, which are on, and how they are shown
+	const struct wm_engine &math() const { return wm; }
+	const TraceView &view(int k) const { return views[k]; }
+	int selectedTrace() const { return selTrace; }
+	// the horizontal axis of trace k: the value at the left grid edge and the units/div (s or Hz)
+	void traceAxis(int k, double *left, double *xdiv) const;
+	const CalBnc &calBnc() const { return cal; }
+
+	// Demodulation (MATH SETUP, DEMODULATION; sw/math/demod.c, docs/23): full-rate records of the source channel
+	// at the sample rate the setup needs, the symbols of each, the last few kept for the screen
+	bool demodOn() const { return dmOn; }
+	const struct dm_setup &demodSetup() const { return dms; }
+	int demodSource() const { return dmSrc; }
+	const struct dm_result &demodResult() const { return *dmRes; }
+	const std::deque<std::vector<float>> &demodTrail() const { return dmTrail; }	// i, q pairs; oldest first
+	double demodRate() const { return dmPeriod > 0 ? 1 / dmPeriod : 0; }
+	double demodMs() const { return dmMs; }
+	unsigned demodClipped() const { return dmClip; }
+	unsigned demodCaptures() const { return dmFrames; }
+	QString demodNote() const { return dmNote; }	// why there is no result, "" when there is one
+
 public slots:
 	void key(const QString &name);
 	void knob(const QString &name, int delta);
@@ -74,7 +117,7 @@ signals:
 	void changed();
 
 private:
-	enum Group { G_NONE, G_CHANNEL, G_TRIGGER, G_TIMEBASE, G_DISPLAY };
+	enum Group { G_NONE, G_CHANNEL, G_TRIGGER, G_TIMEBASE, G_DISPLAY, G_MATH, G_REDEFINE, G_UTIL, G_CALBNC, G_DEMOD };
 	void tick();
 	void notice(const QString &s);
 	static void hostVert(void *ctx, int ch, const struct ui_channel *c);
@@ -88,12 +131,30 @@ private:
 	void triggerMenus(LcGroup &g);
 	void timebaseMenus(LcGroup &g);
 	void displayMenus(LcGroup &g);
+	void mathMenus(LcGroup &g);
+	void redefineMenus(LcGroup &g);
+	void utilMenus(LcGroup &g);
+	void calbncMenus(LcGroup &g);
+	void demodMenus(LcGroup &g);
+	void setDemod(bool on);
+	void demodChanged();
+	bool nextRequest(struct wave_req *req);
+	bool demodRequest(struct wave_req *req);
+	void demodFrame(const struct wave_hdr *h, const int8_t *data);
+	void applyAll();
+	void sendCalBnc();
+	void runMath();
+	void fitTrace(int k);
+	void redefine(const struct wm_def &d, bool refit);
+	void traceKey(const QString &name);
+	void zoomKnob(const QString &name, int delta);
 
 	struct ui *u;
 	struct wave_sim *sim;
 	QTimer timer;
 	Group grp = G_NONE;
 	const struct fp_map *map;
+	struct fp_knob_acc knobAcc = {};	// the panel's counts not yet a step
 	QString mapName, link, msg;
 	ScopeLink wl;
 	QTimer reconnect;
@@ -103,6 +164,25 @@ private:
 	QElapsedTimer msgAge, fpsClock, reapplied, reqAge;
 	uint32_t seq = 0, fpsFrames = 0;
 	std::vector<uint8_t> frame;
+	struct wm_engine wm;
+	std::vector<float> volts[WM_CHANNELS];	// the channels in volts, for the math
+	struct ui_settings mathSettings;	// the settings the accumulations were made with
+	TraceView views[WM_TRACES];
+	int selTrace = 0;			// the trace the zoom knobs and RESET work on
+	int redefK = 0;				// the trace REDEFINE is open for
+	CalBnc cal;
+	bool dmOn = false;
+	int dmSrc = 2;				// channel 3: the simulator's modulated carrier
+	struct dm_setup dms = { DM_QPSK, 10e6, 1e6, 0.35, true, true };
+	double dmFcStep = 1e6, dmRsStep = 1e5;	// what a menu knob step changes
+	double dmPeriod = 0, dmMs = 0;		// the record's sample period (s); dm_run's time
+	unsigned dmPoints = 0, dmClip = 0, dmFrames = 0;
+	bool reqDemod = false;			// the request out is the demodulator's
+	struct dm_state *dmSt = nullptr;
+	std::unique_ptr<struct dm_result> dmRes;
+	std::deque<std::vector<float>> dmTrail;
+	std::vector<float> dmVolts;
+	QString dmNote;
 };
 
 // engineering format: 500e-9, "s" -> "500 ns"

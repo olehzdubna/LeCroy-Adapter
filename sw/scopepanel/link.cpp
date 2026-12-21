@@ -48,6 +48,14 @@ ScopeLink::ScopeLink(QObject *parent) : QObject(parent)
 	connect(&cmd, &QTcpSocket::errorOccurred, this, lost(&cmd));
 }
 
+// A socket destroyed while connected closes and emits disconnected: its handlers here would run on members already
+// destroyed (they go in reverse order) and call out of a half-destroyed object. Cut them first.
+ScopeLink::~ScopeLink()
+{
+	wave.disconnect(this);
+	cmd.disconnect(this);
+}
+
 void ScopeLink::connectTo(const QString &host)
 {
 	disconnectFrom();

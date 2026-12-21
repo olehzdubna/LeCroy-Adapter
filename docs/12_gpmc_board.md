@@ -2611,4 +2611,173 @@ ERJ-3GEY0R00V C122704.
 - **Open:** a signal on a BNC (the CAL output or a generator) for the trigger and the levels in volts; a forced or
   AUTO frame without the search margin; a connect timeout in the app, so that it comes back within a few seconds
   of the BBB; the hardware trigger; the slow time bases through the MTB411 (docs/20 §6
-  item 6).
+  item 6; done in §11.19).
+
+### 11.19 The slow time bases: the MCG426's ÷80 and ÷160 and the MTB411 divider (2026-12-20)
+
+- **Before:** the clock never ran slower than 100 MS/s (MCG426 ÷40, the slowest divider measured in §11.10). A
+  slower time base read every n-th sample of a 100 MS/s record, the screen said 100 MS/s at every setting, and the
+  record (at most 98,976 samples) ended short of the screen above 100 µs/div.
+- **Now (firmware 1220-1830, deployed over the USB link, cold reset, `ad init`, `ad reset 0`, `id`, `lc584 init`):**
+  - `lc584_rate_best()` knows the MCG426's ÷80 (code 0x74, 20 ns) and ÷160 (0xF6, 40 ns) of 9.3.0's table, and
+    from 50 ns on every period of 25 ns × M through the MTB411: MCG426 code 0x7D (÷100), CS.ENMTB (bit 3) and the
+    MTB411's FD (+0x28, 32 bits) = M − 1 (docs/04 §3.1, docs/chips/lc584/mtb411.md §3.4).
+  - `lc584_acq_arm()` writes them in 9.3.0's order (docs/04 §3.3): FD 0xEE, the code, CS with ENMTB set or clear
+    (read back first, so that ENPP stays), then the MTB411's FD. CS keeps ENMTB clear for the MCG426's own codes.
+  - `tb584` takes the longest period that divides the one asked for and is no longer than 10 ns, or than a record of
+    10,000 samples allows: 100 MS/s up to 10 µs/div at the screen's 100 points a division, then 50 MS/s at 20 µs/div,
+    20 MS/s at 50 µs/div, 1 MS/s at 1 ms/div (an LC584 set to a 10 k record does the same, docs/04 §3.1). The
+    record is ten times the screen's points; the frame is every tenth sample.
+- **On the instrument [measured]:** the CAL BNC cabled to BNC 1, 1 V square, 200 mV/div, trigger on BNC 1 at
+  0 div; `tools/slowtb584.py` asks for each time/div as the screen does (`tb584 <tdiv / 100> 1072`) and times
+  the CAL wave's edges, about five periods on the screen:
+
+  | Time/div | Rate (divider) | Frame | CAL | Measured |
+  |---|---|---|---|---|
+  | 10 µs | 100 MS/s (40) | 15 ms | 50 kHz | −0.000 % |
+  | 20 µs | 50 MS/s (80) | 12 ms | 20 kHz | −0.001 % |
+  | 50 µs | 20 MS/s (MTB, M = 2) | 15 ms | 10 kHz | +0.000 % |
+  | 100 µs | 10 MS/s (M = 4) | 17 ms | 5 kHz | +0.000 % |
+  | 200 µs | 5 MS/s (M = 8) | 14 ms | 2 kHz | +0.000 % |
+  | 500 µs | 2 MS/s (M = 20) | 25 ms | 1 kHz | +0.000 % |
+  | 1 ms | 1 MS/s (M = 40) | 34 ms | 500 Hz | +0.000 % |
+  | 2 ms | 500 kS/s (M = 80) | 54 ms | 500 Hz | −0.000 % |
+  | 5 ms | 200 kS/s (M = 200) | 120 ms | 500 Hz | +0.001 % |
+  | 10 ms | 100 kS/s (M = 400) | 229 ms | 500 Hz | +0.000 % |
+  | 20 ms | 50 kS/s (M = 800) | 447 ms | – | – |
+  | 50 ms | 20 kS/s (M = 2000) | 1.10 s | – | – |
+  | 100 ms | 10 kS/s (M = 4000) | 2.18 s | – | – |
+
+  - Every frame triggered, 1072 points = 10.72 divisions: the trace fills the screen at every setting.
+  - ÷160 alone (`tb584 400 1072`, 40 ns, 10 kHz CAL): 9999.9 Hz.
+  - A frame is the record and as much again for the trigger search, then the transfer: from 1 ms/div up the
+    fill time sets it (2 × 10.72 divisions).
+  - So the MTB411's divider, its FD and ENMTB work as read from 9.3.0, from M = 2 to 4000; the trigger position
+    and the readout needed no change.
+- **Open:** slower than 100 ms/div (`tb584` takes 1 ms a point at most; a frame there would take 4 s and more:
+  roll mode, docs/20 §6 item 2); the faster settings still read 100 points a division of their own rate (an LC584
+  with a 10 k record would sample at up to 2 GS/s from 5 µs/div down).
+
+### 11.20 VAR: any V/div from 2 mV to 10 V (2026-12-20)
+
+- **Why:** the 1-2-5 steps go 0.5, 1, 2, 5 V/div; a signal that fills the screen at 700 mV/div is either a third of
+  it or off it. The LC584 has a VAR key for this: the VOLTS/DIV knob then steps in about 2 % from the setting.
+- **How:** the attenuator and the gain stage stay those of the 1-2-5 setting at or below the value; only the gain
+  DAC's code moves (`lc584_vert_var()`, `lc584_var_point()`).
+  - The code comes from the gain calibration (§11.14 to §11.17): the hybrid's sensitivity S (counts at the ADC per
+    volt at the hybrid) against the gain code, per input and gain step (×1, ×2, ×5). The knots are the tuned 1-2-5
+    points (0.05 %) and the 1024-code sweeps of the calibration away from them (300 codes and more):
+    18 or 19 knots for ×1, 11 or 12 for ×2 and ×5, codes 0x0C00 to 0x3400.
+  - Between knots: a monotone cubic (Fritsch–Carlson, harmonic slopes) of ln S against the code, inverted by
+    bisection for S = 32 × attenuation / (V/div). The attenuations (÷9.85, ÷97.1) are measured per input.
+  - The offset DAC's code for 0 V and its step per division move with the gain code: both linear between knots.
+  - A 1-2-5 value itself still comes from the table, so nothing changes there.
+- **Firmware 1220-1830:** `vert <1..4|all> <V/div>` takes any value from 2 mV to 10 V (`0.62`, `620m`); 10 V/div
+  is new (÷100, ×1, a low gain code). `vvar584` shows and loads the knots; the calibration file is version 3 with
+  them (versions 1 and 2 still load; `M93_CAL_IMAGE_MAX` 8192 bytes). `vcal584.py` sends them after the table
+  and the trims; `--no-save` leaves out `cal save`.
+- **The screen:** the VAR key (bench keyboard V; the channel menu's V/div button) puts the active channel's
+  VOLTS/DIV knob on a grid of about 2 % (1.00, 1.02 … 1.98, 2.00, 2.05 … 4.95, 5.0, 5.1 … 9.9 a decade); VAR again
+  goes back to the nearest 1-2-5 value. 10 V/div on the LC584 only (`range_max`); VAR on the LC584 only
+  (`var_ok`), the 93xx say "VAR: not on this model".
+- **On the instrument [measured]:** firmware 1220-1830, the knots sent with `vcal584.py --no-save` (168 knots, not
+  saved: `/sd/cal584.bin` is still version 2), the CAL BNC on BNC 1 as a 100 kHz square wave, 20 ns a point.
+  `tools/var584.py` compares the step at a VAR value with the step at a neighbouring 1-2-5 value at the same CAL
+  amplitude, so the CAL level drops out: error = step / step(ref) × V/div / V/div(ref) − 1.
+
+  | V/div (ref) | CAL | Path | Gain code | Step, counts | Error | Low level (−2.5 div asked) |
+  |---|---|---|---|---|---|---|
+  | 14 mV (10 mV) | 50 mV | ÷1 | 0x2BB2 | 113.9 | −0.34 % | −0.013 div |
+  | 31 mV (20 mV) | 100 mV | ÷1 | 0x1FCE | 103.4 | −0.05 % | −0.039 div |
+  | 42 mV (50 mV) | 250 mV | ÷1 | 0x1ACD | 190.0 | −0.53 % | −0.011 div |
+  | 70 mV (50 mV) | 250 mV | ÷1 | 0x132C | 115.0 | +0.33 % | −0.034 div |
+  | 88 mV (100 mV) | 500 mV | ÷1 | 0x0FFC | 181.3 | −0.08 % | −0.011 div |
+  | 140 mV (100 mV) | 500 mV | ÷10 | 0x2B7A | 113.6 | −0.42 % | −0.038 div |
+  | 310 mV (200 mV) | 1 V | ÷10 | 0x1F91 | 103.1 | +0.24 % | −0.056 div |
+  | 420 mV (500 mV) | 1 V | ÷10 | 0x1AA0 | 75.5 | −0.30 % | −0.020 div |
+  | 700 mV (500 mV) | 1 V | ÷10 | 0x12F7 | 45.7 | +0.61 % | −0.042 div |
+  | 880 mV (1 V) | 1 V | ÷10 | 0x0FCB | 36.1 | −0.50 % | −0.010 div |
+  | 500 mV, 1 V (themselves) | 1 V | | | 63.7, 31.9 | +0.04 %, +0.09 % | −0.003, −0.079 div |
+
+  - From 10 mV to 1 V/div VAR is within ±0.6 % of the 1-2-5 settings next to it. The repeat of the reference
+    itself (last row) shows the method's own scatter at these steps: 0.1 %.
+  - The 0 V level stays within 0.06 division, like the 1-2-5 settings' (−0.003 to −0.09 division in the same run).
+  - The ÷100 path (1 V/div and up) against 1 V/div, the CAL at its 1 V most, 24 frames each (`var584.py --high`):
+
+    | V/div | 1.2 | 1.4 | 1.6 | **2** | 2.5 | 3.1 | 4 | **5** | 7 | 10 |
+    |---|---|---|---|---|---|---|---|---|---|---|
+    | Step, counts | 26.9 | 22.5 | 19.7 | 15.8 | 12.5 | 10.3 | 7.9 | 6.2 | 4.7 | 3.1 |
+    | Error | +0.87 % | −1.42 % | −0.96 % | **−0.97 %** | −1.78 % | +0.46 % | −1.23 % | **−3.07 %** | +2.41 % | −2.07 % |
+
+    The tuned 2 V and 5 V settings (bold) read −1 % and −3 % here too: a step of 3 to 16 counts is only good to a
+    few % this way (the ADC's code widths). VAR falls in the same band; a larger source would tell more.
+  - The first version of the test split the levels at a quarter of the swing from the middle; that cuts off the
+    inner noise tails and read a 6-count step 20 % large. `var584.py` now finds the edges on a running mean and
+    averages whole half-periods (0.2 % on a simulated 3.2-count step with 1 count of noise).
+- **Saved:** `cal save` wrote the version 3 file with the knots (5268 bytes); `cal load` reads the same knots
+  back. scopegui r0.14 with the VAR key and 10 V/div is on the AI-64.
+- **Open:** BNC 2 to 4 not checked (their knots come from the same
+  calibration runs); the ÷100 path against a source above 1 V; VAR with the ×2 and ×5 stages (2 to 10 mV/div)
+  needs a source below the CAL BNC's 50 mV.
+
+### 11.21 Roll: reading the memories while the acquisition runs (2026-12-20)
+
+- **Why:** above 100 ms/div a frame waits for a whole screen of signal and as much again for the trigger search:
+  2.2 s at 100 ms/div (§11.19), 22 s at 1 s/div. Fewer samples would not help: the wait is the time span. The
+  LC584 rolls from 0.5 s/div (operator's manual): the incoming samples run across the screen as they come.
+- **How 9.3.0 does it** (docs/chips/lc584/mam424_hmm436.md §3.2): a normal free-running acquisition with the
+  MAM424s' roll bits on. Each 64 samples the reference chip (channel D, path d) flags a block in its status, on
+  the time-base interrupt; the CPU acknowledges it and reads the block straight from the memories' data ports,
+  16 reads per path. No write-position register is read: each read moves the port on by one sample.
+- **Firmware 1220-1926:** `lc584_roll_on/off/st/ack/read()` (sw/model/lc584.c) and the probe `roll584 <µs a
+  sample> <blocks> [word|byte]`: arms at that sample period (record 10,000, nothing stops it), roll on, polls
+  letter a's reference chip every 1 ms tick, acknowledges, reads the block of each channel, stops.
+- **On the instrument [measured]:** the CAL BNC on BNC 1, 500 Hz 1 V square, 200 mV/div at −2.5 div offset.
+  - ST of letter a's reference chip: 0x45 after the arm, 0x75 with roll on, 0xF5 with a block waiting, 0x75
+    again after the acknowledge and the reads. Letter b: 0x04, then 0x34.
+  - 100 µs a sample, 50 blocks: one every 6.39 ms (6.40 expected); 6 or 7 idle polls between them. BNC 1's
+    samples from −84 to +82 counts, 10 high and 10 low (500 Hz); the block means repeat with the 5-block cycle
+    that 64 samples on a 20-sample period give, over all 50 blocks: no sample lost. The first 8 reads of the first
+    block are stale (0x40, 0x41), as 9.3.0 assumes.
+  - Words: the sample is the high byte, the low byte 0. Two byte reads per sample get two consecutive samples
+    (0x4EAE across an edge): every access moves the port. So one word read per sample.
+  - The levels: +78/+79 and −81/−82 counts, as a normal frame at the same setting (+78.94, −81.17 mean).
+  - 10 µs a sample (a block every 0.64 ms, polled every 1 ms): one more block waits (bit 7 still set after a
+    read, the next poll finds it at once), but the block means no longer follow the signal: blocks are lost.
+    With the 1 ms tick roll needs blocks of 3 ms or more: 50 µs a sample and up (50 ms/div and slower with
+    1000 samples a division).
+  - MTB411 status at the stop 0xEA, as in a normal frame.
+- **Next:** a roll task that keeps the acquisition running and collects the blocks, a roll request on the wave
+  port that returns the new points, and the screen scrolling them in from 100 ms/div up, to 10 s/div.
+
+### 11.22 Roll on the screen: the roll task, the wave port's roll request (2026-12-20)
+
+Firmware 1220-1938, scopegui r0.16. Sources: `sw/app/adaptertest/init.c` (`l584r`, `roll_task`,
+`wave_roll_lc584`), `sw/model/lc584.c` (`lc584_roll_*`), `sw/ui/wave_proto.h` (`WAVE_REQ_ROLL`), `sw/ui/ui.c`
+(`roll_frame`, `ui_rolling`, `ui_trace_tp`, `ui_trace_first`), `sw/ui/wave_sim.c` (`sim_roll`), `tools/roll584.py`.
+
+- **The roll task** (priority 80, above the other adapter tasks) runs every 1 ms tick under the command lock: it
+  takes up to two waiting blocks (§11.21), reads 64 words from each of the four inputs, and keeps every
+  `decim`-th sample in a ring per input (8192 points). It counts the blocks and estimates the lost ones from the
+  gap between blocks. It starts with the first roll request (acquisition armed for the 10k record, roll bits on)
+  and stops after 1.5 s without one, on a frame request and on `lc584 init`. From 50 µs a sample only.
+- **The wave port** (docs/20 §2): a request with flag ROLL carries the low 16 bits of the next point the client
+  wants; the reply has the points after it (at most `points`, the newest if more came in) and the number of the
+  first. It waits for new points up to 200 ms, without the command lock. Every client keeps its own position, so
+  two screens can roll at once. A new time base or point count starts again (ROLL_START).
+- **The screen** rolls from 100 ms/div to 10 s/div on the LC584: the newest point at the right edge, the trace
+  growing from there, "ROLL" in the status, STOP holds it. Math and FFT take only the points with samples.
+  The trigger is not used yet (NORMAL and SINGLE roll as AUTO).
+- **Test** (`tools/roll584.py`, 100 ms/div: 100 µs a sample, 10 samples a point, the CAL output on BNC 1, the
+  screen stopped):
+
+  | | Result |
+  |---|---|
+  | CAL square 500 Hz, 1 V (it runs off the sampling clock: the points alternate) | 5997 points in 6.00 s (999 a second), 933 replies, 0 gaps in the numbering, the alternation never broken; +78/−82 counts as in a frame |
+  | Adapter counters | 938 blocks, 0 lost |
+  | CAL as DC, 200 ↔ 800 mV every 0.25 s by command | steps 248–257 points apart (250, the commands' jitter); −49.1 and +46.8 counts (±48 expected); the first 4 points after the start still the square wave (the block then being filled was taken before the change: up to one block, 6.4 points, of latency) |
+  | Total for both parts | 1408 blocks, 0 lost |
+
+- **Open:** a roll that stops on a trigger (the operator's manual's NORMAL roll) needs the hardware trigger; a
+  V/div change that switches relays holds the bus about 12 ms (two blocks at 100 ms/div: within the margin,
+  §11.21).

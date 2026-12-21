@@ -14,6 +14,7 @@ class PanelLink : public QObject {
 	Q_OBJECT
 public:
 	explicit PanelLink(QObject *parent = nullptr);
+	~PanelLink() override;
 	void start(const QString &host, quint16 port = PANEL_PORT);
 	QString state() const { return st; }	// for the screen: "panel lc584 0c", "panel: waiting ...", ...
 

@@ -72,7 +72,7 @@ struct mock9304 {
 	uint8_t nco_ctrl;
 	bool lc_run;
 	uint64_t lc_t0;			/* t_ns at the start */
-	uint32_t lc_period_ps;		/* from the FD code at the start */
+	uint64_t lc_period_ps;		/* from the FD code (and the MTB411's FD) at the start */
 	uint32_t lc_ring;		/* samples in the ring at the start */
 	uint64_t lc_samples;		/* samples taken when it stopped */
 	uint8_t lc_sub[4];		/* readout: sample within the block, per channel */

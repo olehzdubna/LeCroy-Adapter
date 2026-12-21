@@ -348,7 +348,8 @@ name ("Access to register %s failed").
   A new sweep replaces a bin only if its trigger is closer to the bin centre. Gives up after 2000
   extra sweeps ("RIS acquisition could not complete", "Incomplete RIS acquisition (%d of %d)",
   `bd1e4`). Debug "D %4d E %4d F %4d p %2d %6d IT %3d RT %3d" (`bf0b0`).
-* **Mode 2 roll**: `be784` copies MAM data by CPU into 25.6 kB per-channel ring buffers.
+* **Mode 2 roll**: `be784` copies MAM data by CPU into per-channel rings of 25,600 samples (51,200 bytes: the
+  samples are words); the mechanism is in docs/chips/lc584/mam424_hmm436.md §3.2.
 
 ### 4.5 Sequence (segmented) mode
 

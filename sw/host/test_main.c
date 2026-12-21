@@ -19,6 +19,9 @@
 
 static int failures, checks;
 
+void test_math(int *checks, int *failures);
+void test_demod(int *checks, int *failures);
+
 #define CHECK(cond) do { \
 	checks++; \
 	if (!(cond)) { \
@@ -318,7 +321,9 @@ static void test_lc584_init(void)
 		bad += m.lc_fe[ch] != (ch & 1 ? 0x407600u : 0x107600u) || r.fe[ch] != m.lc_fe[ch];
 	}
 	CHECK(bad == 0);
-	CHECK(m.lc_dac[2][1] == 0 && m.calosc == 0 && r.calosc == 0 && !m.nco_serial);
+	/* the CAL BNC at its default: a 1 kHz square wave of 1 V */
+	CHECK(m.lc_dac[2][1] == 0x3fff && m.lmtb[LMTB_DV] == 0x3a && m.calosc == 0 && r.calosc == 0 && !m.nco_serial);
+	CHECK(r.calbnc.mode == LCB_CAL && !r.calbnc.pulse && r.calbnc.hz == 1000 && r.calbnc.mv == 1000);
 	CHECK(!m.lc_run && m.violations == 0);
 
 	/* the plain MTB411 and the 500 ps MCG426; the low byte of SDROV is what the last frame left, nothing more */
@@ -340,6 +345,39 @@ static void test_lc584_init(void)
 	/* a 9304 main board is not one */
 	setup(&m, &port);
 	CHECK(lc584_init(&bus, &mi, &r, lc584_delay, &m, log_fn, NULL) == -ENODEV);
+	mock9304_free(&m);
+}
+
+/* the CAL BNC set-up: the selector bits, DAC E on its line, DV by frequency; the oscillator bit stays */
+static void test_lc584_calbnc(void)
+{
+	struct mock9304 m;
+	struct bus_port port;
+	struct model_info mi;
+	struct lc584_regs r;
+
+	lc584_setup(&m, &port);
+	CHECK(lc584_init(&bus, &mi, &r, lc584_delay, &m, log_fn, NULL) == 0);
+	CHECK(lc584_cal(&bus, &r, 1000000, lc584_delay, &m) == 0 && m.calosc == CALOSC_OSC);
+	CHECK(lc584_calbnc(&bus, &r, LCB_CAL, true, 2000000, 50) == 0);
+	CHECK(m.calosc == (CALOSC_OSC | CALOSC_BNC(1)) && m.lmtb[LMTB_DV] == 0x08 && m.lc_dac[2][1] == 0x2199);
+	CHECK(lc584_calbnc(&bus, &r, LCB_TRIG_RDY, true, 500, 500) == 0);	/* the shape only counts for CAL */
+	CHECK(m.calosc == (CALOSC_OSC | CALOSC_BNC(6)) && m.lmtb[LMTB_DV] == 0x3e && m.lc_dac[2][1] == 0x2fff);
+	CHECK(r.calbnc.mode == LCB_TRIG_RDY && r.calbnc.pulse && r.calbnc.hz == 500 && r.calbnc.mv == 500);
+	CHECK(lc584_calbnc(&bus, &r, LCB_OFF, false, 1000, 1000) == 0 && m.calosc == (CALOSC_OSC | CALOSC_BNC(3)));
+	CHECK(lc584_calbnc(&bus, &r, LCB_PASSFAIL, false, 1000, 1000) == 0 && m.calosc == (CALOSC_OSC | CALOSC_BNC(3)));
+	CHECK(lc584_calbnc(&bus, &r, LCB_TRIG_OUT, false, 1000, 1000) == 0 && m.calosc == (CALOSC_OSC | CALOSC_BNC(2)));
+	CHECK(lc584_calbnc(&bus, &r, LCB_DC, false, 100000, 200) == 0 && m.calosc == (CALOSC_OSC | CALOSC_BNC(4)));
+	CHECK(m.lmtb[LMTB_DV] == 0x1a && m.lc_dac[2][1] == 0x2666);
+	/* nothing written for a frequency off the list, a level out of range or a mode that is none */
+	CHECK(lc584_calbnc(&bus, &r, LCB_CAL, false, 3000, 1000) == -EINVAL);
+	CHECK(lc584_calbnc(&bus, &r, LCB_CAL, false, 1000, 49) == -EINVAL);
+	CHECK(lc584_calbnc(&bus, &r, LCB_CAL, false, 1000, 1001) == -EINVAL);
+	CHECK(lc584_calbnc(&bus, &r, LCB_MODES, false, 1000, 1000) == -EINVAL);
+	CHECK(lc584_calbnc(&bus, &r, -1, false, 1000, 1000) == -EINVAL);
+	CHECK(m.calosc == (CALOSC_OSC | CALOSC_BNC(4)) && m.lmtb[LMTB_DV] == 0x1a && r.calbnc.mode == LCB_DC);
+	CHECK(lc584_calbnc_hz[0] == 500 && lc584_calbnc_hz[LCB_FREQS - 1] == 2000000);
+	CHECK(strcmp(lc584_calbnc_names[LCB_TRIG_RDY], "trigrdy") == 0 && m.violations == 0);
 	mock9304_free(&m);
 }
 
@@ -539,10 +577,95 @@ static void test_lc584_acq(void)
 	mock9304_free(&m);
 }
 
+/* a hybrid like the instrument's: from 260 counts/V at low codes to 3760 at high ones, 1000 near code 8000 */
+static double var_curve(double code, int step)
+{
+	return (step == 1 ? 1.0 : step == 2 ? 1.98 : 4.95) * 260 * exp(log(3760 / 260.0) / (1 + exp(-(code - 8000) / 1350)));
+}
+
+/* VAR: the path of each V/div, the code of its sensitivity, the table's values, the limits, the DACs */
+static void test_lc584_var(void)
+{
+	static const int steps[] = { 1, 2, 5 };
+	struct mock9304 m;
+	struct bus_port port;
+	struct model_info mi;
+	struct lc584_regs r;
+	struct lc584_vcal v;
+	double vd, s, worst = 0;
+	unsigned code, i;
+	int k, range, j;
+
+	lc584_setup(&m, &port);
+	memset(&r, 0, sizeof(r));
+	CHECK(lc584_init(&bus, &mi, &r, lc584_delay, &m, log_fn, NULL) == 0);
+	CHECK(lc584_var_point(&r, 0, 0.7, &range, &v) == -ENODATA);		/* no data yet */
+	for (k = 0; k < 4; k++) {
+		CHECK(lc584_var_att(&r, k, 9.85, 97.0) == 0);
+		for (i = 0; i < 3; i++)
+			for (code = 3072; code <= 13312; code += 1024)
+				CHECK(lc584_var_add(&r, k, steps[i], code, var_curve(code, steps[i]), 9000 - code / 40.0,
+				    -6.2e-5) == 0);
+		for (j = 0; j < LC584_RANGES; j++)
+			r.vcal[k][j] = (struct lc584_vcal){ .gain = (uint16_t)(1000 + j), .zero = 8000, .per_div = -50,
+				.valid = true };
+	}
+	CHECK(lc584_var_att(&r, 0, 0.5, 97) == -EINVAL && lc584_var_att(&r, 4, 9.85, 97) == -EINVAL);
+	CHECK(lc584_var_add(&r, 0, 1, 13312, 4000, 9000, -6e-5) == -EINVAL);	/* not above the last code */
+	CHECK(lc584_var_add(&r, 0, 1, 14000, 3000, 9000, -6e-5) == -EINVAL);	/* sensitivity falls */
+	CHECK(lc584_var_add(&r, 0, 3, 14000, 4000, 9000, -6e-5) == -EINVAL && lc584_var_add(&r, 0, 1, 14000, 4000,
+	    9000, 6e-5) == -EINVAL);
+	/* the values of the table are its entries */
+	CHECK(lc584_var_point(&r, 1, 0.5, &range, &v) == 0 && range == M93_RANGE_MIN + 7 && v.gain == 1007);
+	CHECK(lc584_var_point(&r, 1, 0.002, &range, &v) == 0 && range == M93_RANGE_MIN && v.gain == 1000);
+	CHECK(lc584_var_point(&r, 1, 5.0, &range, &v) == 0 && range == M93_RANGE_MAX && v.gain == 1010);
+	/* any other: the path of the table's setting below, the code of 32 counts a division */
+	for (vd = 0.00201; vd < 10; vd *= 1.0137) {
+		const int jj = vd < 0.005 ? 0 : vd < 0.01 ? 1 : vd < 0.1 ? 2 : vd < 1 ? 5 : 8;
+		const double att = vd < 0.1 ? 1 : vd < 1 ? 9.85 : 97.0, want = LC584_COUNTS_PER_DIV * att / vd;
+		const int st = vd < 0.005 ? 5 : vd < 0.01 ? 2 : 1;
+
+		if (lc584_var_point(&r, 2, vd, &range, &v) != 0) {
+			CHECK(0);
+			continue;
+		}
+		CHECK(range >= M93_RANGE_MIN + jj && (lc584_fe_word(2, range, false, 0) & LFE_ATT1M_100) ==
+		    (lc584_fe_word(2, M93_RANGE_MIN + jj, false, 0) & LFE_ATT1M_100));
+		s = var_curve(v.gain, st);
+		/* one code is 0.03 % at most here; the cubic between knots 1024 apart on this smooth curve, 0.5 % */
+		if (fabs(s / want - 1) > worst)
+			worst = fabs(s / want - 1);
+		CHECK(fabs(v.zero - (9000 - v.gain / 40.0)) <= 1.0);
+		CHECK(fabs(v.per_div - LC584_COUNTS_PER_DIV / (-6.2e-5 * want)) < 0.01 * fabs(v.per_div));
+	}
+	CHECK(worst < 0.005);
+	/* 10 V: /100, x1; beyond the ends: refused */
+	CHECK(lc584_var_point(&r, 0, 10.0, &range, &v) == 0 && range == M93_RANGE_MAX + 1 &&
+	    (lc584_fe_word(0, range, false, 0) & LFE_ATT1M_100) == LFE_ATT1M_100);
+	CHECK(lc584_var_point(&r, 0, 10.5, &range, &v) == -EINVAL && lc584_var_point(&r, 0, 0.0019, &range, &v) ==
+	    -EINVAL);
+	CHECK(lc584_var_point(&r, 0, 0.0999, &range, &v) == 0 && lc584_var_point(&r, 0, 0.051, &range, &v) == 0);
+	r.var[0].att[1] = 50;		/* 10 V would need 160 counts/V: below the first knot */
+	CHECK(lc584_var_point(&r, 0, 10.0, &range, &v) == -ENODATA);
+	/* the DACs and the front end */
+	CHECK(lc584_vert_var(&bus, &r, 1, 0.7, false, 0.5f, 0, lc584_delay, &m) == 0);
+	CHECK(lc584_var_point(&r, 1, 0.7, &range, &v) == 0);
+	CHECK(m.lc_dac[0][LDAC_GAIN(1)] == v.gain && r.fe[1] == m.lc_fe[1] && r.fe[1] == lc584_fe_word(1, range, false, 0));
+	CHECK(fabsf(r.vdiv[1] - 0.7f) < 1e-6f && r.range[1] == M93_RANGE_MIN + 7 && fabsf(r.offset_div[1] - 0.5f) < 0.02f);
+	CHECK(lc584_vert_var(&bus, &r, 1, 0.5, false, 0, 0, lc584_delay, &m) == 0 && r.gain[1] == 1007 &&
+	    fabsf(r.vdiv[1] - 0.5f) < 1e-6f);
+	CHECK(lc584_vert_var(&bus, &r, 1, 10.0, false, 0, 0, lc584_delay, &m) == 0 && r.range[1] == M93_RANGE_MAX);
+	CHECK(lc584_vert_var(&bus, &r, 1, 0.7, false, 0, LFE_DC, lc584_delay, &m) == -EINVAL);
+	CHECK(lc584_vert_set(&bus, &r, 1, M93_RANGE_MIN + 3, false, 0, 0, lc584_delay, &m) == 0 &&
+	    fabsf(r.vdiv[1] - 0.02f) < 1e-6f);
+	CHECK(m.violations == 0);
+	mock9304_free(&m);
+}
+
 /* the time base: the dividers, the best one for a period, the FD code at the start */
 static void test_lc584_rate(void)
 {
-	static const unsigned ns[] = { 2, 4, 5, 8, 10, 20, 40 };
+	static const uint32_t ns[] = { 2, 4, 5, 8, 10, 20, 40, 80, 160, 200, 400, 4000, 400000, 4000000 };
 	struct mock9304 m;
 	struct bus_port port;
 	struct model_info mi;
@@ -554,18 +677,28 @@ static void test_lc584_rate(void)
 	CHECK(lc584_init(&bus, &mi, &r, lc584_delay, &m, log_fn, NULL) == 0);
 	CHECK(lc584_period_ps(&r) == LC584_SAMPLE_PS);
 	CHECK(lc584_rate_set(&r, 1) == -EINVAL && lc584_rate_set(&r, 16) == -EINVAL && lc584_period_ps(&r) == 10000);
+	CHECK(lc584_rate_set(&r, 100) == -EINVAL && lc584_rate_set(&r, 250) == -EINVAL && lc584_period_ps(&r) == 10000);
 	for (i = 0; i < sizeof(ns) / sizeof(ns[0]); i++) {
-		CHECK(lc584_rate_set(&r, ns[i]) == 0 && lc584_period_ps(&r) == 250 * ns[i]);
+		CHECK(lc584_rate_set(&r, ns[i]) == 0 && lc584_period_ps(&r) == 250ull * ns[i]);
 		lc584_acq_check(&m, &r, 2000);
-		CHECK(m.lc_period_ps == 250 * ns[i]);
+		CHECK(m.lc_period_ps == 250ull * ns[i]);
+		CHECK(((m.mcg[1] & MCG_CS_ENMTB) != 0) == (ns[i] >= 200));
 	}
-	/* the longest period that divides the one asked for */
-	CHECK(lc584_rate_best(&r, 500) == 2 && lc584_rate_best(&r, 1000) == 4 && lc584_rate_best(&r, 1250) == 5);
-	CHECK(lc584_rate_best(&r, 2000) == 8 && lc584_rate_best(&r, 5000) == 20 && lc584_rate_best(&r, 10000) == 40);
-	CHECK(lc584_rate_best(&r, 20000) == 40 && lc584_rate_best(&r, 7500) == 10 && lc584_rate_best(&r, 3000) == 4);
-	CHECK(lc584_rate_best(&r, 250) == 0 && lc584_rate_best(&r, 0) == 0 && lc584_rate_best(&r, 1100) == 0);
+	/* the longest period that divides the one asked for: up to 10 ns as before */
+	const uint64_t x = 10000;
+	CHECK(lc584_rate_best(&r, 500, x) == 2 && lc584_rate_best(&r, 1000, x) == 4 && lc584_rate_best(&r, 1250, x) == 5);
+	CHECK(lc584_rate_best(&r, 2000, x) == 8 && lc584_rate_best(&r, 5000, x) == 20 && lc584_rate_best(&r, 10000, x) == 40);
+	CHECK(lc584_rate_best(&r, 20000, x) == 40 && lc584_rate_best(&r, 7500, x) == 10 && lc584_rate_best(&r, 3000, x) == 4);
+	CHECK(lc584_rate_best(&r, 250, x) == 0 && lc584_rate_best(&r, 0, x) == 0 && lc584_rate_best(&r, 1100, x) == 0);
+	/* longer ones up to max_ps: tb584 at 20, 50 us/div, 1 ms/div, 100 ms/div (1072 points, a 10 k record) */
+	CHECK(lc584_rate_best(&r, 200000, 21440) == 80 && lc584_rate_best(&r, 400000, 42880) == 160);
+	CHECK(lc584_rate_best(&r, 500000, 53600) == 200 && lc584_rate_best(&r, 1000000, 107200) == 400);
+	CHECK(lc584_rate_best(&r, 10000000, 1072000) == 4000 && lc584_rate_best(&r, 1000000000, 107200000) == 400000);
+	CHECK(lc584_rate_best(&r, 300000, 40000) == 80 && lc584_rate_best(&r, 300000, 75000) == 300);
+	CHECK(lc584_rate_best(&r, 300000, 150000) == 600 && lc584_rate_best(&r, 75000, 80000) == 300);
+	CHECK(lc584_rate_best(&r, 1000000, 1000000000000ull) == 4000 && lc584_rate_best(&r, 60000, 60000) == 80);
 	r.s2edge = false;
-	CHECK(lc584_rate_best(&r, 1000) == 2 && lc584_rate_best(&r, 10000) == 20);
+	CHECK(lc584_rate_best(&r, 1000, x) == 2 && lc584_rate_best(&r, 10000, x) == 20);
 	CHECK(m.violations == 0);
 	mock9304_free(&m);
 }
@@ -645,7 +778,7 @@ static void test_lc584_edge(void)
 static void test_lc584_vert(void)
 {
 	static const uint16_t mid[4] = { DI_TRIM_MID, DI_TRIM_MID, DI_TRIM_MID, DI_TRIM_MID };
-	static uint8_t img[1024];
+	static uint8_t img[M93_CAL_IMAGE_MAX];
 	struct mock9304 m;
 	struct bus_port port;
 	struct model_info mi;
@@ -697,11 +830,34 @@ static void test_lc584_vert(void)
 	CHECK(lc584_trims_apply(&bus, &r) == -EINVAL);
 	r.trim[1].valid = false;
 
+	CHECK(lc584_var_att(&r, 3, 9.85, 97.0) == 0 && lc584_var_add(&r, 3, 1, 4000, 310, 9100, -6e-5) == 0);
 	n = lc584_cal_pack(&r, img, sizeof(img));
 	CHECK(n > 0 && lc584_cal_pack(&r, img, (unsigned)n - 1) == -ENOSPC);
 	memset(&r2, 0, sizeof(r2));
 	CHECK(lc584_cal_unpack(&r2, img, (unsigned)n) == 0);
 	CHECK(memcmp(r2.vcal, r.vcal, sizeof(r.vcal)) == 0 && memcmp(r2.trim, r.trim, sizeof(r.trim)) == 0);
+	CHECK(memcmp(r2.var, r.var, sizeof(r.var)) == 0 && r2.var[3].n[0] == 1);
+	{	/* a version-2 file (the table and the trims) from before VAR */
+		static uint8_t v2[M93_CAL_IMAGE_MAX];
+		unsigned t = 8 + (unsigned)(sizeof(r.vcal) + sizeof(r.trim)), j;
+		uint32_t sum = 0;
+
+		memcpy(v2, img, t);
+		v2[4] = 2;
+		v2[6] = (uint8_t)((t - 8) >> 8);
+		v2[7] = (uint8_t)(t - 8);
+		for (j = 0; j < t; j++)
+			sum += v2[j];
+		v2[t] = (uint8_t)(sum >> 24);
+		v2[t + 1] = (uint8_t)(sum >> 16);
+		v2[t + 2] = (uint8_t)(sum >> 8);
+		v2[t + 3] = (uint8_t)sum;
+		memset(&r2, 0x5a, sizeof(r2));
+		CHECK(lc584_cal_unpack(&r2, v2, t + 4) == 0 && memcmp(r2.trim, r.trim, sizeof(r.trim)) == 0 &&
+		    r2.var[3].n[0] == 0 && r2.var[0].att[0] == 0);
+		v2[4] = 4;
+		CHECK(lc584_cal_unpack(&r2, v2, t + 4) == -EINVAL);
+	}
 	{	/* a version-1 file (the table alone) from before the trims */
 		static uint8_t v1[1024];
 		unsigned t = 8 + (unsigned)sizeof(r.vcal), j;
@@ -1506,6 +1662,41 @@ static void test_panel_map(void)
 	CHECK(strcmp(fp_map_button(&fp_map_9304, 0x2e), "TIMEBASE SETUP") == 0);	/* F6 */
 	CHECK(strcmp(fp_map_knob(&fp_map_9304, 3), "DELAY") == 0);
 	CHECK(fp_map_button(&fp_map_9304, 64) == NULL && fp_map_knob(&fp_map_9304, 20) == NULL);
+	/* knob counts to steps, as 9.3.0 (docs/16 §2.7) */
+	{
+		static const int up[] = { 1, 1, 1, 1, 1, 1, -1, -1, -1 }, up_n[] = { 0, 1, 0, 0, 1, 0, 0, -1, 0 };
+		static const int four[] = { 4, 4, -4, -4, 4 }, four_n[] = { 1, 1, -1, -1, 1 };
+		static const int menu[] = { 1, 1, 1, 1, 9, -2, -3, -6, -2 }, menu_n[] = { 0, 0, 0, 1, 2, 0, -1, -1, -1 };
+		struct fp_knob_acc a;
+		uint32_t r = 12345;
+		int total, steps, k, c;
+
+		CHECK(strcmp(fp_map_knob(&fp_map_lc584, 16), "VOLTS/DIV") == 0 &&
+		    strcmp(fp_map_knob(&fp_map_lc584, 7), "TIME/DIV") == 0 && strcmp(fp_map_knob(&fp_map_lc584, 11), "MENU KNOB 1") == 0);
+		memset(&a, 0, sizeof(a));
+		for (i = 0; i < 9; i++)
+			CHECK(fp_knob_steps(&a, 16, up[i]) == up_n[i]);		/* rounding: VOLTS/DIV */
+		memset(&a, 0, sizeof(a));
+		for (i = 0; i < 5; i++)
+			CHECK(fp_knob_steps(&a, 7, four[i]) == four_n[i]);
+		memset(&a, 0, sizeof(a));
+		for (i = 0; i < 9; i++)
+			CHECK(fp_knob_steps(&a, 11, menu[i]) == menu_n[i]);	/* four counts: MENU KNOB 1 */
+		memset(&a, 0, sizeof(a));
+		CHECK(fp_knob_steps(&a, 17, 16) == 4 && fp_knob_steps(&a, 0, -57) == -14 && fp_knob_steps(&a, 16, 16) == 4);
+		CHECK(fp_knob_steps(&a, 16, 0) == 0 && fp_knob_steps(&a, 20, 8) == 0 && fp_knob_steps(&a, 255, -8) == 0);
+		/* four counts make a step however the messages split them: counts = 4 steps + the rest kept */
+		memset(&a, 0, sizeof(a));
+		for (total = steps = 0, k = 0; k < 400; k++) {
+			r = r * 1103515245u + 12345u;
+			c = 1 + (int)((r >> 16) % 7);
+			if ((r >> 8) & 1)
+				c = -c;
+			total += c;
+			steps += fp_knob_steps(&a, 15, c);
+			CHECK(total == 4 * steps + a.rest[15] && a.rest[15] > -4 && a.rest[15] < 4);
+		}
+	}
 }
 
 /* the screen core (docs/20 §3) on simulated frames: requests, trigger alignment, rendering */
@@ -1526,6 +1717,119 @@ static void write_ppm(const char *path, const struct ui_canvas *c)
 			fputc((p & 0x1f) << 3, f);
 		}
 	fclose(f);
+}
+
+/* roll (WAVE_REQ_ROLL) through the simulator: the request, the points shifted in from the right, a new start */
+static void test_ui_roll(void)
+{
+	static struct ui u;
+	static struct wave_sim w;
+	static uint8_t frame[sizeof(struct wave_hdr) + 4 * WAVE_POINTS_MAX];
+	static int8_t before[20];
+	struct ui_host host = { &w, wave_sim_vert, wave_sim_timebase, wave_sim_trigger };
+	const struct wave_hdr *h = (const struct wave_hdr *)frame;
+	struct wave_req req;
+	size_t len;
+	int i;
+
+	wave_sim_init(&w);
+	ui_init(&u, &host);
+	ui_apply_all(&u);
+	CHECK(!ui_rolling(&u));				/* never without roll_from_s */
+	u.roll_from_s = 0.1;
+	while (ui_tdiv_s(&u) < 0.1)
+		ui_knob(&u, "TIME/DIV", -1);
+	CHECK(ui_tdiv_s(&u) == 0.1 && ui_rolling(&u) && w.sample_ns == 1e6 && w.rec == 1072);
+	CHECK(ui_next_request(&u, &req) && (req.flags & WAVE_REQ_ROLL) && req.roll_pos == 0 && req.points == 1072);
+	len = wave_sim_frame(&w, &req, 0, frame, sizeof(frame));
+	CHECK(h->status == (WAVE_ST_ROLL | WAVE_ST_ROLL_START) && h->points == 20 && h->roll_first == 0 &&
+	    len == sizeof(struct wave_hdr) + 20u * (unsigned)__builtin_popcount(h->ch_mask));
+	ui_frame(&u, h, (const int8_t *)(frame + sizeof(struct wave_hdr)));
+	CHECK(u.roll_valid == 20 && u.roll_next == 20 && u.hdr.points == 1072 && ui_trace_first(&u) == 1052);
+	CHECK(fabs(ui_trace_tp(&u) - (1071 - 500)) < 1e-9);	/* the newest point at the right edge */
+	CHECK(memcmp(u.data[1] + 1052, frame + sizeof(struct wave_hdr) + 20, 20) == 0);	/* ch2 */
+	memcpy(before, u.data[1] + 1052, 20);
+	CHECK(ui_next_request(&u, &req) && req.roll_pos == 20);
+	wave_sim_frame(&w, &req, 1, frame, sizeof(frame));
+	CHECK(h->status == WAVE_ST_ROLL && h->roll_first == 20 && h->points == 20);
+	ui_frame(&u, h, (const int8_t *)(frame + sizeof(struct wave_hdr)));
+	CHECK(u.roll_valid == 40 && memcmp(u.data[1] + 1032, before, 20) == 0 && ui_trace_first(&u) == 1032);
+	/* a slow client gets the newest points only */
+	for (i = 0; i < 100; i++)
+		wave_sim_frame(&w, &req, 2, frame, sizeof(frame));
+	CHECK(ui_next_request(&u, &req) && req.roll_pos == 40);
+	wave_sim_frame(&w, &req, 3, frame, sizeof(frame));
+	CHECK(h->points == 1072 && h->roll_first == w.roll_wr - 1072 && !(h->status & WAVE_ST_ROLL_START));
+	ui_frame(&u, h, (const int8_t *)(frame + sizeof(struct wave_hdr)));
+	CHECK(u.roll_valid == 1072 && ui_trace_first(&u) == 0 && u.roll_next == w.roll_wr);
+	/* a new time base starts again; STOP holds the trace; 1 ms/div is frames again */
+	ui_knob(&u, "TIME/DIV", -1);
+	CHECK(ui_next_request(&u, &req) && (req.flags & WAVE_REQ_ROLL));
+	wave_sim_frame(&w, &req, 4, frame, sizeof(frame));
+	CHECK((h->status & WAVE_ST_ROLL_START) && h->points == 10);
+	ui_frame(&u, h, (const int8_t *)(frame + sizeof(struct wave_hdr)));
+	CHECK(u.roll_valid == 10);
+	ui_key(&u, "STOP");
+	CHECK(!ui_next_request(&u, &req) && u.roll_valid == 10);
+	ui_key(&u, "AUTO");
+	while (ui_tdiv_s(&u) > 1e-3)
+		ui_knob(&u, "TIME/DIV", 1);
+	CHECK(!ui_rolling(&u) && ui_next_request(&u, &req) && !(req.flags & WAVE_REQ_ROLL));
+	wave_sim_frame(&w, &req, 5, frame, sizeof(frame));
+	CHECK(!(h->status & WAVE_ST_ROLL) && !w.roll_on);
+	ui_frame(&u, h, (const int8_t *)(frame + sizeof(struct wave_hdr)));
+	CHECK(ui_trace_first(&u) == 0 && !(u.hdr.status & WAVE_ST_ROLL));
+}
+
+/* VAR: the key, the fine steps, the way back to 1-2-5, the 10 V range of the LC584 */
+static void test_ui_var(void)
+{
+	static struct ui u;
+	static struct wave_sim w;
+	struct ui_host host = { &w, wave_sim_vert, wave_sim_timebase, wave_sim_trigger };
+	struct ui_channel *c;
+	float v;
+	int i;
+
+	wave_sim_init(&w);
+	ui_init(&u, &host);
+	c = &u.s.ch[u.active_ch];
+	/* the grid: 2 % steps from 1, 2.5 % from 2, 2 % from 5 */
+	CHECK(fabsf(ui_var_step(0.5f, 1) - 0.51f) < 1e-6f && fabsf(ui_var_step(0.5f, -1) - 0.495f) < 1e-6f);
+	CHECK(fabsf(ui_var_step(1.0f, 1) - 1.02f) < 1e-6f && fabsf(ui_var_step(1.0f, -1) - 0.99f) < 1e-6f);
+	CHECK(fabsf(ui_var_step(2.0f, 1) - 2.05f) < 1e-6f && fabsf(ui_var_step(0.002f, 0) - 0.002f) < 1e-9f);
+	for (v = 0.002f, i = 0; v < 10 && i < 1000; i++)
+		v = ui_var_step(v, 1);
+	CHECK(i == 110 + 3 * 160 && fabsf(v - 10) < 1e-5f);	/* 2 mV to 10 mV, then three decades */
+	/* not on a model without it; the 93xx end at 5 V */
+	ui_key(&u, "VAR");
+	CHECK(c->var_vdiv == 0 && strstr(u.message, "VAR") != NULL);
+	ui_knob(&u, "VOLTS/DIV", -10);
+	CHECK(c->range == 10 && ui_vdiv(c) == 5.0f);
+	/* the LC584: 10 V, and VAR from the range */
+	u.range_max = UI_RANGES - 1;
+	u.var_ok = true;
+	ui_knob(&u, "VOLTS/DIV", -1);
+	CHECK(c->range == 11 && ui_vdiv(c) == 10.0f && w.ch[u.active_ch].range == 11);
+	ui_knob(&u, "VOLTS/DIV", 4);
+	CHECK(c->range == 7 && ui_vdiv(c) == 0.5f);
+	ui_key(&u, "VAR");
+	CHECK(c->var_vdiv == 0.5f && ui_vdiv(c) == 0.5f);
+	ui_knob(&u, "VOLTS/DIV", -3);					/* counter-clockwise: less sensitive */
+	CHECK(fabsf(c->var_vdiv - 0.53f) < 1e-6f && c->range == 7 && fabs(ui_vdiv(&w.ch[u.active_ch]) - 0.53) < 1e-6);
+	ui_knob(&u, "VOLTS/DIV", -47);
+	CHECK(fabsf(c->var_vdiv - 1.0f) < 1e-6f && c->range == 8);
+	ui_knob(&u, "VOLTS/DIV", -1000);
+	CHECK(c->var_vdiv == 10.0f);
+	ui_knob(&u, "VOLTS/DIV", 2000);
+	CHECK(c->var_vdiv == 0.002f && c->range == 0);
+	/* back to the nearest step: 0.7 is nearer 0.5 than 1 (on a log scale: below sqrt(0.5)) */
+	c->var_vdiv = 0.7f;
+	ui_key(&u, "VAR");
+	CHECK(c->var_vdiv == 0 && c->range == 7);
+	c->var_vdiv = 0.72f;
+	ui_key(&u, "VAR");
+	CHECK(c->var_vdiv == 0 && c->range == 8);
 }
 
 static void test_ui(void)
@@ -1621,8 +1925,10 @@ int main(int argc, char **argv)
 	test_identify_lc584();
 	test_lc584_buffer();
 	test_lc584_init();
+	test_lc584_calbnc();
 	test_lc584_cal();
 	test_lc584_acq();
+	test_lc584_var();
 	test_lc584_rate();
 	test_lc584_rec_read();
 	test_lc584_edge();
@@ -1642,6 +1948,10 @@ int main(int argc, char **argv)
 	test_panel_init_after_reset();
 	test_panel_map();
 	test_ui();
+	test_ui_var();
+	test_ui_roll();
+	test_math(&checks, &failures);
+	test_demod(&checks, &failures);
 	printf("%d checks, %d failed\n", checks, failures);
 	return failures != 0;
 }

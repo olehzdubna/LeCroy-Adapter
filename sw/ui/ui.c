@@ -6,8 +6,12 @@
 
 #include "ui.h"
 
-const float ui_ranges[UI_RANGES] = { 0.002f, 0.005f, 0.01f, 0.02f, 0.05f, 0.1f, 0.2f, 0.5f, 1.0f, 2.0f, 5.0f };
-const char *const ui_range_names[UI_RANGES] = { "2m", "5m", "10m", "20m", "50m", "100m", "200m", "500m", "1", "2", "5" };
+const float ui_ranges[UI_RANGES] = {
+	0.002f, 0.005f, 0.01f, 0.02f, 0.05f, 0.1f, 0.2f, 0.5f, 1.0f, 2.0f, 5.0f, 10.0f,
+};
+const char *const ui_range_names[UI_RANGES] = {
+	"2m", "5m", "10m", "20m", "50m", "100m", "200m", "500m", "1", "2", "5", "10",
+};
 
 /* time/div, 1-2-5 */
 static const double tdivs[] = {
@@ -107,6 +111,51 @@ void ui_init(struct ui *u, const struct ui_host *host)
 	u->s.trig_mode = UI_TRIG_AUTO;
 	u->active_ch = 1;
 	u->sample_min_ns = SAMPLE_MIN_NS;
+	u->range_max = 10;
+}
+
+double ui_vdiv(const struct ui_channel *c)
+{
+	return c->var_vdiv > 0 ? c->var_vdiv : ui_ranges[c->range];
+}
+
+#define VAR_DECADES	5	/* 1 mV .. 99 V */
+#define VAR_PER_DECADE	160
+
+float ui_var_step(float v, int n)
+{
+	static float grid[VAR_DECADES * VAR_PER_DECADE];
+	int i, j, lo, hi;
+
+	if (grid[0] == 0) {
+		for (j = i = 0; j < VAR_DECADES; j++) {
+			const double d = pow(10, j - 3) / 100;
+			int m;
+
+			for (m = 100; m < 200; m += 2)
+				grid[i++] = (float)(m * d);
+			for (m = 200; m < 500; m += 5)
+				grid[i++] = (float)(m * d);
+			for (m = 500; m < 1000; m += 10)
+				grid[i++] = (float)(m * d);
+		}
+	}
+	/* the grid value nearest v (v is on it, or the next one along) */
+	for (lo = 0, hi = VAR_DECADES * VAR_PER_DECADE - 1; hi - lo > 1;) {
+		i = (lo + hi) / 2;
+		if (grid[i] <= v)
+			lo = i;
+		else
+			hi = i;
+	}
+	i = fabsf(grid[hi] / v - 1) < fabsf(grid[lo] / v - 1) ? hi : lo;
+	i = clampi(i + n, 0, VAR_DECADES * VAR_PER_DECADE - 1);
+	return grid[i];
+}
+
+void ui_apply_timebase(struct ui *u)
+{
+	push_timebase(u);
 }
 
 void ui_apply_all(struct ui *u)
@@ -146,6 +195,60 @@ void ui_timebase(const struct ui *u, double *sample_ns, uint32_t *rec_points)
 	*rec_points = (n + 15) / 16 * 16;
 }
 
+bool ui_rolling(const struct ui *u)
+{
+	return u->roll_from_s > 0 && tdivs[u->s.tdiv] >= u->roll_from_s * 0.999;
+}
+
+double ui_trace_tp(const struct ui *u)
+{
+	const struct wave_hdr *h = &u->hdr;
+
+	if (h->status & WAVE_ST_ROLL)	/* the last point at the right edge */
+		return h->points - 1 - (100 - u->s.trig_pct) / 100.0 * UI_GRID_X * tdivs[u->s.tdiv] * 1e9 /
+		    (h->sample_ns * (h->decim != 0 ? h->decim : 1));
+	return (h->status & WAVE_ST_TRIGGERED) ? h->trig_pos : h->points * u->s.trig_pct / 100.0;
+}
+
+int ui_trace_first(const struct ui *u)
+{
+	return (u->hdr.status & WAVE_ST_ROLL) ? u->hdr.points - u->roll_valid : 0;
+}
+
+/* a roll reply: its points in at the right of data[], the rest moved left; a new start clears the traces */
+static void roll_frame(struct ui *u, const struct wave_hdr *hdr, const int8_t *data)
+{
+	double s;
+	uint32_t n;
+	int p, k = hdr->points, i, j = 0;
+
+	ui_timebase(u, &s, &n);
+	p = (int)(n <= WAVE_POINTS_MAX ? n : WAVE_POINTS_DEFAULT);	/* as ui_next_request asked */
+	if ((hdr->status & WAVE_ST_ROLL_START) || !(u->hdr.status & WAVE_ST_ROLL) || u->hdr.points != p ||
+	    u->hdr.decim != hdr->decim || u->hdr.sample_ns != hdr->sample_ns) {
+		memset(u->data, 0, sizeof(u->data));
+		u->roll_valid = 0;
+	}
+	if (k > p) {
+		data += k - p;	/* only the newest p of each channel */
+		j = 0;
+	}
+	for (i = 0; i < UI_CHANNELS; i++) {
+		const int m = k < p ? k : p;
+
+		memmove(u->data[i], u->data[i] + m, (size_t)(p - m));
+		if (hdr->ch_mask & (1u << i))
+			memcpy(u->data[i] + p - m, data + (size_t)j++ * k, (size_t)m);
+		else
+			memset(u->data[i] + p - m, 0, (size_t)m);
+	}
+	u->roll_valid = u->roll_valid + k < p ? u->roll_valid + k : p;
+	u->roll_next = hdr->roll_first + (uint32_t)k;
+	u->hdr = *hdr;
+	u->hdr.points = (uint16_t)p;
+	u->have_frame = true;
+}
+
 bool ui_next_request(struct ui *u, struct wave_req *req)
 {
 	double s;
@@ -165,9 +268,15 @@ bool ui_next_request(struct ui *u, struct wave_req *req)
 	req->points = (uint16_t)(n <= WAVE_POINTS_MAX ? n : WAVE_POINTS_DEFAULT);
 	req->ch_mask = 0;
 	for (int i = 0; i < UI_CHANNELS; i++)
-		if (u->s.ch[i].on || i == u->s.trig_src)
+		if (u->s.ch[i].on || i == u->s.trig_src || (u->need_mask & (1u << i)))
 			req->ch_mask |= (uint8_t)(1u << i);
 	req->trig_pct = (uint8_t)clampi(u->s.trig_pct, 1, 99);
+	if (ui_rolling(u)) {
+		/* the points since the last reply; the adapter waits for some */
+		req->flags = WAVE_REQ_ROLL;
+		req->timeout_ms = 200;
+		req->roll_pos = (uint16_t)u->roll_next;
+	}
 	return true;
 }
 
@@ -176,6 +285,10 @@ void ui_frame(struct ui *u, const struct wave_hdr *hdr, const int8_t *data)
 	int i, k = 0;
 
 	u->frames++;
+	if ((hdr->status & WAVE_ST_ROLL) && hdr->points <= WAVE_POINTS_MAX) {
+		roll_frame(u, hdr, data);
+		return;
+	}
 	if (!(hdr->status & (WAVE_ST_TRIGGERED | WAVE_ST_AUTO)) || hdr->points > WAVE_POINTS_MAX) {
 		/* keep the old traces and show the state; RETRY (a setting changed during the frame) is no state */
 		if (!(hdr->status & WAVE_ST_RETRY))
@@ -273,12 +386,33 @@ void ui_key(struct ui *u, const char *name)
 	} else if (strcmp(name, "ZERO") == 0) {
 		u->s.ch[u->active_ch].offset_div = 0;
 		push_vert(u, u->active_ch);
+	} else if (strcmp(name, "VAR") == 0) {
+		/* VOLTS/DIV in fine steps from the range, or back to the nearest 1-2-5 step */
+		struct ui_channel *c = &u->s.ch[u->active_ch];
+
+		if (!u->var_ok) {
+			ui_notice(u, "VAR: not on this model");
+		} else if (c->var_vdiv > 0) {
+			for (ch = 0; ch < u->range_max; ch++)
+				if (c->var_vdiv < sqrtf(ui_ranges[ch] * ui_ranges[ch + 1]))
+					break;
+			c->range = ch;
+			c->var_vdiv = 0;
+			push_vert(u, u->active_ch);
+		} else {
+			c->var_vdiv = ui_ranges[c->range];
+			push_vert(u, u->active_ch);
+		}
+		if (u->var_ok && u->active_ch == u->s.trig_src)
+			push_trigger(u);
 	} else if (strcmp(name, "FIND") == 0) {
 		/* centre the active trace: its mean to the middle of the screen */
-		if (u->have_frame && (u->hdr.ch_mask & (1u << u->active_ch))) {
-			for (int i = 0; i < u->hdr.points; i++)
+		const int f = ui_trace_first(u);
+
+		if (u->have_frame && (u->hdr.ch_mask & (1u << u->active_ch)) && u->hdr.points > f) {
+			for (int i = f; i < u->hdr.points; i++)
 				mean += u->data[u->active_ch][i];
-			mean /= (float)u->hdr.points * u->hdr.ch[u->active_ch].counts_per_div;
+			mean /= (float)(u->hdr.points - f) * u->hdr.ch[u->active_ch].counts_per_div;
 			u->s.ch[u->active_ch].offset_div -= mean;
 			push_vert(u, u->active_ch);
 		}
@@ -308,8 +442,22 @@ void ui_knob(struct ui *u, const char *name, int delta)
 	struct ui_channel *c = &u->s.ch[u->active_ch];
 	int v;
 
-	if (strcmp(name, "VOLTS/DIV") == 0) {
-		v = clampi(c->range - delta, 0, UI_RANGES - 1);	/* clockwise: more sensitive */
+	if (strcmp(name, "VOLTS/DIV") == 0 && c->var_vdiv > 0) {
+		/* VAR: about 2 % a click, 2 mV to the least sensitive range; the range follows (the setting at or below) */
+		const float lo = ui_ranges[0], hi = ui_ranges[u->range_max];
+		float w = ui_var_step(c->var_vdiv, -delta);
+
+		w = w < lo ? lo : w > hi ? hi : w;
+		if (w != c->var_vdiv) {
+			c->var_vdiv = w;
+			for (c->range = 0; c->range < u->range_max && ui_ranges[c->range + 1] <= w * 1.0001f; c->range++)
+				;
+			push_vert(u, u->active_ch);
+			if (u->active_ch == u->s.trig_src)
+				push_trigger(u);
+		}
+	} else if (strcmp(name, "VOLTS/DIV") == 0) {
+		v = clampi(c->range - delta, 0, u->range_max);	/* clockwise: more sensitive */
 		if (v != c->range) {
 			c->range = v;
 			push_vert(u, u->active_ch);
@@ -414,7 +562,7 @@ static void draw_traces(struct ui *u, struct ui_canvas *c, const struct layout *
 	if (!u->have_frame || h->points == 0)
 		return;
 	/* the trigger at trig_pct of the screen; untriggered frames at trig_pct of the record */
-	tp = (h->status & WAVE_ST_TRIGGERED) ? h->trig_pos : h->points * u->s.trig_pct / 100.0;
+	tp = ui_trace_tp(u);
 	step = h->sample_ns * h->decim / tdiv_ns * l->div;	/* pixels per point */
 	x0 = l->gx + u->s.trig_pct / 100.0 * l->gw - tp * step;
 	ui_clip(c, l->gx + 1, l->gy + 1, l->gx + l->gw, l->gy + l->gh);
@@ -424,10 +572,10 @@ static void draw_traces(struct ui *u, struct ui_canvas *c, const struct layout *
 		cpd = h->ch[ch].counts_per_div > 0 ? h->ch[ch].counts_per_div : UI_COUNTS_PER_DIV;
 		for (v = -128; v < 128; v++)
 			ypx[v + 128] = (int16_t)lround(cy - v / cpd * l->div);
-		for (i = 0; i < h->points; i++) {
+		for (i = ui_trace_first(u); i < h->points; i++) {
 			x = (int)(x0 + i * step + 0.5);
 			y = ypx[u->data[ch][i] + 128];
-			if (i > 0)
+			if (i > ui_trace_first(u))
 				ui_line(c, px, py, x, y, ch_col[ch]);
 			px = x;
 			py = y;
@@ -557,6 +705,8 @@ static void draw_status(struct ui *u, struct ui_canvas *c, const struct layout *
 		col = COL_WARN;
 	} else if (u->hdr.status & WAVE_ST_TIMEOUT) {
 		st = "WAITING";
+	} else if (u->hdr.status & WAVE_ST_ROLL) {
+		st = "ROLL";
 	} else if (u->hdr.status & WAVE_ST_TRIGGERED) {
 		st = "TRIG'D";
 	} else {
@@ -576,7 +726,7 @@ static void draw_status(struct ui *u, struct ui_canvas *c, const struct layout *
 	for (ch = 0; ch < UI_CHANNELS; ch++) {
 		const struct ui_channel *k = &u->s.ch[ch];
 
-		fmt_eng(t, sizeof(t), ui_ranges[k->range], "V/div");
+		fmt_eng(t, sizeof(t), ui_vdiv(k), "V/div");
 		snprintf(b, sizeof(b), "%d%s %s %s%s %+.2f div", ch + 1, ch == u->active_ch ? "*" : " ", t,
 		    cpl_names[k->coupling], k->bwl ? (k->bwl == 1 ? " BW200" : " BW25") : "", k->offset_div);
 		y = l->bottom + 4 + (ch / 2) * ui_font_8x16.h;

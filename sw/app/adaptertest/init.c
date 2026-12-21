@@ -1492,10 +1492,11 @@ static int cmd_tcal(int argc, char **argv)
 /* vcal [ch|all] [range|all] [settle ms]: vertical calibration (m93xx_vcal_run), then the channel's range again */
 /* vert <1..4|all> <V/div> [dc|ac] [offset div]: a calibrated range at 1 Mohm (9304: fe; 937x: m937x_vert_set) */
 /*
- * vert on the LC584 (docs/12 §11.14): the gain calibration's table (vcal584, cal load). A fifth argument sets the
+ * vert on the LC584 (docs/12 §11.14): the gain calibration's table (vcal584, cal load) for its 1-2-5 values, and any
+ * other V/div from 2 mV to 10 V through VAR (lc584_vert_var, vvar584; "0.62" or "620m"). A fifth argument sets the
  * bandwidth limit; without it the limit stays.
  */
-static int vert_lc584(int argc, char **argv, int range, bool dc, double off)
+static int vert_lc584(int argc, char **argv, double vdiv, bool dc, double off)
 {
 	static const char *const names[] = { "full", "200m", "25m" };
 	static const uint32_t bits[] = { 0, LFE_BWL_200M, LFE_BWL_25M };
@@ -1509,15 +1510,16 @@ static int vert_lc584(int argc, char **argv, int range, bool dc, double off)
 		k0 = 0;
 		k1 = 3;
 	}
-	if (!lc584_ready || b == 3 || k0 < 0 || k1 > 3) {
-		printf("usage: vert <1..4|all> <range> [dc|ac] [offset div] [full|200m|25m] (after lc584 init)\n");
+	if (!lc584_ready || b == 3 || k0 < 0 || k1 > 3 || !(vdiv >= LC584_VDIV_MIN * 0.9999 &&
+	    vdiv <= LC584_VDIV_MAX * 1.0001)) {
+		printf("usage: vert <1..4|all> <V/div 2m..10> [dc|ac] [offset div] [full|200m|25m] (after lc584 init)\n");
 		return 1;
 	}
 	for (k = k0; k <= k1 && rv >= 0; k++) {
 		bwl = argc > 5 ? bits[b] : lregs.fe[k] & (LFE_BWL_200M | LFE_BWL_25M);
-		rv = lc584_vert_set(&bus, &lregs, k, range, !dc, (float)off, bwl, delay_ms, NULL);
+		rv = lc584_vert_var(&bus, &lregs, k, vdiv, !dc, (float)off, bwl, delay_ms, NULL);
 		if (rv == -ENODATA)
-			printf("ch%d: range not calibrated (vcal584, or cal load)\n", k + 1);
+			printf("ch%d: %s V/div not calibrated (vcal584, vvar584, or cal load)\n", k + 1, argv[2]);
 		else if (rv < 0)
 			printf("ch%d: error %d\n", k + 1, rv);
 		else
@@ -1528,6 +1530,19 @@ static int vert_lc584(int argc, char **argv, int range, bool dc, double off)
 	return rv < 0;
 }
 
+/* a V/div: "0.62", "620m", "10" */
+static double vdiv_arg(const char *s)
+{
+	char *end;
+	double v = strtod(s, &end);
+
+	if (end == s)
+		return -1;
+	if (strcmp(end, "m") == 0)
+		return v / 1000;
+	return *end == 0 ? v : -1;
+}
+
 static int cmd_vert(int argc, char **argv)
 {
 	int ch, c0, c1, range, rv = 0;
@@ -1536,13 +1551,14 @@ static int cmd_vert(int argc, char **argv)
 
 	if (!need_bus())
 		return 1;
+	if (mi.family == FAMILY_LC584 && argc > 2)	/* vert_lc584 gives the usage for a wrong V/div or coupling */
+		return vert_lc584(argc, argv, argc == 3 || strcmp(argv[3], "dc") == 0 || strcmp(argv[3], "ac") == 0 ?
+		    vdiv_arg(argv[2]) : -1, dc, off);
 	range = argc > 2 ? fe_range(argv[2]) : -1;
 	if (argc < 3 || range < M93_RANGE_MIN || (argc > 3 && strcmp(argv[3], "dc") != 0 && strcmp(argv[3], "ac") != 0)) {
 		printf("usage: vert <1..4|all> <2m 5m 10m 20m 50m 100m 200m 500m 1 2 5> [dc|ac] [offset div]\n");
 		return 1;
 	}
-	if (mi.family == FAMILY_LC584)
-		return vert_lc584(argc, argv, range, dc, off);
 	if (mi.family != FAMILY_93XX || (mi.cls != 0 && !is937x())) {
 		printf("vert: no main board identified (init9304 or init9374)\n");
 		return 1;
@@ -2127,6 +2143,8 @@ static int lc584_set(int argc, char **argv)
 #define L584_HYST	4.0f		/* counts: an eighth of a division */
 #define L584_WAIT_MS	1u		/* arm to stop, besides the time the ring takes to fill */
 #define L584_DEPHASE_US	1000u		/* a try stops 0 to this much after a tick (l584_delay) */
+/* samples a record may take before the rate drops below 100 MS/s: an LC584 set to a 10 k record (docs/04 §3.1) */
+#define L584_REC_TARGET	10000u
 
 static struct {
 	uint32_t rec;		/* record in samples of the hardware rate (tb584) */
@@ -2134,8 +2152,120 @@ static struct {
 	bool falling;
 	float level;		/* counts */
 	bool stride;		/* decimated reads with lc584_rec_read()'s stride (docs/12 §11.18) */
+	uint32_t tb_gen;	/* tb584 settings so far: a roll at the old rate starts again */
 } l584 = { .rec = 1072, .stride = true };
 static int8_t l584_src[LC584_ACQ_MAX];
+
+/*
+ * Roll on the wave port (WAVE_REQ_ROLL, docs/12 §11.22): a free-running acquisition with the MAM424s' roll bits
+ * on (§11.21). roll_task takes the blocks of the four channels every tick and keeps every decim-th sample in a
+ * ring per channel; a request gets the points after the one it names. One block more waits in the MAMs; a block
+ * not read before the one after it is lost (counted from the time between reads). cmd_lock around all of it.
+ */
+#define L584_ROLL_RING		8192u		/* points a channel, a power of 2 */
+#define L584_ROLL_IDLE_MS	1500u		/* no roll request for this long: stop */
+#define L584_ROLL_WAIT_MS	200u		/* a request waits for new points this long at most */
+#define L584_ROLL_MIN_PS	50000000u	/* 50 us a sample: a block every 3.2 ms, read each 1 ms tick */
+#define L584_ROLL_STALE		8u		/* the first block's first reads (9.3.0 drops them) */
+static struct {
+	bool on;
+	uint32_t decim, phase, tb_gen;
+	volatile uint32_t wr;		/* points written, never reset: a request names a point by it */
+	unsigned stale;
+	uint64_t block_ns, last_req_ns, last_read_ns;
+	uint32_t blocks, lost, starts;
+	int8_t ring[4][L584_ROLL_RING];
+} l584r;
+static uint16_t l584r_blk[4][LC584_MAM_BLOCK];
+
+static void l584_roll_stop(void)
+{
+	struct lc584_acq_info ai;
+
+	if (!l584r.on)
+		return;
+	l584r.on = false;
+	lc584_roll_off(&bus);
+	lc584_acq_stop(&bus, &lregs, &ai);
+}
+
+static int l584_roll_start(uint32_t decim)
+{
+	l584_roll_stop();
+	if (lc584_period_ps(&lregs) < L584_ROLL_MIN_PS || decim == 0)
+		return -ERANGE;
+	if (lc584_acq_arm(&bus, &lregs, L584_REC_TARGET) != 0 || lc584_roll_on(&bus) != 0) {
+		lc584_roll_off(&bus);
+		l584r.on = true;
+		l584_roll_stop();
+		return -EIO;
+	}
+	l584r.decim = decim;
+	l584r.phase = 0;
+	l584r.tb_gen = l584.tb_gen;
+	l584r.stale = L584_ROLL_STALE;
+	l584r.block_ns = lc584_period_ps(&lregs) * LC584_MAM_BLOCK / 1000u;
+	l584r.last_read_ns = rtems_clock_get_uptime_nanoseconds();
+	l584r.blocks = l584r.lost = 0;
+	l584r.starts++;
+	l584r.on = true;
+	return 0;
+}
+
+/* the waiting blocks: at most two (the one flagged and the one more the MAMs hold) */
+static void l584_roll_poll(void)
+{
+	uint64_t now, gap;
+	unsigned k, ch, i;
+	uint8_t st;
+
+	for (k = 0; k < 2; k++) {
+		if (lc584_roll_st(&bus, 0, &st) != 0 || !(st & MAM_ST_BLOCK))
+			return;
+		now = rtems_clock_get_uptime_nanoseconds();
+		gap = now - l584r.last_read_ns;
+		if (k == 0 && gap > 3 * l584r.block_ns)
+			l584r.lost += (uint32_t)(gap / l584r.block_ns - 2);
+		l584r.last_read_ns = now;
+		if (lc584_roll_ack(&bus, 0, st) != 0)
+			return;
+		for (ch = 0; ch < 4; ch++)
+			if (lc584_roll_read(&bus, (int)ch, l584r_blk[ch], LC584_MAM_BLOCK, false) != 0)
+				return;
+		l584r.blocks++;
+		for (i = 0; i < LC584_MAM_BLOCK; i++) {
+			if (l584r.stale != 0) {
+				l584r.stale--;
+				continue;
+			}
+			if (l584r.phase == 0) {
+				const uint32_t w = l584r.wr % L584_ROLL_RING;
+
+				for (ch = 0; ch < 4; ch++)
+					l584r.ring[ch][w] = (int8_t)(l584r_blk[ch][i] >> 8);
+				__asm__ volatile("" ::: "memory");
+				l584r.wr++;
+			}
+			l584r.phase = l584r.phase + 1 < l584r.decim ? l584r.phase + 1 : 0;
+		}
+	}
+}
+
+static rtems_task roll_task(rtems_task_argument arg)
+{
+	(void)arg;
+	for (;;) {
+		rtems_task_wake_after(1);
+		if (!l584r.on)
+			continue;
+		rtems_recursive_mutex_lock(&cmd_lock);
+		if (l584r.on && rtems_clock_get_uptime_nanoseconds() - l584r.last_req_ns > L584_ROLL_IDLE_MS * 1000000ull)
+			l584_roll_stop();
+		else if (l584r.on)
+			l584_roll_poll();
+		rtems_recursive_mutex_unlock(&cmd_lock);
+	}
+}
 
 /* lc584 rec: a decimated read both ways, compared, with the time each took */
 static int lc584_rec_check(int ch, uint32_t first, unsigned n, unsigned decim)
@@ -2185,6 +2315,7 @@ static int cmd_lc584(int argc, char **argv)
 	if (!need_bus())
 		return 1;
 	if (argc == 2 && strcmp(argv[1], "init") == 0) {
+		l584_roll_stop();
 		/* init writes the front-end frames as after _RESET: a clamped one goes back in three frames first */
 		for (ch = 0; lc584_ready && ch < 4; ch++)
 			if (lregs.fe[ch] & LFE_CLAMP)
@@ -2261,16 +2392,17 @@ static int cmd_lc584(int argc, char **argv)
 
 /*
  * tb584 <sample ns> <points>: the LC584's sample period for the wave port. The hardware runs at the longest of its
- * measured periods that divides the one asked for (lc584_rate_best); the record is points samples of the period
- * asked for, so every decim-th sample of the hardware's. Decimal numbers.
+ * periods that divides the one asked for (lc584_rate_best) and is no longer than 10 ns or, if longer, than a record
+ * of L584_REC_TARGET samples allows: at 100 points a division 100 MS/s up to 10 us/div, then 50 MS/s at 20 us/div,
+ * 20 MS/s at 50 us/div, 1 MS/s at 1 ms/div, as on an LC584 with a 10 k record. The record is points samples of the
+ * period asked for, so every decim-th sample of the hardware's. Decimal numbers.
  */
 static int cmd_tb584(int argc, char **argv)
 {
 	double ns = argc == 3 ? strtod(argv[1], NULL) : 0;
 	unsigned long pts = argc == 3 ? strtoul(argv[2], NULL, 10) : 0;
-	uint64_t rec;
-	uint32_t ps;
-	unsigned n;
+	uint64_t rec, ps, max_ps;
+	uint32_t n;
 
 	if (argc == 3 && strcmp(argv[1], "stride") == 0 && (strcmp(argv[2], "on") == 0 || strcmp(argv[2], "off") == 0))
 		l584.stride = strcmp(argv[2], "on") == 0;
@@ -2279,21 +2411,24 @@ static int cmd_tb584(int argc, char **argv)
 		    lc584_period_ps(&lregs) / 1000.0, (unsigned)l584.rec, l584.stride ? "with stride" : "by blocks");
 		return 0;
 	}
-	if (!lc584_ready || !(ns >= 0.25 && ns <= 1e6) || pts < 16 || pts > LC584_ACQ_MAX) {
+	if (!lc584_ready || !(ns >= 0.25 && ns <= 1e8) || pts < 16 || pts > LC584_ACQ_MAX) {
 		printf("usage: tb584 [<sample ns> <points> | stride on|off] (after lc584 init)\n");
 		return 1;
 	}
-	ps = (uint32_t)(ns * 1000 + 0.5);
-	n = lc584_rate_best(&lregs, ps);
+	ps = (uint64_t)(ns * 1000 + 0.5);
+	max_ps = (ps * pts + L584_REC_TARGET - 1) / L584_REC_TARGET;
+	n = lc584_rate_best(&lregs, ps, max_ps > LC584_SAMPLE_PS ? max_ps : LC584_SAMPLE_PS);
 	if (n == 0) {
-		printf("tb584: no sample period of the LC584 divides %u ps\n", (unsigned)ps);
+		printf("tb584: no sample period of the LC584 divides %llu ps\n", (unsigned long long)ps);
 		return 1;
 	}
 	lc584_rate_set(&lregs, n);
-	rec = (uint64_t)pts * (ps / lc584_period_ps(&lregs));
+	rec = pts * (ps / lc584_period_ps(&lregs));
 	l584.rec = rec < L584_REC_MAX ? (uint32_t)rec : L584_REC_MAX;
-	printf("tb584: %.2f ns per sample (MCG N = %u), record %u samples%s\n", lc584_period_ps(&lregs) / 1000.0, n,
-	    (unsigned)l584.rec, rec > L584_REC_MAX ? ", the longest (the trace is shorter than asked for)" : "");
+	l584.tb_gen++;
+	printf("tb584: %.2f ns per sample (divider %u%s), record %u samples%s\n", lc584_period_ps(&lregs) / 1000.0,
+	    (unsigned)n, n >= 200 && n % 100 == 0 ? ", through the MTB411" : "", (unsigned)l584.rec,
+	    rec > L584_REC_MAX ? ", the longest (the trace is shorter than asked for)" : "");
 	return 0;
 }
 
@@ -2313,6 +2448,194 @@ static int cmd_trig584(int argc, char **argv)
 	}
 	printf("trig584: ch%d %s, %.1f counts (%.2f div)\n", l584.src + 1, l584.falling ? "falling" : "rising",
 	    (double)l584.level, (double)l584.level / LC584_COUNTS_PER_DIV);
+	return 0;
+}
+
+/*
+ * calbnc [default | <cal|off|passfail|trigout|trigrdy|dc> [square|pulse] [<Hz>] [<mV>]]: the CAL BNC as UTILITIES,
+ * CAL BNC Setup sets it (lc584_calbnc). What is left out stays as it was; Hz 500 .. 2000000 in 1-2-5 steps, mV
+ * 50 .. 1000 into 1 Mohm. Alone it shows the set-up.
+ */
+/*
+ * roll584 <us a sample> <blocks> [word|byte]: the roll probe (docs/12 §11.21). Arms a free-running acquisition at
+ * that sample period with roll on, polls letter a's reference chip every tick for a block (ST bit 7), acknowledges
+ * it and reads its 64 samples of each channel from the data ports (the first block's first 8 dropped, as 9.3.0),
+ * then stops. Prints the block times, the status bytes and the samples of BNC 1.
+ */
+#define ROLL_PROBE_MAX	400u
+static uint16_t roll_probe[4][ROLL_PROBE_MAX * LC584_MAM_BLOCK];
+
+static int cmd_roll584(int argc, char **argv)
+{
+	static uint32_t t_us[ROLL_PROBE_MAX];
+	static uint8_t st_seen[ROLL_PROBE_MAX], st_after[ROLL_PROBE_MAX];
+	static uint16_t polls[ROLL_PROBE_MAX];
+	struct lc584_acq_info ai;
+	unsigned blocks, nb = 0, i, ch, keep, idle = 0;
+	double us;
+	uint64_t ps, t0 = rtems_clock_get_uptime_nanoseconds(), limit_ns;
+	uint32_t n;
+	bool bytes;
+	uint8_t st, st0, st1;
+	int rv = 0;
+
+	if (argc == 1) {
+		printf("roll: %s, %u samples a point, points written %lu, blocks %lu, lost %lu, starts %lu\n",
+		    l584r.on ? "on" : "off", (unsigned)l584r.decim, (unsigned long)l584r.wr,
+		    (unsigned long)l584r.blocks, (unsigned long)l584r.lost, (unsigned long)l584r.starts);
+		return 0;
+	}
+	if (argc < 3 || (us = strtod(argv[1], NULL)) < 0.01 || us > 100000 || (blocks = strtoul(argv[2], NULL, 0)) < 1 ||
+	    blocks > ROLL_PROBE_MAX || (argc > 3 && strcmp(argv[3], "word") != 0 && strcmp(argv[3], "byte") != 0)) {
+		printf("usage: roll584 [<us a sample> <blocks 1..%u> [word|byte]] (none: the wave port's roll)\n",
+		    ROLL_PROBE_MAX);
+		return 1;
+	}
+	if (!lc584_ready) {
+		printf("roll584: after lc584 init\n");
+		return 1;
+	}
+	bytes = argc > 3 && strcmp(argv[3], "byte") == 0;
+	l584_roll_stop();
+	ps = (uint64_t)(us * 1e6 + 0.5);
+	n = lc584_rate_best(&lregs, ps, ps);
+	if (n == 0 || lc584_rate_set(&lregs, n) != 0 || lc584_period_ps(&lregs) != ps) {
+		printf("roll584: %.3f us is not a sample period of the LC584\n", us);
+		return 1;
+	}
+	printf("roll584: %.3f us a sample, a block of 64 every %.3f ms, %s reads\n", us, us * 64 / 1000,
+	    bytes ? "two byte" : "word");
+	if (lc584_acq_arm(&bus, &lregs, 10000) != 0 || lc584_roll_st(&bus, 0, &st0) != 0 ||
+	    lc584_roll_st(&bus, 1, &st1) != 0) {
+		printf("roll584: arm failed\n");
+		return 1;
+	}
+	printf("ST after the arm: a %02x b %02x\n", st0, st1);
+	if (lc584_roll_on(&bus) != 0 || lc584_roll_st(&bus, 0, &st0) != 0 || lc584_roll_st(&bus, 1, &st1) != 0) {
+		printf("roll584: roll on failed\n");
+		rv = 1;
+		goto stop;
+	}
+	printf("ST after roll on: a %02x b %02x\n", st0, st1);
+	t0 = rtems_clock_get_uptime_nanoseconds();
+	limit_ns = (uint64_t)(us * 1000 * 64 * (blocks + 4)) + 500000000u;
+	while (nb < blocks && rtems_clock_get_uptime_nanoseconds() - t0 < limit_ns) {
+		if (lc584_roll_st(&bus, 0, &st) != 0) {
+			rv = 1;
+			break;
+		}
+		if (!(st & MAM_ST_BLOCK)) {
+			idle++;
+			rtems_task_wake_after(1);
+			continue;
+		}
+		t_us[nb] = (uint32_t)((rtems_clock_get_uptime_nanoseconds() - t0) / 1000);
+		st_seen[nb] = st;
+		polls[nb] = (uint16_t)(idle < 65535 ? idle : 65535);
+		idle = 0;
+		if (lc584_roll_ack(&bus, 0, st) != 0) {
+			rv = 1;
+			break;
+		}
+		for (ch = 0; ch < 4 && rv == 0; ch++)
+			rv = lc584_roll_read(&bus, (int)ch, &roll_probe[ch][nb * LC584_MAM_BLOCK], LC584_MAM_BLOCK, bytes);
+		if (rv != 0 || lc584_roll_st(&bus, 0, &st_after[nb]) != 0) {
+			rv = 1;
+			break;
+		}
+		nb++;
+	}
+stop:
+	lc584_roll_off(&bus);
+	lc584_acq_stop(&bus, &lregs, &ai);
+	printf("%u blocks in %.1f ms (asked %u); MTB status at the stop %02x\n", nb,
+	    (rtems_clock_get_uptime_nanoseconds() - t0) / 1e6, blocks, ai.mtb_st);
+	if (nb == 0)
+		return 1;
+	printf("block   t us  dt us  ST  ST after  idle polls\n");
+	for (i = 0; i < nb; i++)
+		if (i < 12 || i + 3 >= nb)
+			printf("%5u %7lu %6ld  %02x  %02x  %u\n", i, (unsigned long)t_us[i],
+			    i ? (long)(t_us[i] - t_us[i - 1]) : 0L, st_seen[i], st_after[i], polls[i]);
+	if (nb > 2)
+		printf("mean interval %.1f us (expected %.1f)\n", (t_us[nb - 1] - t_us[0]) / (double)(nb - 1), us * 64);
+	for (ch = 0; ch < 4; ch++) {
+		const uint16_t *d = roll_probe[ch];
+		unsigned hmin = 255, hmax = 0, lmin = 255, lmax = 0;
+		int8_t h;
+
+		keep = nb * LC584_MAM_BLOCK;
+		for (i = 8; i < keep; i++) {
+			h = (int8_t)(d[i] >> 8);
+			hmin = (unsigned)(h + 128) < hmin ? (unsigned)(h + 128) : hmin;
+			hmax = (unsigned)(h + 128) > hmax ? (unsigned)(h + 128) : hmax;
+			lmin = (d[i] & 0xff) < lmin ? (d[i] & 0xff) : lmin;
+			lmax = (d[i] & 0xff) > lmax ? (d[i] & 0xff) : lmax;
+		}
+		printf("BNC %u: high byte %d..%d (signed), low byte %02x..%02x\n", ch + 1, (int)hmin - 128,
+		    (int)hmax - 128, lmin, lmax);
+	}
+	printf("BNC 1, the first 32 words:");
+	for (i = 0; i < 32 && i < nb * LC584_MAM_BLOCK; i++)
+		printf("%s%04x", i % 16 ? " " : "\n  ", roll_probe[0][i]);
+	printf("\nBNC 1, the mean of the high byte (signed) a block:");
+	for (i = 0; i < nb && i < 64; i++) {
+		long sum = 0;
+		unsigned j;
+
+		for (j = i ? 0 : 8; j < LC584_MAM_BLOCK; j++)
+			sum += (int8_t)(roll_probe[0][i * LC584_MAM_BLOCK + j] >> 8);
+		printf("%s%4ld", i % 16 ? " " : "\n  ", sum / (long)(LC584_MAM_BLOCK - (i ? 0 : 8)));
+	}
+	printf("\n");
+	return rv;
+}
+
+static int cmd_calbnc(int argc, char **argv)
+{
+	const struct lc584_calbnc *c = &lregs.calbnc;
+	unsigned long hz = c->hz, mv = c->mv;
+	int i = 2, mode = c->mode, rv;
+	bool pulse = c->pulse;
+	char *end;
+
+	if (!lc584_ready) {
+		printf("calbnc: after lc584 init\n");
+		return 1;
+	}
+	if (argc == 2 && strcmp(argv[1], "default") == 0) {
+		mode = LCB_CAL;
+		pulse = false;
+		hz = LCB_HZ_DEFAULT;
+		mv = LCB_MV_DEFAULT;
+	} else if (argc >= 2) {
+		for (mode = 0; mode < LCB_MODES && strcmp(argv[1], lc584_calbnc_names[mode]) != 0; mode++)
+			;
+		if (i < argc && (strcmp(argv[i], "square") == 0 || strcmp(argv[i], "pulse") == 0))
+			pulse = argv[i++][0] == 'p';
+		if (i < argc) {
+			hz = strtoul(argv[i], &end, 10);
+			i += *end == '\0';
+		}
+		if (i < argc) {
+			mv = strtoul(argv[i], &end, 10);
+			i += *end == '\0';
+		}
+	}
+	rv = argc < 2 ? 0 : i < argc || hz > UINT32_MAX || mv > LCB_MV_MAX ? -EINVAL :
+	    lc584_calbnc(&bus, &lregs, mode, pulse, (uint32_t)hz, (unsigned)mv);
+	if (rv == -EINVAL) {
+		printf("usage: calbnc [default | <cal|off|passfail|trigout|trigrdy|dc> [square|pulse] [<Hz 500..2000000, "
+		    "1-2-5>] [<mV 50..1000>]]\n");
+		return 1;
+	}
+	if (rv != 0) {
+		printf("calbnc: bus error\n");
+		return 1;
+	}
+	printf("calbnc: %s%s, %u Hz, %u mV (latch %02x)\n", lc584_calbnc_names[c->mode],
+	    c->mode == LCB_CAL ? (c->pulse ? " pulse" : " square") : "", (unsigned)c->hz, (unsigned)c->mv,
+	    lregs.calosc);
 	return 0;
 }
 
@@ -2344,6 +2667,45 @@ static int cmd_vcal584(int argc, char **argv)
 	v->zero = (uint16_t)hex(argv[4]);
 	v->per_div = (float)pd;
 	v->valid = true;
+	return 0;
+}
+
+/*
+ * vvar584 <1..4> att <÷10> <÷100>: the attenuator factors of an input's VAR data (the knots go);
+ * vvar584 <1..4> <1|2|5> <code hex> <counts/V> <zero code> <kappa>: one knot of a gain step, codes rising;
+ * vvar584 alone: the knots of each input. From cal_frame*.json by tools/lc584_proto/gaincal/vcal584.py; cal save
+ * keeps them (lc584_var_att, lc584_var_add, docs/12 §11.20).
+ */
+static int cmd_vvar584(int argc, char **argv)
+{
+	int k = argc >= 2 ? (int)strtol(argv[1], NULL, 10) - 1 : -1, rv = -EINVAL, i;
+	char *end = NULL;
+
+	if (argc == 1) {
+		for (k = 0; k < 4; k++) {
+			const struct lc584_var *v = &lregs.var[k];
+
+			printf("ch%d: att %.4f %.3f, knots x1 %u x2 %u x5 %u", k + 1, (double)v->att[0], (double)v->att[1],
+			    v->n[0], v->n[1], v->n[2]);
+			for (i = 0; i < 3; i++)
+				if (v->n[i] != 0)
+					printf("; x%d %04x..%04x %.1f..%.1f", i == 0 ? 1 : i == 1 ? 2 : 5, v->k[i][0].code,
+					    v->k[i][v->n[i] - 1].code, exp((double)v->k[i][0].ln_s),
+					    exp((double)v->k[i][v->n[i] - 1].ln_s));
+			printf("\n");
+		}
+		return 0;
+	}
+	if (argc == 5 && strcmp(argv[2], "att") == 0)
+		rv = lc584_var_att(&lregs, k, strtod(argv[3], NULL), strtod(argv[4], NULL));
+	else if (argc == 7)
+		rv = lc584_var_add(&lregs, k, (int)strtol(argv[2], &end, 10), hex(argv[3]), strtod(argv[4], NULL),
+		    strtod(argv[5], NULL), strtod(argv[6], NULL));
+	if (rv != 0) {
+		printf("%s\nusage: vvar584 [<1..4> att <÷10> <÷100> | <1..4> <1|2|5> <code hex> <counts/V> <zero> <kappa>]\n",
+		    rv == -ENOSPC ? "vvar584: no room for another knot" : "vvar584: refused (order, or a value)");
+		return 1;
+	}
 	return 0;
 }
 
@@ -2409,7 +2771,7 @@ static void wave_ch_lc584(struct wave_ch *c, int k)
 	c->bwl = bwl & LFE_BWL_25M ? WAVE_BWL_25M : bwl ? WAVE_BWL_200M : WAVE_BWL_FULL;
 	if (lregs.range[k] == 0)
 		return;
-	c->volts_per_div = (float)m93xx_range_vdiv(lregs.range[k]);
+	c->volts_per_div = lregs.vdiv[k] > 0 ? lregs.vdiv[k] : (float)m93xx_range_vdiv(lregs.range[k]);
 	c->offset_div = lregs.offset_div[k];
 	c->range = lregs.range[k];
 	c->flags = WAVE_CH_SET;
@@ -2437,12 +2799,81 @@ static void l584_delay(void *arg, unsigned ms)
 	rtems_counter_delay_nanoseconds((lcg >> 8) % L584_DEPHASE_US * 1000u);
 }
 
+/*
+ * WAVE_REQ_ROLL (wave_proto.h): starts the roll when it is off or the time base or the point spacing changed, then
+ * waits up to timeout_ms (at most L584_ROLL_WAIT_MS) for points after roll_pos and sends them, req.points at most
+ * (the newest, when more came in). Every channel asked for; no trigger.
+ */
+static size_t wave_roll_lc584(const struct wave_req *req, uint32_t seq, uint8_t *out, size_t max)
+{
+	struct wave_hdr *h = (struct wave_hdr *)out;
+	int8_t *data = (int8_t *)(out + sizeof(*h));
+	const unsigned points = req->points != 0 ? req->points : WAVE_POINTS_DEFAULT;
+	const unsigned wait = req->timeout_ms < L584_ROLL_WAIT_MS ? req->timeout_ms : L584_ROLL_WAIT_MS;
+	uint64_t t0 = rtems_clock_get_uptime_nanoseconds();
+	uint32_t decim, wr, from;
+	unsigned k, i, n = 0, m = 0;
+	bool start = false;
+
+	wave_hdr_init(h, seq, 0);
+	h->trig_level_div = NAN;
+	rtems_recursive_mutex_lock(&cmd_lock);
+	if (!bus_ready || !lc584_ready || points < 16 || points > WAVE_POINTS_MAX || points > l584.rec ||
+	    sizeof(*h) + 4u * points > max)
+		goto fail;
+	decim = l584.rec / points;
+	if (!l584r.on || l584r.decim != decim || l584r.tb_gen != l584.tb_gen) {
+		if (l584_roll_start(decim) != 0)
+			goto fail;
+		start = true;
+	}
+	l584r.last_req_ns = t0;
+	wr = l584r.wr;
+	/* the newest point numbered roll_pos (low 16 bits), or now */
+	from = start ? wr : wr - (uint16_t)(wr - req->roll_pos);
+	if (wr - from > L584_ROLL_RING)
+		from = wr - points;
+	rtems_recursive_mutex_unlock(&cmd_lock);
+	while (l584r.wr == from && l584r.on && rtems_clock_get_uptime_nanoseconds() - t0 < wait * 1000000ull)
+		rtems_task_wake_after(1);
+	rtems_recursive_mutex_lock(&cmd_lock);
+	wr = l584r.wr;
+	__asm__ volatile("" ::: "memory");
+	n = wr - from < points ? wr - from : points;
+	from = wr - n;
+	for (k = 0; k < 4; k++) {
+		if (!(req->ch_mask & (1u << k)))
+			continue;
+		for (i = 0; i < n; i++)
+			data[m * n + i] = l584r.ring[k][(from + i) % L584_ROLL_RING];
+		h->ch_mask |= (uint8_t)(1u << k);
+		m++;
+	}
+	h->status = WAVE_ST_ROLL | (start ? WAVE_ST_ROLL_START : 0);
+	h->points = (uint16_t)n;
+	h->roll_first = from;
+	h->decim = decim;
+	h->rec_points = l584.rec;
+	h->sample_ns = lc584_period_ps(&lregs) / 1000.0;
+	for (k = 0; k < 4; k++)
+		wave_ch_lc584(&h->ch[k], (int)k);
+	goto out;
+fail:
+	h->status = WAVE_ST_ERROR;
+	h->ch_mask = 0;
+	n = m = 0;
+out:
+	h->time_us = rtems_clock_get_uptime_nanoseconds() / 1000u;
+	rtems_recursive_mutex_unlock(&cmd_lock);
+	return sizeof(*h) + (size_t)m * n;
+}
+
 static size_t wave_frame_lc584(const struct wave_req *req, uint32_t seq, uint8_t *out, size_t max)
 {
 	struct wave_hdr *h = (struct wave_hdr *)out;
 	int8_t *data = (int8_t *)(out + sizeof(*h));
 	unsigned points = req->points != 0 ? req->points : WAVE_POINTS_DEFAULT;
-	unsigned pct = req->trig_pct != 0 ? req->trig_pct : 50, k, n = 0;
+	unsigned pct = req->trig_pct != 0 ? req->trig_pct : 50, k, n = 0, nch = 0;
 	uint64_t t0 = rtems_clock_get_uptime_nanoseconds();
 	uint64_t tmo = (uint64_t)(req->timeout_ms != 0 ? req->timeout_ms : 1) * 1000000u;
 	bool force = req->flags & WAVE_REQ_FORCE, found;
@@ -2451,22 +2882,30 @@ static size_t wave_frame_lc584(const struct wave_req *req, uint32_t seq, uint8_t
 	double pos = 0;
 	int src;
 
+	if (req->flags & WAVE_REQ_ROLL)
+		return wave_roll_lc584(req, seq, out, max);
 	wave_hdr_init(h, seq, points);
 	h->trig_level_div = NAN;
+	for (k = 0; k < 4; k++)
+		nch += (req->ch_mask >> k) & 1u;
+	rtems_recursive_mutex_lock(&cmd_lock);
+	l584_roll_stop();
+	rtems_recursive_mutex_unlock(&cmd_lock);
 	for (;;) {
 		rtems_recursive_mutex_lock(&cmd_lock);
-		if (!bus_ready || !lc584_ready || points < 16 || points > WAVE_POINTS_MAX || points > l584.rec ||
-		    pct > 100 || sizeof(*h) + 4u * points > max)
+		if (!bus_ready || !lc584_ready || points < 16 || points > wave_points_max(req->ch_mask) ||
+		    points > l584.rec || pct > 100 || sizeof(*h) + nch * points > max)
 			goto fail;
 		decim = l584.rec / points;
 		rec = points * decim;
-		nacq = rec + (rec > L584_SEARCH_MIN ? rec : L584_SEARCH_MIN);
-		nacq = nacq < LC584_ACQ_MAX ? nacq : LC584_ACQ_MAX;
+		/* FORCE: the record only, no search (the demodulator's full-rate records) */
+		nacq = force ? rec : rec + (rec > L584_SEARCH_MIN ? rec : L584_SEARCH_MIN);
+		nacq = nacq < LC584_ACQ_MIN ? LC584_ACQ_MIN : nacq < LC584_ACQ_MAX ? nacq : LC584_ACQ_MAX;
 		ns = nacq / decim;			/* source points read */
 		pre = points * pct / 100;
 		src = l584.src;
-		if (lc584_acq(&bus, &lregs, nacq, L584_WAIT_MS, l584_delay, NULL, &ai) != 0 ||
-		    lc584_rec_read(&bus, LC584_FE_REC(src), 0, l584_src, ns, decim, l584.stride && decim > 1) != 0)
+		if (lc584_acq(&bus, &lregs, nacq, L584_WAIT_MS, l584_delay, NULL, &ai) != 0 || (!force &&
+		    lc584_rec_read(&bus, LC584_FE_REC(src), 0, l584_src, ns, decim, l584.stride && decim > 1) != 0))
 			goto fail;
 		found = !force &&
 		    lc584_edge(l584_src, pre, ns - (points - pre), l584.level, L584_HYST, l584.falling, &pos);
@@ -2497,7 +2936,7 @@ static size_t wave_frame_lc584(const struct wave_req *req, uint32_t seq, uint8_t
 	for (k = 0; k < 4; k++) {
 		if (!(req->ch_mask & (1u << k)))
 			continue;
-		if ((int)k == src)
+		if ((int)k == src && !force)
 			memcpy(data + n * points, l584_src + first, points);
 		else if (lc584_rec_read(&bus, LC584_FE_REC(k), first * decim, data + n * points, points, decim,
 		    l584.stride && decim > 1) != 0)
@@ -2648,6 +3087,7 @@ static struct {
 	uint32_t seq, frames, fps_frames;
 	uint64_t fps_t0;
 	unsigned render_us, present_us;
+	struct fp_knob_acc knobs;	/* the panel's counts not yet a step */
 } scope = { .lock = RTEMS_MUTEX_INITIALIZER("scope") };
 static uint8_t scope_buf[sizeof(struct wave_hdr) + 4 * WAVE_POINTS_MAX];
 
@@ -2745,7 +3185,7 @@ static rtems_task scope_screen_task(rtems_task_argument arg)
 	struct fp_event ev;
 	const char *name;
 	uint64_t t0, t1, t2;
-	int i, rv;
+	int i, rv, steps;
 
 	(void)arg;
 	ui_canvas_init(&c, scope.back, disp.mode->hdisplay, disp.mode->vdisplay, disp.mode->hdisplay);
@@ -2762,8 +3202,9 @@ static rtems_task scope_screen_task(rtems_task_argument arg)
 				break;
 			if (ev.type == FP_EV_BUTTON && ev.pressed && (name = fp_map_button(&fp_map_9304, ev.code)) != NULL)
 				ui_key(&scope.u, name);
-			else if (ev.type == FP_EV_KNOB && ev.delta != 0 && (name = fp_map_knob(&fp_map_9304, ev.code)) != NULL)
-				ui_knob(&scope.u, name, ev.delta);
+			else if (ev.type == FP_EV_KNOB && (name = fp_map_knob(&fp_map_9304, ev.code)) != NULL &&
+			    (steps = fp_knob_steps(&scope.knobs, ev.code, ev.delta)) != 0)
+				ui_knob(&scope.u, name, steps);
 		}
 		if (t0 - scope.fps_t0 >= 1000000000u) {
 			scope.u.fps = (float)((double)(scope.frames - scope.fps_frames) * 1e9 / (double)(t0 - scope.fps_t0));
@@ -2947,7 +3388,10 @@ LOCKED(cmd_mtb)
 LOCKED(cmd_lc584)
 LOCKED(cmd_tb584)
 LOCKED(cmd_trig584)
+LOCKED(cmd_calbnc)
+LOCKED(cmd_roll584)
 LOCKED(cmd_vcal584)
+LOCKED(cmd_vvar584)
 LOCKED(cmd_tb)
 LOCKED(cmd_rec)
 LOCKED(cmd_ovl)
@@ -3017,8 +3461,14 @@ static rtems_task Init(rtems_task_argument arg)
 	    "record of the wave port", cmd_tb584_locked);
 	rtems_shell_add_cmd("trig584", "adapter", "trig584 [<1..4> <pos|neg> <level div>]: LC584 software edge trigger",
 	    cmd_trig584_locked);
+	rtems_shell_add_cmd("roll584", "adapter", "roll584 <us a sample> <blocks> [word|byte]: LC584 roll probe: blocks "
+	    "from the MAM data ports while the acquisition runs", cmd_roll584_locked);
+	rtems_shell_add_cmd("calbnc", "adapter", "calbnc [default | <cal|off|passfail|trigout|trigrdy|dc> [square|pulse] "
+	    "[<Hz>] [<mV>]]: LC584 CAL BNC", cmd_calbnc_locked);
 	rtems_shell_add_cmd("vcal584", "adapter", "vcal584 [<1..4> <range> <gain> <zero> <codes per div>]: LC584 V/div "
 	    "table (cal save keeps it)", cmd_vcal584_locked);
+	rtems_shell_add_cmd("vvar584", "adapter", "vvar584 [<1..4> att <a10> <a100> | <1..4> <1|2|5> <code> <counts/V> "
+	    "<zero> <kappa>]: LC584 VAR data (cal save keeps it)", cmd_vvar584_locked);
 	rtems_shell_add_cmd("mtb", "adapter", "mtb [off [n]]: 9304 MTB411 registers, fixed-time read (docs/16 3.3a)",
 	    cmd_mtb_locked);
 	rtems_shell_add_cmd("ovl", "adapter", "ovl [on|off|clear]: 93xx 50 ohm overload watch, 30 ms (docs/18 part 6)",
@@ -3063,6 +3513,10 @@ static rtems_task Init(rtems_task_argument arg)
 		if (rtems_task_create(rtems_build_name('O', 'V', 'L', 'D'), 90, 8 * 1024, RTEMS_DEFAULT_MODES,
 		    RTEMS_DEFAULT_ATTRIBUTES, &id) == RTEMS_SUCCESSFUL)
 			rtems_task_start(id, ovl_task, 0);
+		/* above the watch and the network: a roll block waits 3 ms at least (L584_ROLL_MIN_PS) */
+		if (rtems_task_create(rtems_build_name('R', 'O', 'L', 'L'), 80, 8 * 1024, RTEMS_DEFAULT_MODES,
+		    RTEMS_DEFAULT_ATTRIBUTES, &id) == RTEMS_SUCCESSFUL)
+			rtems_task_start(id, roll_task, 0);
 	}
 	if (net_start("lc-adapter", net_bound) == 0) {
 		net_telnet_start(NET_TELNET_PORT, 3);

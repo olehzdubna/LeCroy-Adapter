@@ -23,6 +23,7 @@ class ScopeLink : public QObject {
 	Q_OBJECT
 public:
 	explicit ScopeLink(QObject *parent = nullptr);
+	~ScopeLink() override;
 	void connectTo(const QString &host);
 	void disconnectFrom();
 	bool isConnected() const;

@@ -8,7 +8,7 @@
 #include "net.h"
 
 static net_wave_fn frame_fn;
-static uint8_t frame[sizeof(struct wave_hdr) + 4 * WAVE_POINTS_MAX];
+static uint8_t frame[WAVE_FRAME_MAX];
 
 static bool read_all(int s, void *p, size_t n)
 {

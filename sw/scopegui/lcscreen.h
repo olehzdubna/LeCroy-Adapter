@@ -10,9 +10,11 @@
 #include <QByteArray>
 #include <QElapsedTimer>
 #include <QFont>
+#include <QImage>
 #include <QOpenGLTextureBlitter>
 #include <QOpenGLWindow>
 #include <memory>
+#include <vector>
 
 class Scope;
 class QOpenGLFramebufferObject;
@@ -32,8 +34,16 @@ protected:
 
 private:
 	void drawGrid(QPainter &p);
+	void drawIqGrid(QPainter &p);
 	void drawTraces(QPainter &p);
+	void drawDemod(QPainter &p);
+	void drawMath(QPainter &p);
 	void drawMarkers(QPainter &p);
+	struct Label {
+		int trace;		// 0..3 channels 1-4, 4..7 traces A-D
+		double y0;		// the box's top
+	};
+	std::vector<Label> labels() const;
 	void drawLabels(QPainter &p);
 	void drawMenus(QPainter &p);
 	void drawMenu(QPainter &p, const LcMenu &m, int slot);
@@ -51,6 +61,7 @@ private:
 	std::unique_ptr<QOpenGLFramebufferObject> layer;	// the static layer, in a texture
 	QByteArray layerRec;				// the key it was drawn for
 	QOpenGLTextureBlitter blitter;
+	QImage iq;					// the symbols, plotted (drawDemod)
 	int layerCount = 0, layerRate = 0;		// layer redraws, per second
 	QElapsedTimer layerClock;
 };

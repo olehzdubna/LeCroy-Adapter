@@ -168,7 +168,8 @@ static uint64_t lc_samples_now(const struct mock9304 *m)
 static void lc_start(struct mock9304 *m)
 {
 	const struct mock_mam *ref = &m->mam[3][3][0];
-	unsigned ch, path, n;
+	unsigned ch, path;
+	uint64_t n;
 
 	if ((m->lmtb[0x01] & 1) == 0)
 		violation(m, "MCG426 started with the MTB411 not armed", 0x23440000);
@@ -182,6 +183,12 @@ static void lc_start(struct mock9304 *m)
 				    0x23000000u | (0x8000u >> ch) | (0x800u >> path));
 		}
 	switch (m->mcg[2]) {
+	case 0x7d:					/* MCG / 100, then the MTB411's FD + 1 */
+		n = 100 * ((uint64_t)m->lmtb[0x28] << 24 | (uint32_t)m->lmtb[0x29] << 16 | (uint32_t)m->lmtb[0x2a] << 8 |
+		    m->lmtb[0x2b]) + 100;
+		break;
+	case 0xf6: n = 160; break;
+	case 0x74: n = 80; break;
 	case 0x72: n = 40; break;
 	case 0x30: n = 20; break;
 	case 0xef: n = 10; break;
@@ -195,6 +202,10 @@ static void lc_start(struct mock9304 *m)
 		violation(m, "MCG426 FD code not known to the mock", 0x23440002);
 		n = 40;
 	}
+	if (((m->mcg[1] & 0x08) != 0) != (m->mcg[2] == 0x7d))
+		violation(m, "MCG426 CS.ENMTB and FD code 0x7D not together", 0x23440001);
+	if ((m->mcg[1] & ~0x08) != 0x04)
+		violation(m, "MCG426 CS changed besides ENMTB", 0x23440001);
 	m->lc_period_ps = n * (m->lc_s2edge ? 250 : 500);
 	m->lc_ring = ref->left * 64u;
 	m->lc_t0 = m->t_ns;

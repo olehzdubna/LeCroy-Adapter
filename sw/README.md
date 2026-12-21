@@ -14,6 +14,7 @@ The plan is in [docs/17](../docs/17_rtems_software_plan.md). This directory hold
 | `app/adaptertest/` | Bring-up shell for the adapter, running the docs/16 §4 tests | BBB |
 | `net/` | Network command and control: libbsd + DHCP, telnet shell (vendored rtems-net-services telnetd), script command port 5000, wave port 5001 (`net_tcp_server()` serves both), `iperf3` server for link tests (vendored iperf 3.14, `net/iperf3/`) | BBB |
 | `ui/` | The scope screen and controls in portable C (RGB565 drawing, fonts, menus), the wave frame format `wave_proto.h`, a simulated scope (docs/20) | BBB, host, desktop app |
+| `math/` | Waveform math for the traces A–D: a mixed-radix FFT of any length, arithmetic, averages, ERES, extrema, FFT and FFT average, functions, rescale, with chaining (docs/22) | AI-64 screen, host |
 | `scopepanel/` | Qt6 desktop mock-up of the 93xx front panel and screen, live over ports 5000/5001 or on the simulator (CMake, docs/20 §4) | PC |
 | `host/` | Host tests against a simulated 9304 main board and a scripted panel | PC |
 | `rtems/` | BSP `config.ini`, U-Boot config, board DTS, image and DTB scripts, RTEMS and libbsd patches (`patches/`) | PC |

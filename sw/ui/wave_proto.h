@@ -8,6 +8,14 @@
  *      int8 ADC counts. counts / ch[].counts_per_div is the trace position in divisions from the screen centre
  *      (the offset is analog, so it is already in the samples). INT8_MIN / INT8_MAX are clipped.
  * The next request goes out after the frame is in, which keeps the link from queueing frames.
+ *
+ * Roll (WAVE_REQ_ROLL, the LC584 from 50 us a sample): the adapter keeps acquiring between requests and a reply
+ * carries only the points after roll_pos (WAVE_ST_ROLL; hdr.points of them, maybe 0, the first at hdr.roll_first),
+ * at the spacing a frame of req.points would have. It waits up to timeout_ms for one. WAVE_ST_ROLL_START: the
+ * acquisition started again (first request, new time base or points), the earlier points are not continued.
+ *
+ * Long records (the LC584; the demodulator, docs/23): a request for one channel may ask for up to
+ * WAVE_POINTS_LONG points, so a record at the full rate (points = the record, decim 1) comes in one frame.
  */
 #ifndef UI_WAVE_PROTO_H
 #define UI_WAVE_PROTO_H
@@ -20,21 +28,23 @@
 #define WAVE_HDR_MAGIC		0x4657434cu	/* "LCWF" */
 #define WAVE_VERSION		1
 #define WAVE_POINTS_MAX		4096
+#define WAVE_POINTS_LONG	65535u	/* one channel a request: points up to this (above) */
 #define WAVE_POINTS_DEFAULT	1024
 
 /* wave_req.flags */
 #define WAVE_REQ_AUTO		0x0001u	/* no trigger within timeout_ms: an untriggered frame (else WAVE_ST_TIMEOUT) */
 #define WAVE_REQ_FORCE		0x0002u	/* untriggered frame at once */
+#define WAVE_REQ_ROLL		0x0004u	/* the points that came in since roll_pos (see above) */
 
 struct wave_req {
 	uint32_t magic;			/* WAVE_REQ_MAGIC */
 	uint16_t version;		/* WAVE_VERSION */
 	uint16_t flags;			/* WAVE_REQ_* */
 	uint16_t timeout_ms;		/* wait for a trigger, 1..60000 */
-	uint16_t points;		/* points per channel, 16..WAVE_POINTS_MAX; 0 = WAVE_POINTS_DEFAULT */
+	uint16_t points;		/* points per channel, 16..wave_points_max(); 0 = WAVE_POINTS_DEFAULT */
 	uint8_t ch_mask;		/* bit 0 = ch1 */
 	uint8_t trig_pct;		/* trigger position in the record, percent from the start; 0 = 50 */
-	uint8_t reserved[2];
+	uint16_t roll_pos;		/* roll: the low 16 bits of the next point wanted (hdr.roll_first + hdr.points) */
 };
 
 /* wave_hdr.status */
@@ -43,6 +53,8 @@ struct wave_req {
 #define WAVE_ST_TIMEOUT		0x0004u	/* no trigger and no data */
 #define WAVE_ST_ERROR		0x0008u	/* no data: board not initialised, bus error, bad request */
 #define WAVE_ST_RETRY		0x0010u	/* no data: another acquisition, or a new record or time base, came in between */
+#define WAVE_ST_ROLL		0x0020u	/* roll: the new points, the first at roll_first */
+#define WAVE_ST_ROLL_START	0x0040u	/* roll: started again, nothing before these points continues */
 
 /* wave_ch.coupling */
 enum { WAVE_CPL_DC1M, WAVE_CPL_AC1M, WAVE_CPL_GND, WAVE_CPL_DC50 };
@@ -74,7 +86,7 @@ struct wave_hdr {
 	uint8_t trig_slope;		/* 0 rising, 1 falling */
 	uint32_t decim;			/* record samples per point */
 	uint32_t rec_points;		/* record length */
-	uint32_t reserved0;
+	uint32_t roll_first;		/* roll: the number of the first point, counted on the adapter */
 	double sample_ns;		/* record sample period */
 	float trig_pos;			/* trigger, in points from the first point (fractional; may be outside) */
 	float trig_level_div;		/* trigger level, divisions on the source's trace (NaN unknown) */
@@ -82,6 +94,13 @@ struct wave_hdr {
 	uint32_t reserved1[2];
 	struct wave_ch ch[4];
 };
+
+/* the most points a channel for a request's ch_mask: WAVE_POINTS_LONG for one channel; the largest frame */
+static inline unsigned wave_points_max(uint8_t ch_mask)
+{
+	return ch_mask != 0 && (ch_mask & (ch_mask - 1)) == 0 ? WAVE_POINTS_LONG : WAVE_POINTS_MAX;
+}
+#define WAVE_FRAME_MAX		(sizeof(struct wave_hdr) + WAVE_POINTS_LONG)	/* > 4 x WAVE_POINTS_MAX too */
 
 /* the fixed part of a frame header; the rest zero (trig_level_div NaN unknown is the caller's) */
 static inline void wave_hdr_init(struct wave_hdr *h, uint32_t seq, unsigned points)

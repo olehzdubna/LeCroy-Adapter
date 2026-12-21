@@ -88,7 +88,8 @@ another serial link, not decoded.
 - buttons: ROM 0x1059F8, RAM 0x0040_B03E, 57 entries (< 0x39). **44** mapped; 0xFF = unmapped. Button 8 has a
   special path when 0x0040_BC6E = 2.
 - knobs: ROM 0x105A44, RAM 0x0040_B08A, 20 entries. **13** mapped. The flags at ROM 0xFB540 send knobs 4, 7, 13
-  and 16 to a second handler (0x81be0), probably acceleration [inferred].
+  and 16 to a second handler (0x81be0): not an acceleration but the rounding counts-to-steps of §2.7 (9.3.0 has
+  the same pair).
 
 ```
 buttons 0..56: 02 01 00 15 ff ff ff ff ff ff ff ff ff ff ff 43 44 45 ff ff 3a 28 2e 39 38 27 37 2a 22 26
@@ -209,6 +210,25 @@ two's complement:
 - **Firmware changes from this session:**
   - `fp_init` first reads out queued messages; an `81 5A 0D` sent into a pending message timed out (-116).
   - `fp watch` stops when its client disconnects.
+
+### 2.7 Knob counts to steps (9.3.0) [read]
+
+A knob message carries the counts since the last poll (§2.3: about ±16 in a normal turn). 9.3.0's `Fp_Poll`
+(0x1BA160) does not pass them on as they are: a state word per knob (0x360E88 + 4 × code) keeps what is not yet a
+step, and the knob's function gets the steps only (none: no call).
+- **Most knobs** (0x1BA94C): the counts kept plus the new ones, divided by 4 toward zero, are the steps; the
+  remainder is kept. Four counts a step, however the messages split them.
+- **Codes 4, 7, 13 and 16** (the flags at 0x1BAEE4; on the LC584 TIME/DIV, ZOOM X and VOLTS/DIV, code 4 is not
+  fitted) (0x1B9FD0): the counts are rounded. A turn the other way first gives one count back; then the counts
+  kept plus the new ones, v, give the steps (v + 2) / 4 for v > 0 and (v − 1) / 4 otherwise, toward zero. After
+  a step the remainder is clamped to ±1. So a step comes after 2 counts up or 3 down, then about every 3 (messages
+  of one count) to 4 counts (two or four).
+- **The menu knobs, OFFSET, LEVEL, DELAY and the zoom positions** are of the first kind.
+- **Ours:** `fp_knob_steps()` (sw/panel/fp_map.c) does both; scopegui (the AI-64 screen) and the BBB's own
+  screen task use it, so the panel port (5002) still sends the raw counts (`K <code> <counts>`). Before
+  (until 2026-12-20) every count was a step: VOLTS/DIV and the menu knobs went four times too fast, and a fast
+  turn (a message of 16 counts) skipped 16 V/div settings at once. With scopegui r0.15 on the AI-64 the knobs
+  feel right on the LC584 (user, 2026-12-20).
 
 ## 3. Memory access
 

@@ -16,8 +16,9 @@ static const char usage[] =
     "  --events LIST      keys and knob turns at 1.5 s, e.g. \"TRIGGER SETUP;MENU 2;TIME/DIV:2\"\n"
     "  --shot FILE [--ms N]  save the screen after N ms (default 2000) and quit\n"
     "Keyboard: F1-F7 MENU 1-7, Esc RETURN, 1-4 CHANNEL, T/B/D trigger/timebase/display setup, Q/W and A/S the\n"
-    "menu knobs, arrows TIME/DIV and VOLTS/DIV, PgUp/PgDn OFFSET, +/- LEVEL, Space STOP/AUTO, N NORM, G SNGL,\n"
-    "F FIND, Ctrl+X quit.\n";
+    "menu knobs, arrows TIME/DIV and VOLTS/DIV, V VAR, PgUp/PgDn OFFSET, +/- LEVEL, Space STOP/AUTO, N NORM, G SNGL,\n"
+    "F FIND; M MATH SETUP, U UTILITIES, 5-8 TRACE ON/OFF A-D, Tab SELECT A B C D, R RESET, C CLEAR SWEEP,\n"
+    "Z/X ZOOM X, [/] ZOOM Y, ,/. ZOOM POSITION X, ;/' ZOOM POSITION Y; Ctrl+X quit.\n";
 
 int main(int argc, char **argv)
 {
