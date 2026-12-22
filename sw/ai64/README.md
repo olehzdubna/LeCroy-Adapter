@@ -12,6 +12,7 @@ the plain SDK without Edge AI) was built from this layer as of commit a03514b.
 |---|---|
 | `linux-bb.org_6.12.bbappend` | Kernel fragment `lc-adapter-usb.cfg`: `cdc_ether` (the RTEMS link), `rndis_host` (the BBB's USB boot), `cdc_ncm`, `usbmon` |
 | `lc-adapter-net` | systemd-networkd: `50-lc-adapter.network` gives the link 10.58.4.1/24 (matched on the host-side MAC of FreeBSD's CDC template); `51-lc-usbboot.network` gives every RNDIS device 10.58.5.1/24. dnsmasq `lc-usbboot.conf`: BOOTP and TFTP from `/srv/tftp/bbb` on 10.58.5.0/24 only, no DNS |
+| `lc-adapterd` | The adapter service (below): reboots the BBB at the AI-64's boot, runs the start commands, logs the BBB's console |
 | `dnsmasq_%.bbappend` | Leaves out the recipe's drop-in that switches off systemd-resolved's stub listener (our dnsmasq has no DNS) |
 | `packagegroup-lc-adapter` | The above plus iperf3, tcpdump, ethtool, usbutils, rsync, picocom, python3 with pyserial, and `lc-scopegui` when `LC_SW_SRC` is set |
 | `u-boot-bbb` | The adapter BBB's U-Boot: v2025.10 `am335x_evm` plus `files/bbb.cfg`, the same as on its µSD card (full config `sw/rtems/u-boot-am335x.config`). Built in meta-ti's `k3r5` multiconfig, whose 32-bit ARM toolchain suits the AM335x; deploys `bbb/u-boot-spl.bin`, `bbb/u-boot.img` and `bbb/MLO` |
@@ -20,7 +21,7 @@ the plain SDK without Edge AI) was built from this layer as of commit a03514b.
 | `wic/lc-ai64-sdimage-extlinux.wks.in` | meta-ti's two-partition SD card layout with `bootimg-partition` in place of `bootimg-efi`: wic writes `extlinux.conf` with the root partition's PARTUUID |
 | `lc-ai64-edgeai-dtb` | The vision apps memory map for the AI-64: `k3-j721e-beagleboneai64-edgeai-apps.dtso` switches off the IPC carveouts of the kernel's `k3-j721e-ti-ipc-firmware.dtsi`, reserves the 25 regions of `k3-j721e-vision-apps-memory-map.dtsi` and gives the nine remote cores theirs, like TI's `k3-j721e-edgeai-apps.dtbo`. Merged into the kernel's dtb with `fdtoverlay` at build time, since U-Boot's EFI boot applies no overlays. Also installs both files in `/boot/dtb/ti` |
 | `lc-scopegui` | The scope's screen, `sw/scopegui` (docs/20 §7): Qt6, an OpenGL window, built from a copy of the repository's `sw/` tree that `LC_SW_SRC` names (externalsrc), since the image's Qt has no moc on the board. `scopegui.service` starts it full screen at boot (eglfs) |
-| `edgeai-init.bbappend`, `emptty_%.bbappend` | With `LC_SW_SRC` set, TI's Edge AI demo and Weston's display manager stay installed but are not started at boot, so the scope screen has the display |
+| `edgeai-init.bbappend`, `emptty_%.bbappend`, `psplash_%.bbappend` | With `LC_SW_SRC` set, TI's Edge AI demo, Weston's display manager and the boot splash stay installed but are not started at boot, so the scope screen has the display (psplash, quitting at the end of the boot, would hand the display back to the kernel console) |
 | `ti-vision-apps.bbappend` | The edgeai brand would fetch the 11.01 vision apps: builds the J721E ones at `REL.PSDK.ANALYTICS.11.02.02.06` from our manifest instead (Edge AI parts below), with `nlohmann-json` and `stb`, which the edgeai brand leaves out |
 | `ti-edgeai-firmware.bbappend` | The DSP/R5F firmware from our own RTOS SDK build instead of TI's prebuilt one, plus the links for the main R5F cluster 1 (`j7-main-r5f1_*`) |
 | `edgeai-dl-inferer.bbappend` | Two patches from the BeagleY-AI build: the TIDL execution provider options and no graph optimisation with ONNX Runtime 1.23 |
@@ -89,6 +90,24 @@ from our side, each set by a variable in `local.conf` (the recipes stop with a n
 
   bitbake keeps its `repo` checkout under the manifest's file name, so a new version gets a new file name.
 
+## The adapter service
+
+`lc-adapterd` (`recipes-connectivity/lc-adapterd`) puts the AI-64 in charge of the adapter's BBB:
+
+- **At the AI-64's boot** it reboots the BBB, over telnet, or on the serial console when telnet does not answer. That
+  clears what the previous run left, such as connections an AI-64 that lost its power never closed. Once per boot:
+  a restart of the service finds `/run/lc-adapterd.rebooted`. `--no-reboot` in the unit switches it off.
+- **Start commands:** when the BBB appears on USB with its bus off (freshly booted, also after a firmware update), it
+  runs `ad init`, `ad reset 0`, `id` and `lc584 init`, three tries at most, and goes on after `id` only for an LC584.
+  With the bus already on it does nothing. It sees a BBB reboot by the USB link's new interface index and does not
+  poll the BBB. If only the scope was switched off and on, reboot the BBB (`reboot` in its telnet shell).
+- **Console log:** the BBB's serial console (115200 baud, the PL2303 cable; another cable: `--console PATTERN`) goes to
+  `/var/lib/lc-adapter/bbb-console.log` with times, and to `.1` from 4 MB on.
+- **Power off:** `lc-poweroff.shutdown` (in systemd's `system-shutdown` directory) runs `lc-adapterd --off-now` as the
+  last step of a shutdown: a BBB that the scope screen's POWER OFF has armed then switches the supply off (docs/20 §7).
+- Its messages: `journalctl -u lc-adapterd`. Stop it (`systemctl stop lc-adapterd`) for work on a 93xx or to use the
+  console with picocom: two readers would share the characters.
+
 ## The scope screen
 
 `lc-scopegui` builds `sw/scopegui` from a copy of the repository's `sw/` directory (it needs `scopegui`, `ui` and
@@ -105,6 +124,12 @@ With it, the image starts the scope screen at boot in place of TI's demo:
 - `edgeai-init` (the demo) and `emptty` (Weston) are installed but disabled. `systemctl start edgeai-init` still runs
   the demo; the unit's `Conflicts=` stops the scope screen meanwhile, and `systemctl start scopegui` swaps back.
 - Its log, including every front-panel key and knob event, is `journalctl -u scopegui`.
+- The screen mode is in `/etc/scopegui/kms.json` (Qt's eglfs KMS configuration, which the unit names in
+  `QT_QPA_EGLFS_KMS_CONFIG`): 1600x1200 on the DisplayPort output. The iPad 3 panel's controller board (RTD2556VD)
+  prefers 2048x1536 at 205 MHz, but behind the active DP-to-HDMI adapter (Parade PS176) it shows nothing at that
+  clock; 1600x1200 (162 MHz), 1920x1080 and 1024x768 work (2026-12-21). The DP link itself trains at 4 lanes HBR2
+  in every mode. Without the file eglfs takes the monitor's preferred mode. A change takes effect with
+  `systemctl restart scopegui`.
 
 After a change, copy the three folders again and run `bitbake lc-scopegui`. On a running board, install the new
 package instead of rebuilding the image: copy `deploy/ipk/aarch64/lc-scopegui_*.ipk` over and

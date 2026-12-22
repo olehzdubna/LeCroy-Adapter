@@ -1,0 +1,7 @@
+#!/bin/sh
+# systemd runs this at the very end of a shutdown, with the disks unmounted or read-only: the adapter's BBB may now
+# switch the supply off, if UTILITIES, POWER OFF on the scope screen armed it before (sw/ai64/README.md)
+case "$1" in
+poweroff|halt) /usr/bin/lc-adapterd --off-now ;;
+esac
+exit 0

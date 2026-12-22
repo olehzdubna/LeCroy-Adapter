@@ -6,7 +6,16 @@ PanelLink::PanelLink(QObject *parent) : QObject(parent)
 {
 	retry.setSingleShot(true);
 	retry.setInterval(2000);
-	connect(&retry, &QTimer::timeout, this, [this] { sock.connectToHost(host, port); });
+	connect(&retry, &QTimer::timeout, this, &PanelLink::open);
+	connecting.setSingleShot(true);
+	connecting.setInterval(LINK_CONNECT_MS);
+	connect(&connecting, &QTimer::timeout, this, [this] {
+		if (sock.state() == QAbstractSocket::ConnectedState)
+			return;
+		sock.abort();
+		setState("panel: no answer");
+		retry.start();
+	});
 	connect(&sock, &QTcpSocket::connected, this, [this] {
 		linkKeepAlive(sock);
 		acc.clear();
@@ -38,7 +47,13 @@ void PanelLink::start(const QString &h, quint16 p)
 	host = h;
 	port = p;
 	setState("panel: connecting to " + h);
+	open();
+}
+
+void PanelLink::open()
+{
 	sock.connectToHost(host, port);
+	connecting.start();
 }
 
 void PanelLink::setState(const QString &s)

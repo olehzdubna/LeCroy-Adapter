@@ -3,6 +3,7 @@ inherit packagegroup
 
 RDEPENDS:${PN} = " \
 	lc-adapter-net \
+	lc-adapterd \
 	lc-bbb-usbboot \
 	iperf3 \
 	tcpdump \

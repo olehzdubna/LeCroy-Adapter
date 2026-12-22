@@ -29,7 +29,19 @@ Status: register reference, 2026-11-16; measured on the instrument 2026-12-13. F
 | 3 | – | not used [read] |
 | 2 | `_BUZZ` | buzzer on |
 | 1 | – | pulsed 1 → 0 by `FUN_00090188` (no caller traced) [read]; meaning [open] |
-| 0 | `_POWERSD` | power shut-down |
+| 0 | `_POWERSD` | power shut-down, see §3.1 |
+
+### 3.1 `_POWERSD` and the supply's two shut-down inputs [schematic]
+
+- The latch is A5511 (74HCT273, clocked by `_SWRG`, cleared by `_RESET`; S9615-3 sheet 59). Q0 drives the MOSFET Q5500
+  through 1 MΩ / 0.1 µF, so it switches some 15 to 40 ms after the write and pulls `PSSHUT` low.
+- `PSSHUT` goes over JPS2 pin 6 to the PS9611's J3 pin 6, "shut down permanent": it fires an SCR in the supply's
+  housekeeping circuit, which holds the main converter off until mains is removed. The housekeeping supply and the
+  supply's own fan stay on meanwhile.
+- J3 pin 8, "shut down temporary" (`PSDOWN`), switches the converter off only while it is low. It goes to the 2-pin
+  header JPS3 (pin 2 ground) and to nothing the firmware can reach.
+- The front button switches both mains lines (9601-8): no warning before it cuts the power.
+- Our firmware sets the bit only in `lc584_power_off()`, from the `poweroff` command (docs/20 §7).
 
 ## 4. Writers [read]
 
@@ -116,7 +128,7 @@ User menu mode (`DAT_0030b6e0`) → logical (`calBncUserModeToHw` fd668):
 - **With bit 4 set and the DDS not loaded, a BNC signal shrinks in its record.** A 3 V square wave at ÷10 goes
   from −5.6 / 101.3 counts to 38.2 / 102.1; the CAL BNC signal at ÷10 from 17.7 / 49.7 to 55.9 / 69.3. The low
   level rises like the idle level, the high level less. The cause is [open].
-- Bit 2 (buzzer) was not tried. **Bit 0 (power shut-down) was never written and must not be.**
+- Bit 2 (buzzer) was not tried. **Bit 0 (power shut-down) switches the instrument off (§3.1); works on the LC584 (2026-12-22).**
 - Our software: `lc584_calosc()` in `sw/model/lc584.c` refuses a value with bit 0 set. `lc584_init()` writes 0.
   `lc584_cal()` sets bit 4, waits 10 ms if it was clear, then loads the DDS. Shell: `lc584 calosc <byte>`,
   `lc584 cal <Hz>|off`.

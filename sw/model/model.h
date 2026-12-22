@@ -255,7 +255,7 @@ typedef void (*model_log_fn)(void *arg, const char *fmt, ...);
  * channels, in every relay position: AC coupled (0.9 us) on a DC level, so the tops are flat from about 5 MHz.
  */
 #define LC584_CALOSC		0x23460000u
-#define   CALOSC_POWERSD	0x01u		/* switches the instrument off: lc584_calosc() refuses it */
+#define   CALOSC_POWERSD	0x01u		/* switches the supply off: only lc584_power_off() sets it */
 #define   CALOSC_BUZZER		0x04u
 #define   CALOSC_OSC		0x10u
 #define   CALOSC_BNC(n)		((uint8_t)((n) << 5))	/* CAL BNC: 0 square wave, 1 pulse, 2 trigger out, 3 ground */
@@ -912,6 +912,11 @@ int lc584_di_trim(struct bus *bus, int ch, const uint16_t gain[4], const uint16_
 int lc584_di_delay(struct bus *bus, int ch, int adc, uint8_t val);
 /* the calibrator latch. -EINVAL with CALOSC_POWERSD, -EIO. */
 int lc584_calosc(struct bus *bus, struct lc584_regs *r, uint8_t val);
+/*
+ * Switches the instrument's supply off (PS9611, "shut down permanent"): every rail goes, the adapter's +5 V too, some
+ * 15 to 40 ms after the write, and stays off until the mains switch is turned off and on. 0 or -EIO.
+ */
+int lc584_power_off(struct bus *bus, const struct lc584_regs *r);
 /*
  * The CAL BNC: mode (enum lc584_calbnc_mode), the pulse or the square wave for LCB_CAL, hz one of
  * lc584_calbnc_hz[] and mv LCB_MV_MIN..LCB_MV_MAX (the high level in every mode, the level of LCB_DC). The other

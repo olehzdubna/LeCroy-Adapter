@@ -467,8 +467,13 @@ static void test_lc584_cal(void)
 	CHECK(lc584_cal(&bus, &r, 0, lc584_delay, &m) == 0 && m.calosc == 0x60 && r.calosc == 0x60);
 	CHECK(!m.nco_serial && m.nco_word == 0);
 	CHECK(lc584_cal(&bus, &r, NCO_HZ_MAX, lc584_delay, &m) == 0 && m.calosc == 0x70 && m.nco_word == 0x3fffffff);
-	/* never the power shut-down bit */
+	/* never the power shut-down bit, except from its own call, which leaves the shadow alone */
 	CHECK(lc584_calosc(&bus, &r, CALOSC_OSC | CALOSC_POWERSD) == -EINVAL && m.calosc == 0x70 && r.calosc == 0x70);
+	CHECK(lc584_calosc(&bus, &r, CALOSC_OSC | CALOSC_BUZZER) == 0);
+	CHECK(lc584_power_off(&bus, &r) == 0 && m.calosc == (CALOSC_OSC | CALOSC_POWERSD));
+	CHECK(r.calosc == (CALOSC_OSC | CALOSC_BUZZER));
+	CHECK(m.violations == 1);	/* the mock's guard saw that one write, and no other */
+	m.violations = 0;
 	CHECK(lc584_calosc(&bus, &r, 0) == 0 && m.calosc == 0);
 	CHECK((bus.ctrl & (CTRL_PP1 | CTRL_PP2)) == CTRL_PP1 && (bus.ctrl & CTRL_SER_N) != 0);
 	CHECK(m.violations == 0);

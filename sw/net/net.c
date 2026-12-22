@@ -4,6 +4,7 @@
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
+#include <errno.h>
 #include <ifaddrs.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -177,6 +178,22 @@ struct tcp_server {
 	void (*serve)(int s);
 };
 
+/*
+ * A client that lost its power never closes its connection, and with the default keepalive (2 h) it would hold its
+ * place all that time: with every place held, the host cannot get back in. Probes after 5 s of silence, 2 s apart,
+ * drop it after about 11 s. The host's side does the same (sw/scopepanel/link.cpp).
+ */
+static void keepalive_short(int s)
+{
+	int on = 1, idle = 5, intvl = 2, cnt = 3;
+
+	if (setsockopt(s, SOL_SOCKET, SO_KEEPALIVE, &on, sizeof(on)) != 0 ||
+	    setsockopt(s, IPPROTO_TCP, TCP_KEEPIDLE, &idle, sizeof(idle)) != 0 ||
+	    setsockopt(s, IPPROTO_TCP, TCP_KEEPINTVL, &intvl, sizeof(intvl)) != 0 ||
+	    setsockopt(s, IPPROTO_TCP, TCP_KEEPCNT, &cnt, sizeof(cnt)) != 0)
+		syslog(LOG_DAEMON | LOG_WARNING, "keepalive: %s", strerror(errno));
+}
+
 static void tcp_server_task(rtems_task_argument arg)
 {
 	struct tcp_server *t = (struct tcp_server *)arg;
@@ -195,7 +212,7 @@ static void tcp_server_task(rtems_task_argument arg)
 			continue;
 		}
 		setsockopt(s, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
-		setsockopt(s, SOL_SOCKET, SO_KEEPALIVE, &one, sizeof(one));
+		keepalive_short(s);
 		a = ntohl(peer.sin_addr.s_addr);
 		syslog(LOG_DAEMON | LOG_INFO, "%s: connection from %u.%u.%u.%u", t->name, (unsigned)(a >> 24),
 		    (unsigned)(a >> 16) & 0xff, (unsigned)(a >> 8) & 0xff, (unsigned)a & 0xff);

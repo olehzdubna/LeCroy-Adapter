@@ -14,6 +14,7 @@
 #include <cmath>
 
 #include "scope.h"
+#include "splash.h"
 
 namespace {
 
@@ -21,8 +22,10 @@ namespace {
 const int W = 640, H = 480;
 // the grid, 10 x 8 divisions
 const int GX = 104, GY = 40, DIV = 40, GW = 10 * DIV, GH = 8 * DIV;
-// the menu column: the seven boxes beside MENU 1..7
-const int MX = 530, MW = 104, SLOT_Y0 = 58, SLOT_PITCH = 55, SLOT_H = 46;
+// the menu column: the seven boxes beside MENU 1..7, centred on the keys of the LC584's frame with the iPad 3
+// panel (measured from a photo, docs/20 §7)
+const int MX = 530, MW = 104;
+const double SLOT_Y0 = 61, SLOT_PITCH = 49.4, SLOT_H = 41;
 // bottom block: the acquisition summary's rows
 const int ROW0 = 386, ROW = 16;
 
@@ -118,7 +121,35 @@ void LcScreen::paintGL()
 	else
 		drawTraces(p);
 	drawLive(p);
+	drawPowerOff(p);
+	if (splashT >= 0)
+		drawSplash(p, org, s);
 	lastMs = double(t.nsecsElapsed()) / 1e6;
+}
+
+void LcScreen::startSplash()
+{
+	splashT = 0;
+	splashClock.invalidate();
+	// a frame after each frame: the scope's own updates may be slow while the adapter is not there yet
+	connect(this, &QOpenGLWindow::frameSwapped, this, [this] {
+		if (splashT >= 0)
+			update();
+	});
+	update();
+}
+
+void LcScreen::drawSplash(QPainter &p, const QPointF &org, double s)
+{
+	// at most 50 ms a frame: a stall while the board is still booting stops the scene, it does not skip a part
+	if (splashClock.isValid())
+		splashT += std::min(splashClock.elapsed(), qint64(50)) / 1e3;
+	splashClock.start();
+	if (splashT >= SPLASH_END) {
+		splashT = -1;
+		return;
+	}
+	splashDraw(p, splashT, QRectF(-org / s, QSizeF(size()) / s), QRectF(GX, GY, GW, GH));
 }
 
 // Everything the static layer is drawn from (drawGrid, drawMarkers, drawLabels, drawMenus, drawBottom, drawTop): a
@@ -580,7 +611,7 @@ void LcScreen::drawMenus(QPainter &p)
 void LcScreen::drawMenu(QPainter &p, const LcMenu &m, int k)
 {
 	const QFontMetricsF fm(font);
-	const QRectF r(MX, SLOT_Y0 + k * SLOT_PITCH - SLOT_H / 2.0, MW, SLOT_H);
+	const QRectF r(MX, SLOT_Y0 + k * SLOT_PITCH - SLOT_H / 2, MW, SLOT_H);
 	const QRectF c = r.adjusted(5, 9, -5, -3);
 	const double lh = fm.height(), sp = fm.horizontalAdvance(' ');
 
@@ -757,11 +788,39 @@ void LcScreen::drawLive(QPainter &p)
 	p.setFont(font);
 }
 
+// the POWER OFF banner over the grid: a line, the seconds left, what a key does
+void LcScreen::drawPowerOff(QPainter &p)
+{
+	const QStringList t = scope->powerOffText();
+	const QRectF r(GX + GW / 2.0 - 160, GY + GH / 2.0 - 70, 320, 140);
+	QFont big = font;
+
+	if (t.isEmpty())
+		return;
+	p.setRenderHint(QPainter::Antialiasing, true);
+	p.setPen(cosmetic(warn, 2));
+	p.setBrush(bg);
+	p.drawRoundedRect(r, 8, 8);
+	p.setBrush(Qt::NoBrush);
+	big.setPixelSize(24);
+	p.setFont(big);
+	p.setPen(bright);
+	p.drawText(r.adjusted(0, 12, 0, -96), Qt::AlignCenter, t[0]);
+	big.setPixelSize(44);
+	p.setFont(big);
+	p.setPen(warn);
+	p.drawText(r.adjusted(0, 46, 0, -40), Qt::AlignCenter, t[1]);
+	p.setFont(font);
+	p.setPen(ink);
+	p.drawText(r.adjusted(8, 98, -8, -4), Qt::AlignCenter | Qt::TextWordWrap, t[2]);
+}
+
 // a keyboard for the bench (and the desktop): the panel's controls on keys
 void LcScreen::keyPressEvent(QKeyEvent *e)
 {
 	const int k = e->key();
 
+	endSplash();
 	if (k == Qt::Key_X && (e->modifiers() & Qt::ControlModifier))
 		QGuiApplication::quit();
 	else if (k >= Qt::Key_F1 && k <= Qt::Key_F7)

@@ -92,6 +92,11 @@ public:
 	void traceAxis(int k, double *left, double *xdiv) const;
 	const CalBnc &calBnc() const { return cal; }
 
+	// UTILITIES, POWER OFF (docs/20 §7): a countdown that any key ends, then the adapter is told to switch the
+	// supply off after the host, then the host shuts down with this command ("": no host to shut down, a desktop)
+	void setPowerOffCommand(const QString &c) { offCmd = c; }
+	QStringList powerOffText() const;	// the banner's lines, empty when there is none
+
 	// Demodulation (MATH SETUP, DEMODULATION; sw/math/demod.c, docs/23): full-rate records of the source channel
 	// at the sample rate the setup needs, the symbols of each, the last few kept for the screen
 	bool demodOn() const { return dmOn; }
@@ -120,6 +125,8 @@ private:
 	enum Group { G_NONE, G_CHANNEL, G_TRIGGER, G_TIMEBASE, G_DISPLAY, G_MATH, G_REDEFINE, G_UTIL, G_CALBNC, G_DEMOD };
 	void tick();
 	void notice(const QString &s);
+	void powerOffTick();
+	void powerOffHost(bool adapterArmed);
 	static void hostVert(void *ctx, int ch, const struct ui_channel *c);
 	static void hostTimebase(void *ctx, double sample_ns, uint32_t rec_points);
 	void sendTimebase(double sample_ns, uint32_t rec_points);
@@ -178,6 +185,10 @@ private:
 	bool dmOn = false;
 	int dmSrc = 2;				// channel 3: the simulator's modulated carrier
 	struct dm_setup dms = { DM_QPSK, 10e6, 1e6, 0.35, true, true };
+	enum { OFF_NONE, OFF_COUNT, OFF_ADAPTER, OFF_HOST } off = OFF_NONE;
+	bool offArmed = false;			// the adapter switches the supply off
+	QElapsedTimer offClock;			// since the stage began
+	QString offCmd;
 	double dmFcStep = 1e6, dmRsStep = 1e5;	// what a menu knob step changes
 	double dmPeriod = 0, dmMs = 0;		// the record's sample period (s); dm_run's time
 	unsigned dmPoints = 0, dmClip = 0, dmFrames = 0;

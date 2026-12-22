@@ -20,7 +20,7 @@ set(UI ${CMAKE_CURRENT_SOURCE_DIR}/../ui)
 set(PANEL ${CMAKE_CURRENT_SOURCE_DIR}/../panel)
 set(MATH ${CMAKE_CURRENT_SOURCE_DIR}/../math)
 add_executable(scopegui
-	main.cpp scope.cpp scope.h lcscreen.cpp lcscreen.h panellink.cpp panellink.h
+	main.cpp scope.cpp scope.h lcscreen.cpp lcscreen.h panellink.cpp panellink.h splash.cpp splash.h
 	${CMAKE_CURRENT_SOURCE_DIR}/../scopepanel/link.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../scopepanel/link.h
 	${UI}/ui.c ${UI}/ui_draw.c ${UI}/font_8x16.c ${UI}/font_6x12.c ${UI}/wave_sim.c ${PANEL}/fp_map.c
 	${MATH}/fft.c ${MATH}/wmath.c ${MATH}/demod.c)

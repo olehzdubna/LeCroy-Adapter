@@ -1,5 +1,6 @@
 // scopegui: the scope's screen on the J721E host (docs/20 §7)
 #include <QGuiApplication>
+#include <QFile>
 #include <QTimer>
 #include <cstdio>
 
@@ -13,6 +14,9 @@ static const char usage[] =
     "  --no-panel         no panel link (keyboard only)\n"
     "  --sim              simulated signals: no wave or command link\n"
     "  --window WxH       a window of that size (default: full screen on eglfs/linuxfb, else 960x720)\n"
+    "  --splash           play the opening scene first; a key or a knob ends it\n"
+    "  --splash-once FILE the same, unless FILE exists; creates it (in /run: once per boot)\n"
+    "  --poweroff CMD     what UTILITIES, POWER OFF runs to shut this host down (none: it only counts down)\n"
     "  --events LIST      keys and knob turns at 1.5 s, e.g. \"TRIGGER SETUP;MENU 2;TIME/DIV:2\"\n"
     "  --shot FILE [--ms N]  save the screen after N ms (default 2000) and quit\n"
     "Keyboard: F1-F7 MENU 1-7, Esc RETURN, 1-4 CHANNEL, T/B/D trigger/timebase/display setup, Q/W and A/S the\n"
@@ -36,6 +40,9 @@ int main(int argc, char **argv)
 		host = a[i + 1];
 
 	Scope scope;
+
+	if ((i = int(a.indexOf("--poweroff"))) > 0 && i + 1 < a.size())
+		scope.setPowerOffCommand(a[i + 1]);
 	LcScreen screen(&scope);
 	PanelLink panel;
 
@@ -58,6 +65,26 @@ int main(int argc, char **argv)
 	} else {
 		screen.resize(960, 720);
 		screen.show();
+	}
+	bool splash = a.contains("--splash");
+
+	if ((i = int(a.indexOf("--splash-once"))) > 0 && i + 1 < a.size()) {
+		QFile mark(a[i + 1]);
+
+		splash |= !mark.exists() && mark.open(QIODevice::WriteOnly);
+	}
+	if (splash) {
+		QObject::connect(&panel, &PanelLink::button, &screen, [&screen](int, bool pressed) {
+			if (pressed)
+				screen.endSplash();
+		});
+		// a whole step (four counts): the panel can send a stray count by itself after it connects
+		QObject::connect(&panel, &PanelLink::knob, &screen, [&screen, turned = 0](int, int delta) mutable {
+			turned += delta;
+			if (turned >= 4 || turned <= -4)
+				screen.endSplash();
+		});
+		screen.startSplash();
 	}
 	QGuiApplication::setOverrideCursor(Qt::BlankCursor);
 

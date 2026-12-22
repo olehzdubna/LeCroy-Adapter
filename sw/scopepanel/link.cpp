@@ -22,6 +22,14 @@ void linkKeepAlive(QAbstractSocket &s)
 
 ScopeLink::ScopeLink(QObject *parent) : QObject(parent)
 {
+	connecting.setSingleShot(true);
+	connecting.setInterval(LINK_CONNECT_MS);
+	connect(&connecting, &QTimer::timeout, this, [this] {
+		if (isConnected())
+			return;
+		disconnectFrom();
+		emit connectionChanged(false, "no answer");
+	});
 	connect(&wave, &QTcpSocket::readyRead, this, &ScopeLink::readWave);
 	connect(&cmd, &QTcpSocket::readyRead, this, &ScopeLink::readCmd);
 	connect(&wave, &QTcpSocket::connected, this, [this] {
@@ -61,10 +69,12 @@ void ScopeLink::connectTo(const QString &host)
 	disconnectFrom();
 	wave.connectToHost(host, WAVE_PORT);
 	cmd.connectToHost(host, CMD_PORT);
+	connecting.start();
 }
 
 void ScopeLink::disconnectFrom()
 {
+	connecting.stop();
 	wave.abort();
 	cmd.abort();
 	wbuf.clear();

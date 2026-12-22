@@ -258,6 +258,12 @@ int lc584_calosc(struct bus *bus, struct lc584_regs *r, uint8_t val)
 	return 0;
 }
 
+/* r keeps its value: if the supply stays on after all, the latch's other users go on without the bit */
+int lc584_power_off(struct bus *bus, const struct lc584_regs *r)
+{
+	return bus_write8(bus, LC584_CALOSC, (uint8_t)((r->calosc & ~CALOSC_BUZZER) | CALOSC_POWERSD)) != 0 ? -EIO : 0;
+}
+
 const uint32_t lc584_calbnc_hz[LCB_FREQS] = {
 	500, 1000, 2000, 5000, 10000, 20000, 50000, 100000, 200000, 500000, 1000000, 2000000,
 };

@@ -10,7 +10,8 @@ DEPENDS = "qtbase"
 inherit qt6-cmake externalsrc systemd
 
 # started at boot in place of TI's Edge AI demo (edgeai-init.bbappend, emptty_%.bbappend)
-SRC_URI = "file://scopegui.service"
+SRC_URI = "file://scopegui.service file://kms.json"
+CONFFILES:${PN} = "${sysconfdir}/scopegui/kms.json"
 SYSTEMD_SERVICE:${PN} = "scopegui.service"
 
 # sw/scopegui with its neighbours sw/ui and sw/panel, which it compiles in
@@ -27,4 +28,5 @@ RDEPENDS:${PN} = "qtbase-plugins liberation-fonts"
 
 do_install:append() {
 	install -D -m 0644 ${WORKDIR}/scopegui.service ${D}${systemd_system_unitdir}/scopegui.service
+	install -D -m 0644 ${WORKDIR}/kms.json ${D}${sysconfdir}/scopegui/kms.json
 }

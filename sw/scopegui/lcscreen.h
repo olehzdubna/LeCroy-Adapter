@@ -28,6 +28,8 @@ public:
 	explicit LcScreen(Scope *scope);
 	~LcScreen() override;
 	double renderMs() const { return lastMs; }
+	void startSplash();		// the opening scene (splash.h), over the running screen
+	void endSplash() { splashT = -1; }
 
 protected:
 	void paintGL() override;
@@ -51,8 +53,10 @@ private:
 	void drawBottom(QPainter &p);
 	void drawTop(QPainter &p);
 	void drawLive(QPainter &p);
+	void drawPowerOff(QPainter &p);
 	QByteArray layerKey() const;
 	void drawLayer(const QPointF &org, double s);
+	void drawSplash(QPainter &p, const QPointF &org, double s);
 
 	Scope *scope;
 	QFont font, small;
@@ -66,4 +70,6 @@ private:
 	std::array<qint64, 5> iqKey{};			// what iq was plotted from: redrawn when it changes
 	int layerCount = 0, layerRate = 0;		// layer redraws, per second
 	QElapsedTimer layerClock;
+	double splashT = -1;				// s into the opening scene, < 0: not playing
+	QElapsedTimer splashClock;			// since its last frame
 };

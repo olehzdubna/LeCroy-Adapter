@@ -8,6 +8,7 @@
 #include <QObject>
 #include <QPair>
 #include <QTcpSocket>
+#include <QTimer>
 
 extern "C" {
 #include "wave_proto.h"
@@ -18,6 +19,9 @@ extern "C" {
 // TCP keepalive after 2 s of silence, 3 probes 1 s apart: a link whose adapter rebooted or went away ends within
 // about 5 s instead of waiting for ever (call when connected)
 void linkKeepAlive(QAbstractSocket &s);
+// A connect without an answer ends after this: while the adapter reboots, its interface is gone and the kernel's own
+// retries grow to half a minute apart
+const int LINK_CONNECT_MS = 3000;
 
 class ScopeLink : public QObject {
 	Q_OBJECT
@@ -44,6 +48,7 @@ private:
 	void readCmd();
 
 	QTcpSocket wave, cmd;
+	QTimer connecting;			// LINK_CONNECT_MS
 	QByteArray wbuf, cbuf;
 	bool pending = false;
 	QList<QPair<QString, QString>> queue;	// key, line

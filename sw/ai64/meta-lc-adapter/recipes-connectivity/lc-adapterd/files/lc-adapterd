@@ -1,0 +1,310 @@
+#!/usr/bin/env python3
+"""lc-adapterd: the AI-64 in charge of the adapter's BeagleBone Black (sw/ai64/README.md, "The adapter service").
+
+- Once per AI-64 boot it reboots the BBB: over telnet, or on the serial console when telnet does not do it. That ends
+  whatever the previous run left there, such as connections that were never closed.
+- Whenever the BBB (re)appears on USB with its bus off, that is freshly booted, it runs the start commands. A BBB
+  whose bus is already on is left alone.
+- It logs the BBB's serial console, with times.
+- "lc-adapterd --off-now" is another program: the last step of the AI-64's shutdown (lc-poweroff.shutdown). It tells a
+  BBB that the scope screen's POWER OFF has armed to switch the supply off.
+
+Messages go to stdout (the journal). Nothing is sent to the BBB apart from the above.
+"""
+import argparse
+import glob
+import os
+import re
+import select
+import socket
+import sys
+import termios
+import threading
+import time
+
+HOST_MAC = '2a:02:03:04:05:06'  # the host side of the USB link (sw/net/net.c)
+TELNET_PROMPT = rb'TLNT \[[^\]]*\] # ?$'
+CONSOLE_PROMPT = rb'SHLL \[[^\]]*\] # ?$'
+# command, seconds, what its output must contain
+START = (
+    ('ad init', 20, 'adapter ready'),
+    ('ad reset 0', 20, ''),
+    ('id', 30, '=> LC584'),  #  rc 0 for every instrument: only an LC584 goes on
+    ('lc584 init', 60, 'lc584 init: done'),
+)
+START_TRIES = 3
+UP_S = 60  # a reboot takes about 11 s
+LOG_MAX = 4 << 20
+
+
+def say(*a):
+    print(*a, flush=True)
+
+
+class Console(threading.Thread):
+    """The serial console: read all the time into the log; run() types a command."""
+
+    def __init__(self, pattern, log):
+        super().__init__(daemon=True)
+        self.pattern, self.log = pattern, log
+        self.fd, self.tail, self.lock = None, b'', threading.Lock()
+
+    def open(self):
+        dev = sorted(glob.glob(self.pattern))
+        if not dev:
+            return False
+        fd = os.open(dev[0], os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
+        a = termios.tcgetattr(fd)
+        a[0] = a[1] = a[3] = 0
+        a[2] = termios.CS8 | termios.CREAD | termios.CLOCAL
+        a[4] = a[5] = termios.B115200
+        a[6][termios.VMIN], a[6][termios.VTIME] = 1, 0
+        termios.tcsetattr(fd, termios.TCSANOW, a)
+        self.fd = fd
+        say(f'console: {dev[0]}, log {self.log}')
+        return True
+
+    def run(self):
+        line, complained = b'', False
+        while True:
+            try:
+                if self.fd is None and not self.open():
+                    if not complained:
+                        say(f'console: no {self.pattern}, looking for it every 5 s')
+                    complained = True
+                    time.sleep(5)
+                    continue
+                complained = False
+                if not select.select([self.fd], [], [], 1)[0]:
+                    continue
+                d = os.read(self.fd, 4096)
+                if not d:
+                    raise OSError('end of file')
+                with self.lock:
+                    self.tail = (self.tail + d)[-2000:]
+                *done, line = (line + d).split(b'\n')
+                self.write(done)
+                line = line[-1000:]
+            except (OSError, termios.error) as e:
+                say(f'console: {e}')
+                if self.fd is not None:
+                    os.close(self.fd)
+                self.fd = None
+                time.sleep(5)
+
+    def write(self, lines):
+        t = time.strftime('%F %T ')
+        text = [re.sub(rb'[^\t\x20-\x7e]', b'', re.sub(rb'\x1b\[[0-9;?]*[A-Za-z]', b'', x)).decode() for x in lines]
+        text = [t + x + '\n' for x in text if x.strip()]
+        if not text:
+            return
+        if os.path.exists(self.log) and os.path.getsize(self.log) > LOG_MAX:
+            os.replace(self.log, self.log + '.1')
+        with open(self.log, 'a') as f:
+            f.writelines(text)
+
+    def command(self, cmd):
+        """Type cmd, if an empty line gives the shell's prompt (so nothing goes to U-Boot or a running command)."""
+        for _ in range(150):  # at the AI-64's boot the cable may show up after the network
+            if self.fd is not None:
+                break
+            time.sleep(0.1)
+        fd = self.fd
+        if fd is None:
+            return False
+        try:
+            with self.lock:
+                self.tail = b''
+            os.write(fd, b'\r')
+            for _ in range(20):
+                time.sleep(0.1)
+                with self.lock:
+                    if re.search(CONSOLE_PROMPT, self.tail):
+                        break
+            else:
+                return False
+            os.write(fd, cmd.encode() + b'\r')
+            return True
+        except OSError as e:
+            say(f'console: {e}')
+            return False
+
+
+class Adapter:
+    def __init__(self, a, console):
+        self.a, self.console = a, console
+
+    def link(self):
+        """The USB link's interface index, None without one. The BBB comes back from a reboot with a new one."""
+        for f in glob.glob(os.path.join(self.a.sysnet, '*/address')):
+            try:
+                if open(f).read().strip() == HOST_MAC:
+                    return int(open(os.path.join(os.path.dirname(f), 'ifindex')).read())
+            except (OSError, ValueError):
+                pass
+        return None
+
+    def commands(self, cmds):
+        """Run (command, seconds) pairs on the command port; yields (command, rc, output). An empty line goes first
+        and nothing else before its answer: with both client places taken, a command would wait in the queue and run
+        whenever a place gets free (tools/bbbcmd.py)."""
+        with socket.create_connection((self.a.host, self.a.cmd_port), timeout=3) as s, \
+             s.makefile('r', encoding='latin-1', newline='\n') as r:
+            for cmd, secs in (('', 3), *cmds):
+                s.settimeout(secs)
+                s.sendall(cmd.encode() + b'\n')
+                out = []
+                for text in r:
+                    m = re.fullmatch(r'\.rc (-?\d+)\n', text)
+                    if m:
+                        break
+                    out.append(text)
+                else:
+                    raise ConnectionError(f'connection closed during "{cmd}"')
+                if cmd:
+                    yield cmd, int(m[1]), ''.join(out)
+            s.sendall(b'quit\n')
+
+    def bus_on(self):
+        """"ad" alone gives its usage, or "run 'ad init' first" with the bus off; it does not touch the bus."""
+        (_, _, out), = self.commands([('ad', 5)])
+        return "run 'ad init' first" not in out
+
+    def telnet_reboot(self):
+        with socket.create_connection((self.a.host, self.a.telnet_port), timeout=3) as s:
+            got = b''
+            while not re.search(TELNET_PROMPT, got):
+                d = s.recv(500)
+                if not d:
+                    raise ConnectionError('telnet closed the connection')
+                got = (got + d)[-500:]
+            s.sendall(b'reboot\r\n')
+            got = b''
+            while b'rebooting' not in got:
+                d = s.recv(500)
+                if not d:
+                    raise ConnectionError('telnet closed the connection')
+                got += d
+
+    def reboot(self):
+        """True once the BBB is back with its bus off."""
+        def by_telnet():
+            end = time.monotonic() + self.a.telnet_s  # the link has its interface before its address
+            while True:
+                try:
+                    self.telnet_reboot()
+                    return True
+                except OSError as e:
+                    if time.monotonic() > end:
+                        say(f'reboot: telnet: {e}')
+                        return False
+                time.sleep(1)
+
+        for how, go in (('telnet', by_telnet), ('the serial console', lambda: self.console.command('reboot'))):
+            if not go():
+                say(f'reboot: not possible over {how}')
+                continue
+            say(f'reboot: sent over {how}')
+            t0 = time.monotonic()
+            time.sleep(self.a.settle)  # the command answers 0.5 s before the reset
+            while time.monotonic() - t0 < UP_S:
+                try:
+                    if self.link() is not None and not self.bus_on():
+                        say(f'reboot: the BBB is back after {time.monotonic() - t0:.0f} s')
+                        return True
+                except OSError:
+                    pass
+                time.sleep(1)
+            say(f'reboot: not back with its bus off after {UP_S} s')
+        return False
+
+    def start(self):
+        for n in range(1, START_TRIES + 1):
+            try:
+                for (cmd, rc, out), (_, _, want) in zip(self.commands([c[:2] for c in START]), START):
+                    if rc != 0 or want not in out:
+                        say(f'start: "{cmd}" failed, rc {rc}:\n{out.rstrip()}')
+                        break
+                    last = out.strip().splitlines()
+                    say(f'start: {cmd}: {last[-1] if last else "ok"}')
+                else:
+                    say('start: the scope is ready')
+                    return
+            except OSError as e:
+                say(f'start: {e}')
+            if n < START_TRIES:
+                time.sleep(self.a.retry)
+        say(f'start: given up after {START_TRIES} tries; reboot the BBB to start again')
+
+    def run(self):
+        need_reboot = self.a.reboot and not os.path.exists(self.a.mark)
+        handled, last_err = None, None
+        while True:
+            i = self.link()
+            if i is None or i == handled:
+                time.sleep(1)
+                continue
+            try:
+                on = self.bus_on() if not need_reboot else None
+                last_err = None
+            except OSError as e:
+                if str(e) != last_err:
+                    say(f'BBB: no answer on the command port yet: {e}')
+                last_err = str(e)
+                time.sleep(2)
+                continue
+            if need_reboot:
+                need_reboot = False
+                open(self.a.mark, 'w').close()
+                if not self.reboot():
+                    say('reboot: failed, the BBB is left as it is')
+                continue  # with its bus off the next round starts it
+            if on:
+                say('BBB: the bus is on already, nothing to do')
+            else:
+                self.start()
+            handled = i
+
+
+def off_now(a):
+    """One "poweroff now"; a BBB that is not armed refuses it, so a plain shutdown leaves the scope on."""
+    end = time.monotonic() + a.off_s
+    while True:
+        try:
+            (_, rc, out), = Adapter(a, None).commands([('poweroff now', 3)])
+            say(f'lc-adapterd: poweroff now: rc {rc}: {out.strip()}')
+            return 0 if rc == 0 else 1
+        except OSError as e:
+            if time.monotonic() > end:
+                say(f'lc-adapterd: poweroff now: {e}')
+                return 1
+        time.sleep(0.5)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument('--no-reboot', dest='reboot', action='store_false', help='no BBB reboot at the AI-64\'s boot')
+    p.add_argument('--host', default='10.58.4.2')
+    p.add_argument('--console', default='/dev/serial/by-id/usb-Prolific*', help='the serial cable (a pattern)')
+    p.add_argument('--log', default='/var/lib/lc-adapter/bbb-console.log')
+    p.add_argument('--mark', default='/run/lc-adapterd.rebooted', help='made at the reboot: one per AI-64 boot')
+    p.add_argument('--off-now', action='store_true', help='only: an armed BBB switches the supply off (at shutdown)')
+    # for tests on a desktop
+    p.add_argument('--off-s', type=float, default=5, help=argparse.SUPPRESS)
+    p.add_argument('--cmd-port', type=int, default=5000, help=argparse.SUPPRESS)
+    p.add_argument('--telnet-port', type=int, default=23, help=argparse.SUPPRESS)
+    p.add_argument('--sysnet', default='/sys/class/net', help=argparse.SUPPRESS)
+    p.add_argument('--settle', type=float, default=3, help=argparse.SUPPRESS)
+    p.add_argument('--telnet-s', type=float, default=20, help=argparse.SUPPRESS)
+    p.add_argument('--retry', type=float, default=10, help=argparse.SUPPRESS)
+    a = p.parse_args()
+    if a.off_now:
+        return off_now(a)
+    os.makedirs(os.path.dirname(a.log), exist_ok=True)
+    con = Console(a.console, a.log)
+    con.start()
+    Adapter(a, con).run()
+
+
+if __name__ == '__main__':
+    sys.exit(main())

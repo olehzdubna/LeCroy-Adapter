@@ -118,6 +118,8 @@ static void serve(int s)
 				break;
 			up = true;
 			said_wait = false;
+		} else if (ops->rehello(hello, sizeof(hello)) && !sendf(s, "%s", hello)) {
+			break;
 		}
 		for (i = 0; i < DRAIN_MAX; i++) {
 			rv = ops->poll(&ev);

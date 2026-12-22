@@ -25,11 +25,12 @@ signals:
 	void stateChanged(const QString &text);
 
 private:
+	void open();
 	void readLines();
 	void setState(const QString &s);
 
 	QTcpSocket sock;
-	QTimer retry;
+	QTimer retry, connecting;
 	QString host;
 	quint16 port = PANEL_PORT;
 	QByteArray acc;

@@ -1,6 +1,7 @@
 #include "scope.h"
 
 #include <QDebug>
+#include <QProcess>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -8,6 +9,9 @@
 // The menu knobs work the menus beside MENU 6 (the upper knob) and MENU 7 (the lower one): lines on the LC panel
 // join each knob to its key.
 static const int knobSlot[2] = { 5, 6 };
+
+// POWER OFF: the countdown; the adapter's answer; the host's end, which ends this program first
+static const int kOffCountMs = 10000, kOffAdapterMs = 8000, kOffHostMs = 60000;
 
 static const char *const kTrigModes[] = { "AUTO", "NORM", "SNGL", "STOP" };
 
@@ -136,8 +140,11 @@ void Scope::tick()
 	struct wave_req req;
 	size_t n;
 
+	powerOffTick();
 	u->need_mask = uint8_t(wm_channels_needed(&wm));
-	if (live) {
+	if (off >= OFF_ADAPTER) {
+		// no more frames
+	} else if (live) {
 		requestNext();
 		if (wl.waiting() && reqAge.isValid() && reqAge.elapsed() > reqLimitMs) {
 			// no frame: start again (the adapter went away without closing the link)
@@ -168,6 +175,10 @@ void Scope::startAdapter(const QString &h)
 
 void Scope::adapterUp(bool up, const QString &why)
 {
+	// try again in 2 s, also when the link was never up: at boot the first try can come before the USB link is
+	// (Network unreachable), and the lost link's own way back below never runs then
+	if (!up && !reconnect.isActive())
+		reconnect.start(2000);
 	if (up == live)
 		return;
 	live = up;
@@ -175,10 +186,8 @@ void Scope::adapterUp(bool up, const QString &why)
 	if (up) {
 		adapter = "adapter " + adapterHost;
 		applyAll();		// every setting to the adapter
-	} else {
+	} else
 		adapter = "adapter " + adapterHost + ": " + why;
-		reconnect.start(2000);
-	}
 	qInfo().noquote() << adapter;
 	emit changed();
 }
@@ -189,6 +198,8 @@ void Scope::adapterFrame(const QByteArray &f)
 	const bool demod = reqDemod;
 	QString st = "adapter " + adapterHost;
 
+	if (off >= OFF_ADAPTER)
+		return;
 	if (demod)		// the next record comes in while this one is demodulated
 		requestNext();
 	deliverFrame(h, reinterpret_cast<const int8_t *>(f.constData() + sizeof(struct wave_hdr)), demod);
@@ -233,6 +244,12 @@ void Scope::deliverFrame(const struct wave_hdr *h, const int8_t *d, bool demod)
 
 void Scope::adapterDone(const QString &line, int rc, const QString &output)
 {
+	if (off == OFF_ADAPTER && line.startsWith("poweroff arm")) {
+		if (rc != 0)
+			qWarning().noquote() << QString("adapter: %1: rc %2: %3").arg(line).arg(rc).arg(output.trimmed());
+		powerOffHost(rc == 0);
+		return;
+	}
 	if (rc == 0)
 		return;
 	const QString why = output.trimmed().section('\n', -1);
@@ -879,17 +896,77 @@ void Scope::redefineMenus(LcGroup &g)
 	}
 }
 
-// UTILITIES, as on the LC; only CAL BNC Setup is here yet
+// UTILITIES, as on the LC; POWER OFF in the place of its HARDCOPY SETUP, and only CAL BNC Setup of the rest yet
 void Scope::utilMenus(LcGroup &g)
 {
-	static const char *const names[] = { "HARDCOPY SETUP", "TIME/DATE SETUP", "GPIB/RS232 SETUP",
+	static const char *const names[] = { "POWER OFF", "TIME/DATE SETUP", "GPIB/RS232 SETUP",
 		"MASS STORAGE UTILITIES", "SPECIAL MODES", "CAL BNC SETUP" };
 
 	g.name = "UTILITIES";
 	for (int i = 0; i < 6; i++) {
 		g.slot[i].action = names[i];
-		g.slot[i].press = i == 5 ? std::function<void()>([this] { grp = G_CALBNC; }) :
+		g.slot[i].press = i == 0 ? std::function<void()>([this] {
+			off = OFF_COUNT;
+			offClock.start();
+			qInfo("power off: counting down");
+		}) : i == 5 ? std::function<void()>([this] { grp = G_CALBNC; }) :
 		    std::function<void()>([this, i] { notice(QString(names[i]) + ": not available yet"); });
+	}
+}
+
+// The adapter first: it stops acquiring, writes its card out and is told to switch the supply off (its poweroff
+// command). Then the host; at the end of its shutdown it gives the adapter the word (lc-adapterd --off-now).
+void Scope::powerOffTick()
+{
+	if (off == OFF_COUNT && offClock.elapsed() >= kOffCountMs) {
+		if (offCmd.isEmpty()) {
+			off = OFF_NONE;
+			notice("POWER OFF: no host to shut down (--poweroff)");
+		} else if (live && wl.isConnected()) {
+			off = OFF_ADAPTER;
+			offClock.start();
+			wl.command("poweroff arm");
+		} else {
+			powerOffHost(false);
+		}
+	} else if (off == OFF_ADAPTER && offClock.elapsed() >= kOffAdapterMs) {
+		qWarning("power off: no answer from the adapter");
+		powerOffHost(false);
+	} else if (off == OFF_HOST && offClock.elapsed() >= kOffHostMs) {
+		off = OFF_NONE;
+		wl.command("poweroff cancel");
+		notice("POWER OFF: the shutdown did not start");
+	}
+}
+
+void Scope::powerOffHost(bool adapterArmed)
+{
+	QStringList a = QProcess::splitCommand(offCmd);
+	const QString prog = a.isEmpty() ? QString() : a.takeFirst();
+
+	offArmed = adapterArmed;
+	off = OFF_HOST;
+	offClock.start();
+	qInfo().noquote() << "power off:" << offCmd << (adapterArmed ? "" : "(the adapter will not switch the supply off)");
+	if (!QProcess::startDetached(prog, a)) {
+		off = OFF_NONE;
+		wl.command("poweroff cancel");
+		notice("POWER OFF: cannot run " + prog);
+	}
+}
+
+QStringList Scope::powerOffText() const
+{
+	switch (off) {
+	case OFF_COUNT:
+		return { "Shutting down...", QString::number(std::max<qint64>(1, (kOffCountMs - offClock.elapsed() + 999) / 1000)),
+			"press any key to cancel" };
+	case OFF_ADAPTER:
+	case OFF_HOST:
+		return { "Shutting down...", "", off == OFF_ADAPTER || offArmed ? "the scope switches itself off" :
+		    "when the screen is dark, switch off at the front button" };
+	default:
+		return {};
 	}
 }
 
@@ -1123,6 +1200,15 @@ void Scope::key(const QString &name)
 	};
 
 	msg.clear();
+	if (off != OFF_NONE) {
+		if (off == OFF_COUNT) {
+			off = OFF_NONE;
+			notice("POWER OFF cancelled");
+			qInfo("power off: cancelled");
+		}
+		emit changed();
+		return;
+	}
 	if (name.size() == 6 && name.startsWith("MENU ") && name[5] >= '1' && name[5] <= '7') {
 		LcGroup g = group();
 		const LcMenu &m = g.slot[name[5].digitValue() - 1];
@@ -1158,6 +1244,9 @@ void Scope::key(const QString &name)
 
 void Scope::knob(const QString &name, int delta)
 {
+	if (off != OFF_NONE)
+		return;
+
 	static const QStringList core = { "VOLTS/DIV", "OFFSET", "TIME/DIV", "DELAY", "LEVEL" };
 
 	if (name == "MENU KNOB 1" || name == "MENU KNOB 2") {
@@ -1201,6 +1290,8 @@ void Scope::panelButton(int code, bool pressed)
 		return;
 	if (name != nullptr) {
 		key(QString::fromLatin1(name));
+	} else if (off == OFF_COUNT) {
+		key(QString());		// any key
 	} else {
 		notice(QString("key %1 (%2%3) is not in the map").arg(code).arg(QChar('A' + ((code >> 3) & 7)))
 			   .arg(code & 7));

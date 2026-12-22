@@ -323,7 +323,14 @@ DisplayPort for now; the iPad 3 panel later.
   - date and time top left; the message line above the grid; a 10 × 8 grid with ticked centre axes;
   - a framed label for each displayed trace on the left, its number on a tab;
   - the menu group's name top right, and beside MENU 1..7 the menus: a frame with its name set into the top edge,
-    the options with the chosen one in inverse video, an action in capitals, or a value;
+    the options with the chosen one in inverse video, an action in capitals, or a value. The boxes are centred
+    on the keys of the LC584's frame with the iPad 3 panel (1600x1200 scaled to the panel, `sw/ai64/README.md`): at
+    61 + 49.4·k canvas units, 41 high, measured from a photo (2026-12-21) by fitting the screen's perspective to
+    the menu frames' edges (residuals under 0.5 px) and placing the seven key centres on it (a straight comb, within
+    0.5 units). The first layout, 58 + 55·k after the operator's manual, ran 31 units (about 9 mm) low at MENU 7.
+    A second photo from further left and lower puts the keys at 60 + 48.5·k, MENU 7 six units (2 mm) above its box:
+    the keys stand in front of the screen, so they shift against it with the viewpoint. On the panel the boxes
+    look right (user);
   - each trace's number and ground level at the grid's right edge, trigger-level arrows on both sides, the trigger
     time under the grid;
   - at the bottom the acquisition summary (time/div, then each channel with its number inverse, the active one
@@ -353,6 +360,28 @@ DisplayPort for now; the iPad 3 panel later.
 - **At boot:** `scopegui.service` (in the `lc-scopegui` package) starts the app full screen on eglfs in place of
   TI's Edge AI demo. The image leaves the demo (`edgeai-init`) and Weston (`emptty`) installed but disabled, since
   eglfs needs the display to itself (`sw/ai64/README.md`, "The scope screen").
+- **Start of the adapter:** the AI-64's `lc-adapterd` reboots the BBB at its own boot and runs `ad init`, `ad reset 0`,
+  `id` and `lc584 init` (`sw/ai64/README.md`, "The adapter service"). The app meanwhile tries its links again, 3 s at
+  most a try, and sends its settings once frames come. The panel port says hello again when `id` finds the model
+  after the panel came up, so the key map follows.
+- **POWER OFF** (UTILITIES, in the place of the LC's HARDCOPY SETUP): a "Shutting down..." banner counts 10 s down;
+  any key cancels. The scope's supply feeds the BBB and the AI-64 as well, so the order is:
+  1. scopegui sends the adapter `poweroff arm`: acquisitions stop, `/sd` is flushed, a 90 s timer starts.
+  2. The AI-64 shuts down (`--poweroff "systemctl poweroff"` in the unit; without the option nothing is shut down).
+  3. At the very end, with its disks unmounted, systemd runs `lc-poweroff.shutdown`, which sends `poweroff now`.
+  4. 5 s later the BBB sets `_POWERSD` (docs/chips/lc584/calosc_beep.md), and the supply switches every rail off.
+     Without step 3 the 90 s timer does it.
+
+  To start again: front button off, wait for the supply to discharge, on. If the adapter does not answer or refuses
+  (not an LC584), the AI-64 still shuts down and the banner says to use the front button. A plain `poweroff` in a
+  shell of the AI-64 leaves the scope on: the BBB is not armed. `poweroff cancel` disarms it. Works on the LC584
+  (2026-12-22, firmware 1222-1643): the supply went off and came back with the front button, and the AI-64's root
+  file system was clean at the next boot. The 90 s fallback has not been tried on the scope.
+- **Opening scene** (`splash.cpp`): about 8 s at boot. Claude wakes an old scope up, and the view goes into its
+  screen until that grid lies on the real one. The app runs underneath (panel and adapter links, settings), and a
+  panel key, a knob step (four counts; the panel can send a stray one) or a keyboard key ends the scene and also does its normal job. The service starts the app with
+  `--splash-once /run/scopegui.splash`: the scene plays when that file is missing, so once per boot and not when the
+  service restarts. `--splash` plays it every time (desktop).
 - **Keyboard** (bench, desktop): F1–F7 MENU 1–7, Esc RETURN, 1–4 CHANNEL, T / B / D trigger / timebase / display
   setup, Q/W and A/S the menu knobs, arrows TIME/DIV and VOLTS/DIV, V VAR, PgUp/PgDn OFFSET, +/− LEVEL, Space
   STOP/AUTO, N NORM, G SNGL, F FIND, Ctrl+X quit; the math and zoom keys in docs/22 §3.

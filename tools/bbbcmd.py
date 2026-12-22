@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Client for the adapter's command port (sw/net/cmdport.c, TCP 5000).
 
-Each command line goes out as is; the reply is its output followed by ".rc <n>".
+Each command line goes out as is; the reply is its output followed by ".rc <n>". The first line is an empty
+one (link check): nothing else is sent until it is answered, so a busy port leaves no command behind.
 
     bbbcmd.py HOST 'ad init' 'ad reset 0' t16      run commands in order, stop at the first rc != 0
     bbbcmd.py HOST -                               commands from stdin, one per line (# comments)
@@ -28,10 +29,25 @@ class CommandError(RuntimeError):
 
 
 class Adapter:
-    def __init__(self, host, port=PORT, timeout=60.0):
-        self.sock = socket.create_connection((host, port), timeout=timeout)
+    def __init__(self, host, port=PORT, timeout=60.0, link_timeout=5.0):
+        self.sock = socket.create_connection((host, port), timeout=link_timeout)
         self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         self.rf = self.sock.makefile('r', encoding='latin-1', newline='\n')
+        # No command before the adapter answers: with every client slot taken the connection waits in the
+        # listen backlog, and a command sent into it runs whenever a slot frees, perhaps hours later. The link
+        # check (an empty line, ".rc 0") is harmless then.
+        try:
+            self.sock.sendall(b'\n')
+            reply = self.rf.readline()
+        except OSError:
+            reply = None
+        if reply is None or not re.fullmatch(r'\.rc 0\n?', reply):
+            self.rf.close()
+            self.sock.close()
+            raise ConnectionError(f'{host}:{port}: no answer to the link check in {link_timeout:g} s '
+                                  '(every command-port client slot taken?)' if reply is None else
+                                  f'{host}:{port}: link check answered {reply!r}')
+        self.sock.settimeout(timeout)
 
     def close(self):
         try:
@@ -89,7 +105,12 @@ def main():
     ap.add_argument('-k', '--keep-going', action='store_true', help='do not stop at rc != 0')
     args = ap.parse_args()
 
-    with Adapter(args.host, args.port) as a:
+    try:
+        a = Adapter(args.host, args.port)
+    except ConnectionError as e:
+        print(e, file=sys.stderr)
+        return 2
+    with a:
         if not args.commands:
             while True:
                 try:

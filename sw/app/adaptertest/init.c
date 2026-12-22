@@ -2748,6 +2748,105 @@ static int cmd_reboot(int argc, char **argv)
 	return 0;
 }
 
+/*
+ * poweroff arm [s] | now | cancel: the LC584's supply off, with everything it feeds: this BBB and the AI-64 (docs/20
+ * §7). The AI-64 cannot do it after it has shut down, so it arms this first: acquisitions stop, /sd is flushed and
+ * a timer runs. At the end of its shutdown, with its disks unmounted, it sends "now", and the supply goes
+ * POFF_NOW_MS later. Without a "now" (the AI-64 hangs) the timer does it.
+ * /sd is flushed, not unmounted: unmount() waits for every user of /sd, and that would block the switch-off.
+ */
+#define POFF_ARM_S	90	/* the fallback; systemd gives a service that hangs 90 s */
+#define POFF_NOW_MS	5000	/* the AI-64's kernel stops the eMMC and the board after its "now" */
+static struct {
+	bool armed, was_ready;
+	bool task;		/* poff_task runs */
+	rtems_interval at;	/* the tick to switch off at */
+} poff;				/* under cmd_lock */
+
+static void poff_in(uint32_t ms)
+{
+	poff.at = rtems_clock_get_ticks_since_boot() + RTEMS_MILLISECONDS_TO_TICKS(ms);
+}
+
+static rtems_task poff_task(rtems_task_argument arg)
+{
+	bool off = false;
+
+	(void)arg;
+	for (;;) {
+		rtems_recursive_mutex_lock(&cmd_lock);
+		if (!poff.armed)
+			break;
+		if ((int32_t)(rtems_clock_get_ticks_since_boot() - poff.at) >= 0) {
+			sd_flush();
+			printf("poweroff: switching the supply off\n");
+			rtems_task_wake_after(RTEMS_MILLISECONDS_TO_TICKS(100));	/* the console's last characters */
+			off = bus_ready && lc584_power_off(&bus, &lregs) == 0;
+			poff.armed = false;
+			break;
+		}
+		rtems_recursive_mutex_unlock(&cmd_lock);
+		rtems_task_wake_after(RTEMS_MILLISECONDS_TO_TICKS(100));
+	}
+	poff.task = false;
+	rtems_recursive_mutex_unlock(&cmd_lock);
+	if (off) {
+		rtems_task_wake_after(RTEMS_MILLISECONDS_TO_TICKS(3000));
+		printf("poweroff: written, but the supply is still on: use the front button\n");
+	}
+	rtems_task_exit();
+}
+
+static int cmd_poweroff(int argc, char **argv)
+{
+	const char *what = argc >= 2 ? argv[1] : "";
+	unsigned long s = argc == 3 ? strtoul(argv[2], NULL, 10) : POFF_ARM_S;
+	rtems_id id;
+
+	if (strcmp(what, "arm") == 0 && argc <= 3 && s >= 5 && s <= 600) {
+		if (!need_bus())
+			return 1;
+		if (mi.family != FAMILY_LC584) {
+			printf("poweroff: only an LC584 can switch its supply off (id)\n");
+			return 1;
+		}
+		if (!poff.task) {
+			if (rtems_task_create(rtems_build_name('P', 'O', 'F', 'F'), 95, 16 * 1024, RTEMS_DEFAULT_MODES,
+			    RTEMS_FLOATING_POINT, &id) != RTEMS_SUCCESSFUL) {
+				printf("poweroff: no task\n");
+				return 1;
+			}
+			poff.task = true;
+			rtems_task_start(id, poff_task, 0);	/* it waits for cmd_lock */
+		}
+		if (!poff.armed) {
+			l584_roll_stop();
+			poff.was_ready = lc584_ready;
+			lc584_ready = false;	/* no more acquisitions */
+		}
+		poff.armed = true;
+		if (sd_flush() != 0)
+			printf("poweroff: flushing /sd failed\n");
+		poff_in((uint32_t)s * 1000);
+		printf("poweroff: armed, off in %lu s, or %u s after 'poweroff now'\n", s, POFF_NOW_MS / 1000);
+		return 0;
+	}
+	if (strcmp(what, "now") == 0 && argc == 2 && poff.armed) {
+		poff_in(POFF_NOW_MS);
+		printf("poweroff: off in %u s\n", POFF_NOW_MS / 1000);
+		return 0;
+	}
+	if (strcmp(what, "cancel") == 0 && argc == 2) {
+		if (poff.armed)
+			lc584_ready = poff.was_ready;
+		poff.armed = false;
+		printf("poweroff: not armed\n");
+		return 0;
+	}
+	printf("usage: poweroff arm [5..600 s] | now | cancel (%s)\n", poff.armed ? "armed" : "not armed");
+	return 1;
+}
+
 /* The reset sources since the previous boot, from PRM_RSTST (read and cleared at boot). */
 static int cmd_resetcause(int argc, char **argv)
 {
@@ -3320,9 +3419,22 @@ static int cmd_scope(int argc, char **argv)
  * The panel port (net.h, docs/20 §7): the front panel's messages for the AI-64's GUI. It waits for 'ad init' (it
  * never starts the bus itself) and leaves the panel to the HDMI scope screen while that runs.
  */
+static const char *hello_model;		/* what the last LCPANEL line said; only the panel port's task uses these */
+static int hello_version;
+
+static const char *panel_model(void)
+{
+	return mi.family == FAMILY_LC584 ? "lc584" : is937x() ? "937x" : is9304() ? "9304" : "unknown";
+}
+
+static void panel_line(char *line, size_t n)
+{
+	hello_model = panel_model();
+	snprintf(line, n, "LCPANEL 1 %s %02x", hello_model, hello_version);
+}
+
 static int panel_hello(char *line, size_t n)
 {
-	const char *model;
 	int rv;
 
 	if (!bus_ready)
@@ -3331,12 +3443,25 @@ static int panel_hello(char *line, size_t n)
 		return -EBUSY;
 	rtems_recursive_mutex_lock(&cmd_lock);
 	rv = fp_start();
+	if (rv >= 0) {
+		hello_version = rv;
+		panel_line(line, n);
+	}
 	rtems_recursive_mutex_unlock(&cmd_lock);
-	if (rv < 0)
-		return rv;
-	model = mi.family == FAMILY_LC584 ? "lc584" : is937x() ? "937x" : is9304() ? "9304" : "unknown";
-	snprintf(line, n, "LCPANEL 1 %s %02x", model, rv);
-	return 0;
+	return rv < 0 ? rv : 0;
+}
+
+/* The lock: "id" clears mi while it looks, which must not go out as a change to "unknown". */
+static bool panel_rehello(char *line, size_t n)
+{
+	bool changed;
+
+	rtems_recursive_mutex_lock(&cmd_lock);
+	changed = panel_model() != hello_model;	/* string literals of one function: the pointers tell */
+	if (changed)
+		panel_line(line, n);
+	rtems_recursive_mutex_unlock(&cmd_lock);
+	return changed;
 }
 
 static int panel_poll(struct fp_event *ev)
@@ -3416,6 +3541,7 @@ LOCKED(cmd_disp)
 LOCKED(cmd_sd)
 LOCKED(cmd_update)
 LOCKED(cmd_reboot)
+LOCKED(cmd_poweroff)
 
 static void net_bound(void)
 {
@@ -3506,6 +3632,8 @@ static rtems_task Init(rtems_task_argument arg)
 	rtems_shell_add_cmd("update", "system", "update: install /sd/rtems.new (make deploy)", cmd_update_locked);
 	rtems_shell_add_cmd("reboot", "system", "reboot [cold|warm]: flush /sd, reset the BBB (default cold)",
 	    cmd_reboot_locked);
+	rtems_shell_add_cmd("poweroff", "system", "poweroff arm [s] | now | cancel: LC584 supply off, the BBB with it",
+	    cmd_poweroff_locked);
 	rtems_shell_add_cmd("resetcause", "system", "resetcause: reset sources before this boot (PRM_RSTST)",
 	    cmd_resetcause);
 	rtems_shell_add_cmd("iperf3", "net", "iperf3 [port]: iperf3 server task for link tests (default 5201)",
@@ -3529,7 +3657,8 @@ static rtems_task Init(rtems_task_argument arg)
 		net_cmd_start(NET_CMD_PORT);
 		net_wave_start(WAVE_PORT, wave_frame);
 		{
-			static const struct net_panel_ops panel_ops = { .hello = panel_hello, .poll = panel_poll };
+			static const struct net_panel_ops panel_ops = { .hello = panel_hello, .poll = panel_poll,
+			    .rehello = panel_rehello };
 
 			net_panel_start(NET_PANEL_PORT, &panel_ops);
 		}

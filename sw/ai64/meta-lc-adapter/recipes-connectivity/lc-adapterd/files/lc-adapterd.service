@@ -1,0 +1,12 @@
+[Unit]
+Description=LC584 adapter: BBB reboot at boot, start commands, console log
+After=systemd-networkd.service
+
+[Service]
+# options: lc-adapterd --help; e.g. for work on a 93xx, stop this service (it starts only an LC584)
+ExecStart=/usr/bin/lc-adapterd
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -9,7 +9,10 @@ StartLimitIntervalSec=0
 
 [Service]
 Environment=QT_QPA_PLATFORM=eglfs QT_QPA_EGLFS_HIDECURSOR=1 LANG=C.UTF-8
-ExecStart=/usr/bin/scopegui
+# the screen mode (README, "The scope screen"): 1600x1200 for the iPad 3 panel behind an active DP-to-HDMI adapter
+Environment=QT_QPA_EGLFS_KMS_CONFIG=/etc/scopegui/kms.json
+# the opening scene once per boot: /run is empty then, and a restart finds the file
+ExecStart=/usr/bin/scopegui --splash-once /run/scopegui.splash --poweroff "systemctl poweroff"
 Restart=always
 RestartSec=2
 
