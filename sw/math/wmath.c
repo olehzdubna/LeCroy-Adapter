@@ -825,3 +825,54 @@ void wm_eval(struct wm_engine *e, const struct wm_wave ch[WM_CHANNELS])
 		if (e->show[k])
 			compute(e, ch, k);
 }
+
+/* the modified Bessel function I0, for the Kaiser window */
+static double bessel_i0(double x)
+{
+	double t = 1, sum = 1;
+	int k;
+
+	for (k = 1; k < 40 && t > 1e-12 * sum; k++) {
+		t *= (x / (2 * k)) * (x / (2 * k));
+		sum += t;
+	}
+	return sum;
+}
+
+#define INTERP_HALF	8
+#define INTERP_BETA	5.0
+
+void wm_interp(const int8_t *s, uint32_t n, uint32_t from, uint32_t to, unsigned up, float *out)
+{
+	const double pi = 3.14159265358979323846;
+	float h[2 * INTERP_HALF];
+	double sum, w[2 * INTERP_HALF];
+	unsigned p;
+	uint32_t i;
+	int j;
+
+	if (n == 0 || to >= n || from > to || up < 1 || up > WM_INTERP_MAX)
+		return;
+	for (p = 0; p < up; p++) {
+		/* taps at samples i - HALF + 1 .. i + HALF, x from the point at i + p / up */
+		for (sum = 0, j = 0; j < 2 * INTERP_HALF; j++) {
+			const double x = j - (INTERP_HALF - 1) - (double)p / up, r = x / INTERP_HALF;
+
+			w[j] = p == 0 ? j == INTERP_HALF - 1 : sin(pi * x) / (pi * x) *
+			    bessel_i0(INTERP_BETA * sqrt(fmax(0, 1 - r * r)));
+			sum += w[j];
+		}
+		for (j = 0; j < 2 * INTERP_HALF; j++)
+			h[j] = (float)(w[j] / sum);
+		for (i = from; i < to || (i == to && p == 0); i++) {
+			float v = 0;
+
+			for (j = 0; j < 2 * INTERP_HALF; j++) {
+				const int64_t k = (int64_t)i + j - (INTERP_HALF - 1);
+
+				v += h[j] * s[k < 0 ? 0 : k >= (int64_t)n ? n - 1 : (uint32_t)k];
+			}
+			out[(size_t)(i - from) * up + p] = v;
+		}
+	}
+}

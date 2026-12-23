@@ -107,12 +107,14 @@ Force and auto give AUTO frames, normal mode without a trigger gives TIMEOUT. `t
 
 **Firmware on the LC584 (`wave_frame_lc584()`, 2026-12-20; run on the instrument in 1220-1415 and 1220-1424,
 docs/12 §11.18):**
-- The LC584's trigger is not known yet (docs/12 §11.3), so the trigger is found in the data. Each try is a forced
+- **Hardware trigger, the default** (docs/12 §11.23): one record a frame with the trigger at `trig_pct`, its position
+  from the time base's counters. Without a trigger by `timeout_ms` the record is stopped: an AUTO frame or TIMEOUT.
+- **Software trigger** (`trig584 hw off`, or when the hardware set-up fails): the rest of this list. Each try is a forced
   acquisition (`lc584_acq()`, stopped 1 ms after the ring has filled) of the record plus as many samples again (at
   least 1024, at most the 100,000 of `LC584_ACQ_MAX`).
 - `lc584_edge()` looks for the first edge through the level on the source's samples at the frame's point
-  spacing (`decim`): a pulse narrower than one screen point can slip through, as on a scope without peak detect,
-  until the hardware trigger is in. The edge has to lie
+  spacing (`decim`): a pulse narrower than one screen point can slip through, as on a scope without peak detect.
+  The edge has to lie
   `trig_pct` of the record from the start and the rest of the record from the end, so the frame fits. A rising
   edge counts only after the trace has been 4 counts (1/8 division) below the level, a falling one 4 counts above.
   The crossing is interpolated between the two samples around it, so `trig_pos` is fractional and the trace stays
@@ -137,7 +139,7 @@ docs/12 §11.18):**
   |---|---|
   | `tb584 <sample ns> <points>` | the hardware's sample period: the longest of the LC584's periods that divides the one asked for (`lc584_rate_best()`) and is no longer than 10 ns, or than a record of 10,000 samples allows if that is longer. The periods: the MCG426's own dividers (2 GS/s down to 25 MS/s) and, from 50 ns on, the MTB411's divider behind the MCG426's ÷100 (docs/12 §11.19). At 100 points a division 100 MS/s up to 10 µs/div, then 50 MS/s at 20 µs/div, 20 MS/s at 50 µs/div, 1 MS/s at 1 ms/div, as on an LC584 set to a 10 k record. The record is `points` samples of the period asked for, so every decim-th sample of the hardware's. At most 1 ms a point (100 ms/div). |
   | `vert <1..4\|all> <V/div> [dc\|ac] [offset div] [full\|200m\|25m]` | the front end from the gain calibration's table (`lc584_vert_set()`) for 1-2-5 values from 2 mV to 5 V: attenuator /1 below 100 mV, /10 below 1 V, else /100; gain stage ×5 at 2 mV, ×2 at 5 mV; the gain DAC's code; the offset DAC's code for 0 V plus the offset in divisions. 32 counts per division. Any other value from 2 mV to 10 V (`0.62`, `620m`, `10`) through VAR (`lc584_vert_var()`, docs/12 §11.20): the path of the 1-2-5 setting at or below it and the gain code from the VAR data (`vvar584`). No GND and no 50 Ω yet (50 Ω needs the overload watch). |
-  | `trig584 <1..4> <pos\|neg> <level div>` | the software trigger's source, slope and level |
+  | `trig584 <1..4> <pos\|neg> <level div>` | the trigger's source, slope and level; `hw on\|off` selects hardware or software |
   | `vcal584 <1..4> <range> <gain> <zero> <codes per div>` | one entry of the V/div table; `tools/lc584_proto/gaincal/vcal584.py HOST` sends all 44 from `cal_frame0..3.json`, and the ADC trims each input was calibrated with (`lc584 trim`), then `cal save` (`/sd/cal584.bin`, loaded by `lc584 init`, which also sets those trims again; a file from before the trims still loads, with the trims at mid-scale). The calibration has no zero code for 2 mV (and 5 mV on input 4); those entries take it from the next range up on the same attenuator, with the slope scaled by the V/div. |
 
 ## 3. Screen core (`sw/ui/ui.c`)
@@ -152,7 +154,9 @@ docs/12 §11.18):**
 - **Traces.** Colours: ch1 yellow, ch2 pink, ch3 cyan, ch4 green. Each point is drawn at
   `x = trig_pct · width + (i − trig_pos) · decim · sample / (time/div)`, so the trigger stays at its sub-sample
   position from frame to frame.
-- **Time base.** Time/div runs 20 ns … 10 s, 1-2-5. The sample period is max(4 ns, time/div / 100), and the record
+- **Time base.** Time/div runs 20 ns … 10 s, 1-2-5. On the LC584's screen (`tdiv_min` 0) it starts at 1 ns: at
+  2 GS/s that is 200, 100, 40 and 20 samples on the screen at 10, 5, 2 and 1 ns, and `LcScreen::drawTraces()` draws
+  sin(x)/x between them (`wm_interp()`, sw/math); as dots only the samples. The math traces are not interpolated. The sample period is max(4 ns, time/div / 100), and the record
   is 10 divisions plus 64 points (the trigger lands on a 16-sample block, about 9 samples + 20 ns late), rounded
   to 16. All 27 steps checked against `tb9374` and `rec`: the actual
   periods are exact.
@@ -271,10 +275,9 @@ scope stop
    docs/22.)
 4. **Faster than 4 ns per sample** (combined channels, docs/19 §3 item 2).
 5. **The AI-64 screen (§7):** the iPad 3 panel. (The 9304 item is done: `wave_frame()` serves it since c799940.)
-6. **The LC584 on the wave port:** the hardware trigger (then the software search goes); slow time bases through
-   the MTB411 divider (MCG FD code 0x7D, docs/chips/lc584/mcg426.md §3.4); the trigger coupling (the software
-   trigger ignores it); a trigger test with a signal on a BNC (so far the inputs were open and the trigger fired on
-   noise); a forced or AUTO frame needs no search margin, which would halve the transfer at slow time bases; 1- and 2-channel modes with their longer records and 4 and 8 GS/s; trims for each rate
+6. **The LC584 on the wave port:** slow time bases through
+   the MTB411 divider (MCG FD code 0x7D, docs/chips/lc584/mcg426.md §3.4); the trigger coupling (the firmware has
+   `trig584 cpl`, the menu does not send it) and level calibration; a forced or AUTO frame needs no search margin, which would halve the transfer at slow time bases; 1- and 2-channel modes with their longer records and 4 and 8 GS/s; trims for each rate
    (the alternating ADC offsets at 2 GS/s, docs/12 §11.11); the time between the four inputs.
 
 ## 7. The screen on the AI-64 (`sw/scopegui`, 2026-12-20)

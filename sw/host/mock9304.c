@@ -15,6 +15,8 @@
 #define DEV_SDROV	0x04	/* 0x3440_4000, 16 bits */
 #define DEV_TRAD	0x08	/* 0x3440_8000: digitizer trims, 4 x 80 bits */
 #define DEV_TRFE	0x10	/* 0x3441_0000: front ends, 4 x 24 bits */
+#define DEV_TRCTL	0x14	/* 0x3441_4000: trigger comparators, 80 bits */
+#define DEV_TRTV	0x15	/* 0x3441_5000, 8 bits */
 #define DEV_HSY		0x16	/* 0x3441_6000, 32 bits */
 #define DEV_INSEL	0x18	/* 0x3441_8000, 8 bits */
 #define DEV_DELAY	0x19	/* 0x3441_9000: delay trims, 2 x 16 bits */
@@ -210,19 +212,69 @@ static void lc_start(struct mock9304 *m)
 	m->lc_ring = ref->left * 64u;
 	m->lc_t0 = m->t_ns;
 	m->lc_run = true;
+	m->lc_done = false;
 }
 
-static void lc_stop(struct mock9304 *m)
+static void lc_stop_at(struct mock9304 *m, uint64_t samples)
 {
 	unsigned ch, path, chip;
 
-	m->lc_samples = lc_samples_now(m);
+	m->lc_samples = samples;
 	for (ch = 0; ch < 4; ch++)
 		for (path = 0; path < 4; path++)
 			for (chip = 0; chip < 2; chip++)
 				if (m->mam[ch][path][chip].reg[8] & 1)
 					mam_advance(&m->mam[ch][path][chip], m->lc_samples / 64);
 	m->lc_run = false;
+}
+
+static void lc_stop(struct mock9304 *m)
+{
+	if (!m->lc_done)
+		lc_stop_at(m, lc_samples_now(m));
+	m->lc_run = false;
+}
+
+/*
+ * The MTB411's status with the trigger, and its time registers and the MCG426's: what 9.3.0's formula turns back
+ * into the event (docs/chips/lc584/mtb411.md §3.6). 22 samples is the latency it takes off.
+ */
+static uint8_t lc_mtb_status(struct mock9304 *m)
+{
+	const uint64_t now = (m->t_ns - m->lc_t0) * 1000u, blk = 64 * m->lc_period_ps;
+	const uint64_t pre = ((uint64_t)m->lmtb[2] << 8 | m->lmtb[3]) + 1;
+	const uint64_t post = ((uint64_t)m->lmtb[0x10] << 24 | (uint32_t)m->lmtb[0x11] << 16 |
+	    (uint32_t)m->lmtb[0x12] << 8 | m->lmtb[0x13]) + 2;
+	uint64_t ev = m->lc_trig_ps, late, end;
+	uint32_t coarse;
+
+	if (!(m->lmtb[1] & 1))
+		return 0x0e;
+	if (m->lc_done)
+		return 0x8e;
+	if (m->lc_run && now < 2 * blk)
+		return 0x8a;			/* armed, not recording yet: seen at 20 MS/s and slower */
+	if (!m->lc_run || (m->lmst[0x18] | m->lmst[0x19]) == 0 || ev == 0)
+		return 0xfa;
+	if (ev < pre * blk) {
+		if (m->lc_trig_per_ps == 0)
+			return 0xfa;
+		ev += (pre * blk - ev + m->lc_trig_per_ps - 1) / m->lc_trig_per_ps * m->lc_trig_per_ps;
+	}
+	if (now < ev)
+		return 0xfa;
+	end = ((ev + blk - 1) / blk + post) * blk;
+	if (now < end)
+		return 0xf2;
+	m->lc_trig_at = (double)ev / (double)m->lc_period_ps;
+	late = end - post * blk - ev + 22 * m->lc_period_ps;		/* = IT x 10 - 2000 + coarse x 2000 */
+	coarse = (uint32_t)((late + 2000) / 2000);
+	m->lc_it = (uint16_t)((late + 2000) % 2000 / 10);
+	m->lc_rt = (coarse + 7) / 8;
+	m->lc_mrt = (uint8_t)((m->lc_rt * 8 - coarse) << 5);
+	lc_stop_at(m, end / m->lc_period_ps);
+	m->lc_done = true;
+	return 0x8e;
 }
 
 /* MAM424 at one position; all registers are bytes on BD15..8 */
@@ -464,7 +516,8 @@ static bool lc584_access(struct mock9304 *m, uint32_t a, int width, bool write, 
 		if (reg > 3)
 			return false;
 		if (!write) {
-			*data = reg == 0 ? (m->lc_s2edge ? 0x12 : 0x02) | (m->lc_run ? 0x09 : 0) : m->mcg[reg];
+			*data = reg == 0 ? (m->lc_s2edge ? 0x12 : 0x02) | (m->lc_run ? 0x09 : 0) :
+			    reg == 3 ? m->lc_mrt : m->mcg[reg];
 			break;
 		}
 		if (reg == 2 && *data != 0xee && !m->mcg_fd_first)
@@ -486,13 +539,23 @@ static bool lc584_access(struct mock9304 *m, uint32_t a, int width, bool write, 
 		if (!(m->calosc & 0x10))
 			nco_off(m);
 		break;
+	case 0x23420000u:						/* MST429, write only */
+		if (reg > 0x1f)
+			return false;
+		if (write)
+			m->lmst[reg] = (uint8_t)*data;
+		break;
 	case 0x23430000u:						/* MTB411 */
 		if (write)
 			m->lmtb[reg] = (uint8_t)*data;
 		else if (reg == 0)
 			*data = m->lc_mtb_a ? m->lmtb[0] : m->lmtb[0] & 0x7f;
 		else if (reg == 1)
-			*data = (m->lmtb[1] & 1) ? 0xfa : 0x0e;		/* armed and not triggered / idle */
+			*data = lc_mtb_status(m);
+		else if (reg == 0x0c || reg == 0x0d)
+			*data = (uint8_t)(m->lc_it >> (8 * (0x0d - reg)));
+		else if (reg >= 0x14 && reg <= 0x17)
+			*data = (uint8_t)(m->lc_rt >> (8 * (0x17 - reg)));
 		else
 			*data = m->lmtb[reg];
 		break;
@@ -618,7 +681,7 @@ static void lc_ser_strobe(struct mock9304 *m)
 		m->nco_clocks = 0;
 		return;
 	}
-	if (dev >= DEV_TRAD && dev < DEV_TRAD + 4)
+	if ((dev >= DEV_TRAD && dev < DEV_TRAD + 4) || dev == DEV_TRCTL)
 		want = 80;
 	else if ((dev >= DEV_TRFE && dev < DEV_TRFE + 4) || dev == DEV_LDAC)
 		want = 24;
@@ -626,7 +689,7 @@ static void lc_ser_strobe(struct mock9304 *m)
 		want = 32;
 	else if (dev == DEV_DELAY || dev == DEV_DELAY + 1)
 		want = 16;
-	else if (dev == DEV_INSEL)
+	else if (dev == DEV_INSEL || dev == DEV_TRTV)
 		want = 8;
 	else
 		return;
@@ -634,6 +697,10 @@ static void lc_ser_strobe(struct mock9304 *m)
 		violation(m, "serial frame of the wrong length", (uint32_t)dev << 12);
 	if (dev == DEV_HSY) {
 		m->hsy = m->ser_in;
+	} else if (dev == DEV_TRCTL) {
+		memcpy(m->lc_trctl, m->ser_buf, sizeof(m->lc_trctl));
+	} else if (dev == DEV_TRTV) {
+		m->lc_trtv = (uint8_t)m->ser_in;
 	} else if (dev == DEV_INSEL) {
 		m->insel = (uint8_t)m->ser_in;
 	} else if (dev >= DEV_TRAD && dev < DEV_TRAD + 4) {

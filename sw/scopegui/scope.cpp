@@ -103,6 +103,7 @@ Scope::Scope(QObject *parent)
 	host.trigger = hostTrigger;
 	ui_init(u, &host);
 	u->sample_min_ns = 0.5;		// LC584: 2 GS/s with four channels
+	u->tdiv_min = 0;		// 1 ns/div: LcScreen::drawTraces interpolates
 	u->range_max = UI_RANGES - 1;	// and 10 V/div, and VAR (any V/div, lc584_vert_var)
 	u->var_ok = true;
 	u->roll_from_s = 0.1;		// roll from 100 ms/div (WAVE_REQ_ROLL, docs/12 §11.22)

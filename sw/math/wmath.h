@@ -121,6 +121,14 @@ void wm_window_gains(enum wm_window w, unsigned n, double *cg, double *enbw);
 /* 1-2-5 steps: the next value up (dir > 0) or down from v, e.g. 2 -> 5 -> 10 */
 double wm_step125(double v, int dir);
 
+/*
+ * sin(x)/x interpolation of ADC samples for the fast time bases: out[k] is s at sample `from` + k / up, for k from 0
+ * to (to - from) * up. from <= to < n, up 1..WM_INTERP_MAX. A 16-tap kernel with a Kaiser window and a gain of 1 at
+ * DC; the samples themselves come out unchanged. Beyond the record the end samples repeat.
+ */
+#define WM_INTERP_MAX	64
+void wm_interp(const int8_t *s, uint32_t n, uint32_t from, uint32_t to, unsigned up, float *out);
+
 #ifdef __cplusplus
 }
 #endif

@@ -70,6 +70,7 @@ struct ui {
 	bool single_done;
 	uint32_t frames;		/* frames received */
 	float fps;			/* set by the host, shown in the status line (0: hidden) */
+	int tdiv_min;			/* the fastest time/div: 20 ns (ui_init), 0 = 1 ns, for a screen that interpolates */
 	double sample_min_ns;		/* the fastest sample period: 4 on the 937x (ui_init), 10 on the 9304 */
 	uint8_t need_mask;		/* channels the host needs in the frames besides the shown ones (its math) */
 	int range_max;			/* the least sensitive range index: 10 (5 V, ui_init), 11 on the LC584 */

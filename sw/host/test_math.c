@@ -461,6 +461,41 @@ static void test_chain(void)
 	wm_free(&e);
 }
 
+/* sin(x)/x between the samples: a constant, the samples themselves, sines up to 0.3 of the sample rate, the ends */
+static void test_interp(void)
+{
+	static int8_t in[96];
+	static float out[95 * 50 + 1];
+	const double f[] = { 0.05, 0.2, 0.3 };
+	double e, worst;
+	unsigned i, k;
+
+	memset(in, 77, sizeof(in));
+	wm_interp(in, 96, 0, 95, 50, out);
+	for (worst = 0, i = 0; i <= 95 * 50; i++)
+		worst = fmax(worst, fabs(out[i] - 77.0));
+	CHECK(worst < 1e-4);
+	for (k = 0; k < 3; k++) {
+		for (i = 0; i < 96; i++)
+			in[i] = (int8_t)lround(100 * sin(2 * M_PI * f[k] * i + 0.3));
+		wm_interp(in, 96, 20, 75, 50, out);
+		for (worst = 0, i = 0; i <= 55 * 50; i++) {
+			e = fabs(out[i] - 100 * sin(2 * M_PI * f[k] * (20 + i / 50.0) + 0.3));
+			worst = fmax(worst, e);
+			CHECK(i % 50 != 0 || out[i] == in[20 + i / 50]);
+		}
+		CHECK(worst < 1.5);				/* the rounding to whole codes is up to 0.5 each */
+	}
+	/* the whole record: it stays inside, and nothing is written past the end */
+	out[95 * 2 + 1] = 1234;
+	wm_interp(in, 96, 0, 95, 2, out);
+	CHECK(out[0] == in[0] && out[95 * 2] == in[95] && out[95 * 2 + 1] == 1234);
+	out[0] = 1234;
+	wm_interp(in, 96, 0, 96, 2, out);
+	wm_interp(in, 96, 0, 95, WM_INTERP_MAX + 1, out);
+	CHECK(out[0] == 1234);
+}
+
 void test_math(int *checks, int *failures)
 {
 	nchecks = checks;
@@ -471,4 +506,5 @@ void test_math(int *checks, int *failures)
 	test_accumulate();
 	test_arith_functions();
 	test_chain();
+	test_interp();
 }

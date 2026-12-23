@@ -162,6 +162,7 @@ typedef void (*model_log_fn)(void *arg, const char *fmt, ...);
 #define LC584_MCG		0x23440000u
 #define   MCG_SS		0x00	/* W: 1 = run */
 #define   MCG_ST		0x00	/* R */
+#define     MCG_ST_RAMPSP	0x04u	/* the interpolator's ramp is not over yet */
 #define     MCG_ST_S2EDGE	0x10u	/* base period 250 ps instead of 500 ps */
 #define   MCG_CS		0x01
 #define     MCG_CS_ENMTB	0x08u	/* the MTB411's divider in the clock path, with MCG_FD_MTB */
@@ -172,15 +173,21 @@ typedef void (*model_log_fn)(void *arg, const char *fmt, ...);
 #define     MCG_FD_40		0x72u	/* base period x 40 */
 #define     MCG_FD_MTB		0x7du	/* base period x 100 x (the MTB411's FD + 1) */
 #define   MCG_MC		0x03	/* W: 0 = clear */
+#define   MCG_RT		0x03	/* R: bits 7..5 = trigger time in 2 ns steps, to take off LMTB_RT */
 /* MTB411(A) time base, same part as on the 93xx at another address and with normal read timing */
 #define LC584_MTB		0x23430000u
 #define   LMTB_CD		0x00	/* bit 7 stays set on an MTB411A */
-#define   LMTB_SS		0x01	/* W: 1 = armed; R: status, bit 3 = no trigger yet */
+#define   LMTB_SS		0x01	/* W: 1 = armed; R: status */
+#define     LMTB_ST_END	0x04u	/* the acquisition has ended; clear from the arm on (docs/12 §11.23) */
+#define     LMTB_ST_WAIT	0x08u	/* no trigger yet; set again at the end */
+#define     LMTB_ST_BUSY	0x20u	/* recording; not set yet for some blocks after the arm */
 #define   LMTB_PE		0x02	/* 2 bytes: blocks before a trigger is accepted, - 1 */
 #define   LMTB_MD		0x04
 #define   LMTB_MA		0x06
+#define   LMTB_IT		0x0c	/* R, 2 bytes: the interpolator, LC584_IT_PS a step */
 #define   LMTB_CLR		0x0e
 #define   LMTB_PO		0x10	/* 4 bytes: blocks after the trigger, - 2 */
+#define   LMTB_RT		0x14	/* R, 4 bytes: trigger time in 16 ns steps */
 #define   LMTB_CTS		0x18
 #define   LMTB_T1		0x20
 #define   LMTB_T2		0x24
@@ -188,6 +195,21 @@ typedef void (*model_log_fn)(void *arg, const char *fmt, ...);
 #define   LMTB_DV		0x2c
 #define   LMTB_T3		0x30	/* MTB411A only */
 #define   LMTB_T4		0x34
+/*
+ * MST429A trigger logic (docs/chips/lc584/mst429.md), byte registers, write only: four units of five registers and
+ * four common ones, at the addresses of the boards that are not revision B.
+ */
+#define LC584_MST		0x23420000u
+#define   LMST_UNIT(u)		(0x08u * (u))	/* 0..2 = qualifiers 1..3, 3 = the trigger unit */
+#define   LMST_PAT_H		0x00	/* 2 bits an input: 1 = used, 2 = inverted; inputs 7..4 */
+#define   LMST_PAT_L		0x01	/* inputs 3..0 = channel 4..1 with four channels */
+#define   LMST_LAT		0x02
+#define   LMST_TIME		0x03
+#define   LMST_COND		0x04
+#define   LMST_VALCASC		0x07
+#define   LMST_TRIGCASC		0x0f
+#define   LMST_SYNC		0x17
+#define   LMST_MCLR		0x1f	/* 0xff after a new program */
 /* bit-serial devices (docs/chips/lc584/strap_status_165.md, hsy425_inputsel.md) */
 #define LC584_SER_SDROV		0x34404000u	/* R, 16 bits: overloads in the high byte; the low byte is no status */
 #define LC584_SER_HSY		0x34416000u	/* W, 32 bits: HSY switchyard paths */
@@ -211,6 +233,7 @@ typedef void (*model_log_fn)(void *arg, const char *fmt, ...);
 /* front-end frame: out3..0, ctrl19..0 (the 9614-3's 24 bits) */
 #define LC584_SER_TRFE(k)	(0x34410000u + 0x1000u * (k))
 #define   LFE_OUT(k)		((k) & 1 ? 0x400000u : 0x100000u)	/* the output HSY_4CH takes from frame k */
+#define   LFE_TRIG		0x200000u	/* out1, the trigger pick-off: lc584_fe_set() adds it to the source */
 #define   LFE_GAIN_X2		0x040000u	/* ctrl19:18: x1 = 00, x2 = 01, x5 = 10 */
 #define   LFE_GAIN_X5		0x080000u
 #define   LFE_BWL_200M		0x010000u	/* ctrl17:16: full = 00 */
@@ -237,11 +260,24 @@ typedef void (*model_log_fn)(void *arg, const char *fmt, ...);
 #define LC584_SER_DAC_E		0x3441b800u
 #define   LDAC_GAIN(k)		(1u + 4u * ((k) & 1))
 #define   LDAC_OFFSET(k)	(2u + 4u * ((k) & 1))
+#define   LDAC_TRIG(k)		(3u + 4u * ((k) & 1))	/* trigger threshold; on DAC E the external input's */
+#define   LDAC_VALI(k)		(4u + 4u * ((k) & 1))	/* validate threshold */
 #define   LDAC_E_CALBNC		1u		/* CAL BNC amplitude: lc584_calbnc() */
 #define   LCB_CODE_ZERO		8191.8		/* its 0 V, from the line through 50 mV .. 1 V (docs/12 §11.14) */
 #define   LDAC_CODE_MAX		0x3fffu
 #define   LDAC_GAIN_NOM		0x1000u		/* 10 div/V nominal */
 #define   LDAC_OFFSET_NOM	0x1fffu		/* 0 V nominal */
+/*
+ * The five trigger comparators HTR420, channels 1..4 and the external input: 80 bits, 16 each, channel 1 first
+ * (docs/chips/lc584/htr420_trigger.md). And the TV / external input register, 8 bits.
+ */
+#define LC584_SER_TRCTL		0x34414000u
+#define   LTC_O1ON		0x0100u		/* trigger output */
+#define   LTC_O2ON		0x0200u		/* validate output */
+#define   LTC_O2NEG		0x0020u
+#define   LTC_O1NEG		0x0010u		/* falling edge */
+#define LC584_SER_TRTV		0x34415000u
+#define   LTV_NONE		0xa0u		/* no TV source; the external input without its divider, 1 Mohm */
 /*
  * AD9850 DDS, the source of the calibration square wave: 125 MHz clock, 32-bit tuning word. It works only with
  * CALOSC_OSC set: it keeps its word for 0.2 s with the bit clear, not for 0.5 s, and takes no word after that. Not
@@ -842,6 +878,9 @@ struct lc584_var {
 	} k[3][LC584_VAR_KNOTS];
 };
 
+/* couplings of a trigger comparator, as its control word takes them */
+enum lc584_tcpl { LTC_LFREJ = 0, LTC_AC = 1, LTC_DC = 2, LTC_HFREJ = 8 };
+
 struct lc584_regs {
 	bool mtb_a;		/* MTB411A */
 	bool s2edge;		/* MCG426 base period 250 ps */
@@ -856,6 +895,7 @@ struct lc584_regs {
 		uint16_t mv;
 	} calbnc;
 	/* the armed acquisition, in MAM blocks except n and delay */
+	unsigned gen;		/* counts what makes a waiting acquisition useless: arms, rate, front end, trigger */
 	uint32_t n;		/* samples per channel */
 	uint32_t delay;		/* samples from the start of the record to the trigger point */
 	uint16_t seglen;	/* ring the MAMs record into */
@@ -876,6 +916,14 @@ struct lc584_regs {
 	struct lc584_var var[4];
 	/* by front-end frame: the V/div set (lc584_vert_set, lc584_vert_var), 0 = not set */
 	float vdiv[4];
+	struct lc584_trig {		/* the hardware trigger as lc584_trig_set() left it */
+		bool on;
+		uint8_t src;		/* front end 0..3 (BNC - 1) */
+		bool falling;
+		uint8_t cpl;		/* enum lc584_tcpl */
+		uint16_t code;		/* threshold DAC */
+	} trig;
+	int32_t trig_skew_ps;		/* comparator path less sample path: added to the trigger position */
 };
 
 struct lc584_acq_info {
@@ -884,6 +932,12 @@ struct lc584_acq_info {
 	uint16_t rs;		/* block the readout starts in */
 	uint16_t skip;		/* samples dropped in front of the record */
 	int8_t min[4], max[4];	/* MNX427 results over the record */
+	/* lc584_acq_take() only */
+	bool trig;		/* stopped by the hardware trigger */
+	uint16_t it;		/* LMTB_IT */
+	uint32_t rt;		/* LMTB_RT */
+	uint8_t mrt;		/* MCG_RT */
+	double pos;		/* lc584_acq_transfer(): the trigger, in samples from the start of the record */
 };
 
 /*
@@ -989,6 +1043,31 @@ int lc584_trims_apply(struct bus *bus, const struct lc584_regs *r);
 
 /* Time base, MAM ring and start for n samples per channel (LC584_ACQ_MIN..MAX). 0, -EINVAL or -EIO. */
 int lc584_acq_arm(struct bus *bus, struct lc584_regs *r, uint32_t n);
+/*
+ * The hardware edge trigger (docs/12 §11.23). lc584_trig_set(): the source's pick-off, the comparators, both
+ * threshold DACs and the MST429's edge program; src is the front end 0..3, code the threshold (lc584_trig_code()).
+ * lc584_trig_off() disconnects every source. Either way an acquisition still waits for lc584_acq_stop() or its
+ * trigger. 0, -EINVAL or -EIO.
+ * lc584_acq_arm_trig() arms with the trigger point `delay` samples (0..n) into the record. Then poll
+ * lc584_acq_poll(): lc584_acq_ended() is true of its status when the record is complete. After that
+ * lc584_acq_take() reads the trigger time and lc584_acq_transfer() the record, with ai->pos. An acquisition that
+ * did not trigger ends with lc584_acq_stop() instead, once the ring had the time to fill.
+ */
+#define LC584_IT_PS		10u		/* the interpolator covers about 190 steps of a 2 ns period */
+#define LC584_TRIG_SKEW_PS	(-13400)	/* measured on all four channels, within 0.45 ns (docs/12 §11.23) */
+#define LC584_TRIG_CODE_ZERO	8192.0f		/* 9.3.0's nominal threshold: the centre of the screen, */
+#define LC584_TRIG_CODE_DIV	1000.0f		/* and codes a division */
+uint16_t lc584_trig_code(float level_div);
+int lc584_trig_set(struct bus *bus, struct lc584_regs *r, int src, bool falling, int cpl, uint16_t code,
+    m93xx_delay_fn delay, void *darg);
+int lc584_trig_off(struct bus *bus, struct lc584_regs *r, m93xx_delay_fn delay, void *darg);
+int lc584_acq_arm_trig(struct bus *bus, struct lc584_regs *r, uint32_t n, uint32_t delay);
+int lc584_acq_poll(struct bus *bus, uint8_t *st);
+static inline bool lc584_acq_ended(uint8_t st)
+{
+	return (st & (LMTB_ST_END | LMTB_ST_BUSY)) == LMTB_ST_END;
+}
+int lc584_acq_take(struct bus *bus, struct lc584_regs *r, struct lc584_acq_info *ai);
 /* Stop the clock generator and read the stop block. 0, -EIO, or -ERANGE (stop block outside the ring). */
 int lc584_acq_stop(struct bus *bus, struct lc584_regs *r, struct lc584_acq_info *ai);
 /*

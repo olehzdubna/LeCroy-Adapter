@@ -15,10 +15,12 @@ const char *const ui_range_names[UI_RANGES] = {
 
 /* time/div, 1-2-5 */
 static const double tdivs[] = {
+	1e-9, 2e-9, 5e-9, 10e-9,	/* from u->tdiv_min on */
 	20e-9, 50e-9, 100e-9, 200e-9, 500e-9, 1e-6, 2e-6, 5e-6, 10e-6, 20e-6, 50e-6, 100e-6, 200e-6, 500e-6,
 	1e-3, 2e-3, 5e-3, 10e-3, 20e-3, 50e-3, 100e-3, 200e-3, 500e-3, 1.0, 2.0, 5.0, 10.0,
 };
 #define TDIVS		(int)(sizeof(tdivs) / sizeof(tdivs[0]))
+#define TDIV_20NS	4
 #define PTS_PER_DIV	100	/* points per division at the slower rates */
 #define SAMPLE_MIN_NS	4.0	/* 937x: one channel per ADC (docs/19 §2.24); the default of sample_min_ns */
 #define REC_MARGIN	64	/* both sides: the trigger lands on a 16-sample block, 9 samples + 20 ns late */
@@ -104,7 +106,8 @@ void ui_init(struct ui *u, const struct ui_host *host)
 		u->s.ch[i].coupling = WAVE_CPL_DC1M;
 		u->s.ch[i].bwl = WAVE_BWL_FULL;
 	}
-	u->s.tdiv = 4;				/* 500 ns/div */
+	u->tdiv_min = TDIV_20NS;
+	u->s.tdiv = 8;				/* 500 ns/div */
 	u->s.trig_src = 1;			/* ch2: the CAL output on the bench */
 	u->s.trig_level_div = 0.5f;
 	u->s.trig_pct = 50;
@@ -454,7 +457,7 @@ void ui_knob(struct ui *u, const char *name, int delta)
 		c->offset_div = clampf(c->offset_div + 0.04f * (float)delta, -OFFSET_MAX, OFFSET_MAX);
 		push_vert(u, u->active_ch);
 	} else if (strcmp(name, "TIME/DIV") == 0) {
-		v = clampi(u->s.tdiv - delta, 0, TDIVS - 1);	/* clockwise: faster */
+		v = clampi(u->s.tdiv - delta, u->tdiv_min, TDIVS - 1);	/* clockwise: faster */
 		if (v != u->s.tdiv) {
 			u->s.tdiv = v;
 			push_timebase(u);

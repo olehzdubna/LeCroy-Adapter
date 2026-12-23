@@ -582,6 +582,87 @@ static void test_lc584_acq(void)
 	mock9304_free(&m);
 }
 
+/*
+ * The hardware trigger: what lc584_trig_set() writes for an edge, and that the record and ai->pos land on the event
+ * the mock triggered on, for trigger points over the whole record and other sample rates.
+ */
+static void test_lc584_trig(void)
+{
+	static const struct { uint32_t n, delay, div; } geo[] = {
+		{ 1072, 536, 40 }, { 1072, 0, 40 }, { 1072, 107, 40 }, { 1072, 1072, 40 }, { 10000, 5000, 40 },
+		{ 1000, 500, 2 }, { 2000, 400, 5 }, { 10000, 5000, 400 },
+	};
+	struct mock9304 m;
+	struct bus_port port;
+	struct model_info mi;
+	struct lc584_regs r;
+	struct lc584_acq_info ai;
+	unsigned i, j, bad;
+	uint64_t first;
+	uint8_t st = 0;
+
+	lc584_setup(&m, &port);
+	memset(&ai, 0, sizeof(ai));
+	CHECK(lc584_init(&bus, &mi, &r, lc584_delay, &m, log_fn, NULL) == 0);
+	CHECK(lc584_acq_arm_trig(&bus, &r, 1072, 536) == -EINVAL);		/* no trigger set */
+	CHECK(r.trig_skew_ps == LC584_TRIG_SKEW_PS);
+	r.trig_skew_ps = 0;							/* the mock has none */
+	CHECK(lc584_trig_code(0) == 8192 && lc584_trig_code(-3) == 5192 && lc584_trig_code(9) == LDAC_CODE_MAX - 1 &&
+	    lc584_trig_code(-9) == 0);
+	CHECK(lc584_trig_set(&bus, &r, 2, true, LTC_HFREJ, 0x1234, lc584_delay, &m) == 0);
+	CHECK(m.lc_fe[2] == (LFE_NORMAL(2) | LFE_TRIG) && !(m.lc_fe[0] & LFE_TRIG));
+	CHECK(memcmp(m.lc_trctl, "\x03\x02\x03\x02\x03\x38\x03\x02\x03\x02", 10) == 0 && m.lc_trtv == 0xa0);
+	CHECK(m.lc_dac[1][3] == 0x1234 && m.lc_dac[1][7] == 0x3fff && m.lc_dac[0][3] == 0x3fff && m.lc_dac[2][3] == 0x3fff);
+	CHECK(m.lc_dac[1][1] == LDAC_GAIN_NOM && m.lc_dac[2][1] == 0x3fff);	/* gains and the CAL BNC as they were */
+	CHECK(memcmp(&m.lmst[0x18], "\x00\x10\x2f\x20\x1e", 5) == 0 && memcmp(&m.lmst[0x10], "\x00\x00\x29\x20\xa7", 5) == 0);
+	CHECK(m.lmst[7] == 0x41 && m.lmst[0xf] == 0x20 && m.lmst[0x17] == 0xc0 && m.lmst[0x1f] == 0xff);
+	/* the pick-off follows the source, and a front-end change keeps it */
+	CHECK(lc584_trig_set(&bus, &r, 0, false, LTC_DC, 8192, lc584_delay, &m) == 0);
+	CHECK((m.lc_fe[0] & LFE_TRIG) && !(m.lc_fe[2] & LFE_TRIG) && m.lmst[0x19] == 0x01);
+	CHECK(lc584_fe_set(&bus, &r, 0, LFE_NORMAL(0) | LFE_BWL_25M, lc584_delay, &m) == 0);
+	CHECK(m.lc_fe[0] == (LFE_NORMAL(0) | LFE_BWL_25M | LFE_TRIG) && r.fe[0] == m.lc_fe[0]);
+	CHECK(lc584_trig_set(&bus, &r, 4, false, LTC_DC, 0, lc584_delay, &m) == -EINVAL);
+	CHECK(lc584_trig_set(&bus, &r, 0, false, 3, 0, lc584_delay, &m) == -EINVAL);
+	CHECK(lc584_trig_set(&bus, &r, 0, false, LTC_DC, LDAC_CODE_MAX, lc584_delay, &m) == -EINVAL);
+
+	for (i = 0; i < sizeof(geo) / sizeof(geo[0]); i++) {
+		CHECK(lc584_rate_set(&r, geo[i].div) == 0);
+		for (j = 0; j < 40; j++) {
+			m.lc_trig_ps = 1000 + 7770 * j;
+			m.lc_trig_per_ps = 1234560;
+			CHECK(lc584_acq_arm_trig(&bus, &r, geo[i].n, geo[i].delay) == 0);
+			/* at the fast rates the mock's bus cycles take longer than the record */
+			CHECK(lc584_acq_poll(&bus, &st) == 0 && (!lc584_acq_ended(st) || geo[i].div < 40));
+			CHECK(geo[i].div < 400 || st == 0x8a);	/* not busy yet is not the end */
+			lc584_delay(&m, 50);
+			CHECK(lc584_acq_poll(&bus, &st) == 0 && lc584_acq_ended(st));
+			CHECK(lc584_acq_take(&bus, &r, &ai) == 0 && ai.trig && !m.lc_run);
+			CHECK(lc584_acq_transfer(&bus, &r, &ai) == 0);
+			CHECK(ai.pos > r.delay && ai.pos <= r.delay + 1);
+			/* sample 0 of the record is the event less pos */
+			first = (uint64_t)(m.lc_trig_at - ai.pos + 0.5);
+			CHECK(fabs(m.lc_trig_at - ai.pos - (double)first) < 0.03);
+			for (bad = 0, st = 0; st < 100; st++)
+				bad += (uint8_t)(m.lbuf[1][st] >> 8) != (uint8_t)mock_lc584_code(1, first + st);
+			bad += (uint8_t)(m.lbuf[1][geo[i].n - 1] >> 8) != (uint8_t)mock_lc584_code(1, first + geo[i].n - 1);
+			CHECK(bad == 0);
+		}
+	}
+	/* no event, or no source: it waits until it is stopped, and the record is the forced one */
+	CHECK(lc584_rate_set(&r, 40) == 0);
+	m.lc_trig_ps = 0;
+	CHECK(lc584_acq_arm_trig(&bus, &r, 1072, 536) == 0);
+	lc584_delay(&m, 50);
+	CHECK(lc584_acq_poll(&bus, &st) == 0 && (st & LMTB_ST_WAIT) && !lc584_acq_ended(st));
+	CHECK(lc584_acq_stop(&bus, &r, &ai) == 0 && !ai.trig && lc584_acq_transfer(&bus, &r, &ai) == 0);
+	CHECK(lc584_trig_off(&bus, &r, lc584_delay, &m) == 0);
+	CHECK(!(m.lc_fe[0] & LFE_TRIG) && m.lmst[0x19] == 0 && m.lc_dac[0][3] == 0x3fff);
+	m.lc_trig_ps = 1000;
+	lc584_acq_check(&m, &r, 10000);
+	CHECK(m.violations == 0);
+	mock9304_free(&m);
+}
+
 /* a hybrid like the instrument's: from 260 counts/V at low codes to 3760 at high ones, 1000 near code 8000 */
 static double var_curve(double code, int step)
 {
@@ -1868,6 +1949,16 @@ static void test_ui(void)
 		ui_knob(&u, "TIME/DIV", 1);
 	ui_timebase(&u, &s, &n);
 	CHECK(ui_tdiv_s(&u) == 20e-9 && s == 4.0 && n == 128 && w.rec == 128);
+	/* the LC584's screen goes to 1 ns/div: 20 samples of 2 GS/s and the margin */
+	u.tdiv_min = 0;
+	u.sample_min_ns = 0.5;
+	ui_knob(&u, "TIME/DIV", 10);
+	ui_timebase(&u, &s, &n);
+	CHECK(ui_tdiv_s(&u) == 1e-9 && s == 0.5 && n == 96 && w.rec == 96);
+	u.tdiv_min = 4;
+	u.sample_min_ns = 4.0;
+	ui_knob(&u, "TIME/DIV", 1);
+	CHECK(ui_tdiv_s(&u) == 20e-9);
 	ui_knob(&u, "TIME/DIV", -4);
 	/* a simulated frame triggers on ch2 at 0.5 div, and the samples cross the level at trig_pos */
 	CHECK(ui_next_request(&u, &req));
@@ -1935,6 +2026,7 @@ int main(int argc, char **argv)
 	test_lc584_calbnc();
 	test_lc584_cal();
 	test_lc584_acq();
+	test_lc584_trig();
 	test_lc584_var();
 	test_lc584_rate();
 	test_lc584_rec_read();

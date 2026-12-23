@@ -22,6 +22,9 @@
 #define LATENCY		22u
 /* 9.3.0's trigger-time constant for a forced stop, in ps: below one sample period, so it adds nothing */
 #define FORCED_PS	990u
+/* and for a real one: the phase steps of LMTB_RT and MCG_RT, and what it takes off (its 0xa32c4) */
+#define PHASE_PS	2000
+#define RAMP_POLL_US	1000u
 /* 9.3.0 waits 5 ms and 1 ms between the frames of a clamp change; a delay can end a tick early */
 #define LFE_RELAY_MS	6u
 #define LFE_STEP_MS	2u
@@ -98,6 +101,16 @@ static int read_be16(struct bus *bus, uint32_t addr, uint16_t *val)
 	if (bus_read8(bus, addr, &hi) != 0 || bus_read8(bus, addr + 1, &lo) != 0)
 		return -EIO;
 	*val = (uint16_t)(hi << 8 | lo);
+	return 0;
+}
+
+static int read_be32(struct bus *bus, uint32_t addr, uint32_t *val)
+{
+	uint16_t hi, lo;
+
+	if (read_be16(bus, addr, &hi) != 0 || read_be16(bus, addr + 2, &lo) != 0)
+		return -EIO;
+	*val = (uint32_t)hi << 16 | lo;
 	return 0;
 }
 
@@ -188,6 +201,8 @@ int lc584_fe_set(struct bus *bus, struct lc584_regs *r, int k, uint32_t word, m9
 
 	if (k < 0 || k > 3 || (word & (LFE_LZ | ~0xffffffu)) != 0)
 		return -EINVAL;
+	word = (word & ~LFE_TRIG) | (r->trig.on && r->trig.src == k ? LFE_TRIG : 0);
+	r->gen++;
 	old = r->fe[k];
 	if ((word & LFE_CLAMP) != 0 && (old & LFE_CLAMP) == 0) {
 		/* the relays of the new position first, then the clamp */
@@ -477,6 +492,9 @@ int lc584_init(struct bus *bus, struct model_info *mi, struct lc584_regs *r, m93
 
 	r->n = 0;
 	r->div_n = 0;
+	r->gen++;
+	memset(&r->trig, 0, sizeof(r->trig));	/* the frames above have no pick-off */
+	r->trig_skew_ps = LC584_TRIG_SKEW_PS;
 	if (failed != 0)
 		LOG("%u step(s) failed\n", failed);
 	return failed != 0 ? -EIO : 0;
@@ -512,6 +530,7 @@ int lc584_rate_set(struct lc584_regs *r, uint32_t n)
 
 	if (!rate_code(n, &code))
 		return -EINVAL;
+	r->gen++;
 	r->div_n = n;
 	return 0;
 }
@@ -539,10 +558,10 @@ uint64_t lc584_period_ps(const struct lc584_regs *r)
 	return div_n(r) * t0_ps(r);
 }
 
-int lc584_acq_arm(struct bus *bus, struct lc584_regs *r, uint32_t n)
+/* d: samples from the start of the record to the trigger point; room: blocks in the ring besides the record's */
+static int acq_arm(struct bus *bus, struct lc584_regs *r, uint32_t n, uint32_t d, unsigned room)
 {
 	const uint32_t a = LC584_MAM_ALL(0), b = LC584_MAM_ALL(1), dn = div_n(r);
-	uint32_t d = n / 2;
 	uint8_t code, cs;
 
 	if (n < LC584_ACQ_MIN || n > LC584_ACQ_MAX || !rate_code(dn, &code))
@@ -565,11 +584,14 @@ int lc584_acq_arm(struct bus *bus, struct lc584_regs *r, uint32_t n)
 	/* keep the readout's skip count (lc584_acq_transfer) off 0: what the MTC428 does with it is not known */
 	if ((d + LC584_MAM_BLOCK - (LATENCY - 1)) % LC584_MAM_BLOCK == 0)
 		d++;
+	r->gen++;
 	r->n = n;
 	r->delay = d;
-	r->seglen = (uint16_t)((n + LC584_MAM_BLOCK - 1) / LC584_MAM_BLOCK + 3);
+	r->seglen = (uint16_t)((n + LC584_MAM_BLOCK - 1) / LC584_MAM_BLOCK + room);
 	r->pre = (uint16_t)((d + LC584_MAM_BLOCK - 1) / LC584_MAM_BLOCK);
-	r->post = (uint16_t)((n - d + LC584_MAM_BLOCK - 1) / LC584_MAM_BLOCK + 1);
+	r->post = (uint16_t)((n - (d < n ? d : n) + LC584_MAM_BLOCK - 1) / LC584_MAM_BLOCK + 1);
+	r->pre = r->pre < 1 ? 1 : r->pre;
+	r->post = r->post < 2 ? 2 : r->post;
 	{
 		const struct wr arm[] = {
 			{ LC584_MTB + LMTB_PE, 2, r->pre - 1u },
@@ -588,6 +610,117 @@ int lc584_acq_arm(struct bus *bus, struct lc584_regs *r, uint32_t n)
 
 		return WR_SEQ(bus, arm) != 0 ? -EIO : 0;
 	}
+}
+
+int lc584_acq_arm(struct bus *bus, struct lc584_regs *r, uint32_t n)
+{
+	return acq_arm(bus, r, n, n / 2, 3);
+}
+
+/* two blocks more than for a forced stop: the stop comes up to a block later, and the skip can be a whole block */
+int lc584_acq_arm_trig(struct bus *bus, struct lc584_regs *r, uint32_t n, uint32_t delay)
+{
+	if (delay > n || !r->trig.on)
+		return -EINVAL;
+	return acq_arm(bus, r, n, delay, 5);
+}
+
+uint16_t lc584_trig_code(float level_div)
+{
+	const float code = LC584_TRIG_CODE_ZERO + LC584_TRIG_CODE_DIV * level_div;
+
+	/* 0x3fff is the code of a comparator that is not used */
+	return (uint16_t)(code < 0 ? 0 : code > (float)(LDAC_CODE_MAX - 1) ? LDAC_CODE_MAX - 1 : code + 0.5f);
+}
+
+/* comparators, thresholds and the edge program of the MST429, in 9.3.0's order; src -1 = no source */
+static int trig_write(struct bus *bus, int src, bool falling, int cpl, uint16_t code)
+{
+	uint8_t tc[10];
+	unsigned u;
+	int k, rv = 0;
+
+	for (k = 0; k < 5; k++) {
+		const uint16_t w = (uint16_t)(LTC_O2ON | LTC_O1ON |
+		    (k == src ? (falling ? LTC_O2NEG | LTC_O1NEG : 0) | (unsigned)cpl : LTC_DC));
+
+		tc[2 * k] = (uint8_t)(w >> 8);
+		tc[2 * k + 1] = (uint8_t)w;
+	}
+	ser_frame(bus, LC584_SER_TRCTL, tc, 80);
+	for (k = 0; k < 5; k++) {
+		const uint32_t dev = k < 4 ? LC584_SER_DAC(k) : LC584_SER_DAC_E;
+
+		lc584_dac(bus, dev, LDAC_TRIG(k), k == src ? code : LDAC_CODE_MAX);
+		lc584_dac(bus, dev, LDAC_VALI(k), LDAC_CODE_MAX);
+	}
+	{
+		const uint8_t tv = LTV_NONE;
+
+		ser_frame(bus, LC584_SER_TRTV, &tv, 8);
+	}
+	for (u = 4; u-- > 0; ) {
+		const uint32_t a = LC584_MST + LMST_UNIT(u);
+		const struct wr unit[] = {
+			{ a + LMST_PAT_H, 1, 0 },
+			{ a + LMST_PAT_L, 1, u == 3 && src >= 0 ? 1u << (2 * src) : 0 },
+			{ a + LMST_LAT, 1, u == 3 ? 0x2f : 0x29 },
+			{ a + LMST_TIME, 1, 0x20 },
+			{ a + LMST_COND, 1, u == 3 ? 0x1e : 0xa7 },
+		};
+
+		rv |= WR_SEQ(bus, unit) != 0 ? -EIO : 0;
+	}
+	{
+		const struct wr common[] = {
+			{ LC584_MST + LMST_VALCASC, 1, 0x41 }, { LC584_MST + LMST_TRIGCASC, 1, 0x20 },
+			{ LC584_MST + LMST_SYNC, 1, 0xc0 }, { LC584_MST + LMST_MCLR, 1, 0xff },
+		};
+
+		rv |= WR_SEQ(bus, common) != 0 ? -EIO : 0;
+	}
+	return rv;
+}
+
+/* the pick-offs follow r->trig: lc584_fe_set() puts the bit into the frames */
+static int trig_pickoff(struct bus *bus, struct lc584_regs *r, m93xx_delay_fn delay, void *darg)
+{
+	int k, rv = 0;
+
+	for (k = 0; k < 4; k++)
+		if (((r->fe[k] & LFE_TRIG) != 0) != (r->trig.on && r->trig.src == k))
+			rv |= lc584_fe_set(bus, r, k, r->fe[k], delay, darg);
+	return rv != 0 ? -EIO : 0;
+}
+
+int lc584_trig_set(struct bus *bus, struct lc584_regs *r, int src, bool falling, int cpl, uint16_t code,
+    m93xx_delay_fn delay, void *darg)
+{
+	int rv;
+
+	if (src < 0 || src > 3 || code >= LDAC_CODE_MAX ||
+	    (cpl != LTC_LFREJ && cpl != LTC_AC && cpl != LTC_DC && cpl != LTC_HFREJ))
+		return -EINVAL;
+	r->gen++;
+	r->trig = (struct lc584_trig){ .on = true, .src = (uint8_t)src, .falling = falling, .cpl = (uint8_t)cpl,
+	    .code = code };
+	rv = trig_pickoff(bus, r, delay, darg);
+	return trig_write(bus, src, falling, cpl, code) != 0 ? -EIO : rv;
+}
+
+int lc584_trig_off(struct bus *bus, struct lc584_regs *r, m93xx_delay_fn delay, void *darg)
+{
+	int rv;
+
+	r->gen++;
+	r->trig.on = false;
+	rv = trig_pickoff(bus, r, delay, darg);
+	return trig_write(bus, -1, false, LTC_DC, 0) != 0 ? -EIO : rv;
+}
+
+int lc584_acq_poll(struct bus *bus, uint8_t *st)
+{
+	return bus_read8(bus, LC584_MTB + LMTB_SS, st) != 0 ? -EIO : 0;
 }
 
 /* chips a and b as lc584_acq_arm sets them (SR 0x05, 0x04), with the roll bit */
@@ -662,19 +795,42 @@ int lc584_roll_read(struct bus *bus, int ch, uint16_t *buf, unsigned n, bool byt
 	return 0;
 }
 
+/* 9.3.0 reads the stop from channel D, path d */
+#define STOP_MAM	LC584_MAM(3, 3, 0)
+static const struct wr acq_clear[] = {
+	{ LC584_MTB + LMTB_CLR, 1, 0 }, { LC584_MCG + MCG_MC, 1, 0 },
+};
+
+/* 9.3.0's order: the stop block, the trigger time once the ramp is over, then the stop */
+int lc584_acq_take(struct bus *bus, struct lc584_regs *r, struct lc584_acq_info *ai)
+{
+	bool ok;
+
+	ai->trig = true;
+	ok = bus_read8(bus, LC584_MTB + LMTB_SS, &ai->mtb_st) == 0;
+	ok = read_be16(bus, STOP_MAM + MAM_EA, &ai->stop) == 0 && ok;
+	ok = bus_poll8(bus, LC584_MCG + MCG_ST, MCG_ST_RAMPSP, 0x00, RAMP_POLL_US, NULL) == 0 && ok;
+	ok = read_be16(bus, LC584_MTB + LMTB_IT, &ai->it) == 0 && ok;
+	ok = read_be32(bus, LC584_MTB + LMTB_RT, &ai->rt) == 0 && ok;
+	ok = bus_read8(bus, LC584_MCG + MCG_RT, &ai->mrt) == 0 && ok;
+	ok = bus_write8(bus, LC584_MCG + MCG_SS, 0x00) == 0 && ok;
+	ok = WR_SEQ(bus, acq_clear) == 0 && ok;
+	if (!ok)
+		return -EIO;
+	return ai->stop < r->seglen ? 0 : -ERANGE;
+}
+
 int lc584_acq_stop(struct bus *bus, struct lc584_regs *r, struct lc584_acq_info *ai)
 {
-	const uint32_t mam = LC584_MAM(3, 3, 0);	/* 9.3.0 reads the stop from channel D, path d */
-	const struct wr clear[] = {
-		{ LC584_MTB + LMTB_CLR, 1, 0 }, { LC584_MCG + MCG_MC, 1, 0 },
-	};
+	const uint32_t mam = STOP_MAM;
 	uint16_t sa;
 	bool ok;
 
+	ai->trig = false;
 	ok = bus_read8(bus, LC584_MTB + LMTB_SS, &ai->mtb_st) == 0;
 	ok = bus_write8(bus, LC584_MCG + MCG_SS, 0x00) == 0 && ok;
 	ok = read_be16(bus, mam + MAM_EA, &ai->stop) == 0 && read_be16(bus, mam + MAM_SA, &sa) == 0 && ok;
-	ok = WR_SEQ(bus, clear) == 0 && ok;
+	ok = WR_SEQ(bus, acq_clear) == 0 && ok;
 	if (!ok)
 		return -EIO;
 	return ai->stop < r->seglen ? 0 : -ERANGE;
@@ -721,9 +877,22 @@ int lc584_acq_transfer(struct bus *bus, struct lc584_regs *r, struct lc584_acq_i
 	 * 9.3.0 places the record as for a real trigger: it starts `back` samples before the stop block, and the
 	 * readout starts on the block boundary before that. Samples are counted in whole sample periods here.
 	 */
-	back = (FORCED_PS + ((uint64_t)r->post * LC584_MAM_BLOCK + r->delay - LATENCY) * LC584_SAMPLE_PS) /
-	    LC584_SAMPLE_PS + 1;
-	q = (back + LC584_MAM_BLOCK - 1) / LC584_MAM_BLOCK;
+	if (ai->trig) {
+		const int64_t ts = (int64_t)lc584_period_ps(r);
+		const int64_t t = (int64_t)ai->it * LC584_IT_PS - PHASE_PS +
+		    ((int64_t)ai->rt * 8 - (ai->mrt >> 5)) * PHASE_PS - r->trig_skew_ps +
+		    ((int64_t)r->post * LC584_MAM_BLOCK + r->delay - LATENCY) * ts;
+
+		if (t < 0 || t / ts + 1 > (int64_t)r->seglen * LC584_MAM_BLOCK)
+			return -ERANGE;
+		back = (uint32_t)(t / ts) + 1;
+		ai->pos = r->delay + (back - (double)t / (double)ts);
+	} else {
+		back = (FORCED_PS + ((uint64_t)r->post * LC584_MAM_BLOCK + r->delay - LATENCY) * LC584_SAMPLE_PS) /
+		    LC584_SAMPLE_PS + 1;
+	}
+	/* with the trigger any skip count can come up: a whole block instead of 0 (see acq_arm) */
+	q = back / LC584_MAM_BLOCK + 1;
 	for (rs = (int)ai->stop - (int)q; rs < 0; rs += r->seglen)
 		;
 	ai->rs = (uint16_t)rs;
@@ -882,7 +1051,7 @@ static int vert_apply(struct bus *bus, struct lc584_regs *r, int k, int range, c
 	int rv;
 
 	w = lc584_fe_word(k, range, ac, bwl);
-	if (w != r->fe[k] && (rv = lc584_fe_set(bus, r, k, w, delay, darg)) != 0)
+	if (w != (r->fe[k] & ~LFE_TRIG) && (rv = lc584_fe_set(bus, r, k, w, delay, darg)) != 0)
 		return rv;
 	code = (float)v->zero + offset_div * v->per_div;
 	off = (uint16_t)(code < 0 ? 0 : code > (float)LDAC_CODE_MAX ? LDAC_CODE_MAX : code + 0.5f);

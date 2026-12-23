@@ -382,6 +382,9 @@ void LcScreen::drawDemod(QPainter &p)
 	p.setFont(font);
 }
 
+// samples per division below which the traces are interpolated: 10 ns/div and faster at 2 GS/s
+static const double SINX_BELOW = 39;
+
 void LcScreen::drawTraces(QPainter &p)
 {
 	const struct ui &u = scope->engine();
@@ -397,6 +400,13 @@ void LcScreen::drawTraces(QPainter &p)
 	tp = ui_trace_tp(&u);
 	step = h.sample_ns * h.decim / (ui_tdiv_s(&u) * 1e9) * DIV;
 	x0 = GX + u.s.trig_pct / 100.0 * GW - tp * step;
+	// few samples a division: sin(x)/x between them, 100 points a division or so, over the samples on the grid and
+	// one either side; as dots only the samples themselves
+	const bool sparse = scope->dotJoin && !(h.status & WAVE_ST_ROLL) && DIV / step < SINX_BELOW && h.points > 1;
+	const unsigned up = sparse ? unsigned(std::clamp(std::ceil(100 * step / DIV), 1.0, double(WM_INTERP_MAX))) : 1;
+	const int i0 = std::clamp(int(std::floor((GX - x0) / step)) - 1, 0, std::max(0, h.points - 2));
+	const int i1 = std::clamp(int(std::ceil((GX + GW - x0) / step)) + 1, i0 + 1, std::max(i0 + 1, h.points - 1));
+	std::vector<float> fine;
 	p.save();
 	p.setClipRect(QRectF(GX, GY, GW, GH));
 	// plain lines, as on the LC; antialiased ones with SCOPEGUI_AA=1 (4x multisampling)
@@ -407,9 +417,17 @@ void LcScreen::drawTraces(QPainter &p)
 			continue;
 		const float cpd = h.ch[ch].counts_per_div > 0 ? h.ch[ch].counts_per_div : UI_COUNTS_PER_DIV;
 
-		poly.resize(h.points);
-		for (int i = 0; i < h.points; i++)
-			poly[i] = QPointF(x0 + i * step, cy - u.data[ch][i] / cpd * DIV);
+		if (up > 1) {
+			fine.resize(size_t(i1 - i0) * up + 1);
+			wm_interp(u.data[ch], h.points, uint32_t(i0), uint32_t(i1), up, fine.data());
+			poly.resize(qsizetype(fine.size()));
+			for (size_t i = 0; i < fine.size(); i++)
+				poly[qsizetype(i)] = QPointF(x0 + (i0 + double(i) / up) * step, cy - fine[i] / cpd * DIV);
+		} else {
+			poly.resize(h.points);
+			for (int i = 0; i < h.points; i++)
+				poly[i] = QPointF(x0 + i * step, cy - u.data[ch][i] / cpd * DIV);
+		}
 		if (scope->dotJoin) {
 			p.setPen(cosmetic(chCol[ch], 1.4));
 			p.drawPolyline(poly);

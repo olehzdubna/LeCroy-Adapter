@@ -71,6 +71,19 @@ struct mock9304 {
 	uint32_t nco_word;		/* as loaded */
 	uint8_t nco_ctrl;
 	bool lc_run;
+	/*
+	 * Hardware trigger: an event lc_trig_ps after the start and every lc_trig_per_ps from there (0 = one only,
+	 * and lc_trig_ps 0 = none) counts from PE + 1 blocks on when the MST429's trigger unit uses a source. The
+	 * acquisition then ends PO + 2 blocks after the block it fell in.
+	 */
+	uint64_t lc_trig_ps, lc_trig_per_ps;
+	double lc_trig_at;		/* the event taken, in samples from the start */
+	bool lc_done;
+	uint16_t lc_it;			/* the trigger time it left */
+	uint32_t lc_rt;
+	uint8_t lc_mrt;
+	uint8_t lmst[0x20];		/* MST429 as written */
+	uint8_t lc_trctl[10], lc_trtv;	/* comparator chain and TV/EXT register */
 	uint64_t lc_t0;			/* t_ns at the start */
 	uint64_t lc_period_ps;		/* from the FD code (and the MTB411's FD) at the start */
 	uint32_t lc_ring;		/* samples in the ring at the start */

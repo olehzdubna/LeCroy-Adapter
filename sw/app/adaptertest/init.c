@@ -2134,9 +2134,9 @@ static int lc584_set(int argc, char **argv)
 }
 
 /*
- * The LC584 on the wave port (wave_frame_lc584): the record at the hardware rate and the software trigger. There is
- * no hardware trigger yet, so each try is a forced acquisition of the record and up to as many samples again, in
- * which lc584_edge() looks for the edge.
+ * The LC584 on the wave port (wave_frame_lc584): the record at the hardware rate, with the hardware trigger or, after
+ * trig584 hw off, the software one: each try is then a forced acquisition of the record and up to as many samples again,
+ * in which lc584_edge() looks for the edge.
  */
 #define L584_SEARCH_MIN	1024u		/* samples the trigger may move in, at least */
 #define L584_REC_MAX	(LC584_ACQ_MAX - L584_SEARCH_MIN)
@@ -2151,9 +2151,12 @@ static struct {
 	int src;		/* trigger source: front end 0..3 (BNC 1..4) */
 	bool falling;
 	float level;		/* counts */
+	bool hw;		/* the hardware trigger (docs/12 §11.23); else lc584_edge() */
+	uint8_t cpl;		/* its coupling, enum lc584_tcpl */
 	bool stride;		/* decimated reads with lc584_rec_read()'s stride (docs/12 §11.18) */
-} l584 = { .rec = 1072, .stride = true };
+} l584 = { .rec = 1072, .cpl = LTC_DC, .stride = true };
 static int8_t l584_src[LC584_ACQ_MAX];
+static int l584_trig_apply(void);
 
 /*
  * Roll on the wave port (WAVE_REQ_ROLL, docs/12 §11.22): a free-running acquisition with the MAM424s' roll bits
@@ -2200,6 +2203,9 @@ static int l584_roll_start(uint32_t decim)
 	l584_roll_stop();
 	if (lc584_period_ps(&lregs) < L584_ROLL_MIN_PS || decim == 0)
 		return -ERANGE;
+	/* a trigger would end the acquisition: wave_frame_lc584() connects it again */
+	if (lregs.trig.on && lc584_trig_off(&bus, &lregs, delay_ms, NULL) != 0)
+		return -EIO;
 	if (lc584_acq_arm(&bus, &lregs, L584_REC_TARGET) != 0 || lc584_roll_on(&bus) != 0) {
 		struct lc584_acq_info ai;
 
@@ -2334,6 +2340,9 @@ static int cmd_lc584(int argc, char **argv)
 		memset(lregs.trim, 0, sizeof(lregs.trim));	/* and the trims mid-scale */
 		if (lc584_ready && cal_file(false, true) == 0 && lc584_trims_apply(&bus, &lregs) != 0)
 			printf("lc584 init: an ADC trim of the file is out of range\n");
+		l584.hw = lc584_ready && l584_trig_apply() == 0;	/* init leaves no trigger set */
+		if (lc584_ready && !l584.hw)
+			printf("lc584 init: the hardware trigger failed, software trigger\n");
 		return rv != 0;
 	}
 	if (argc >= 2 && strcmp(argv[1], "acq") == 0) {
@@ -2442,23 +2451,186 @@ static int cmd_tb584(int argc, char **argv)
 	return 0;
 }
 
-/* trig584 [<1..4> <pos|neg> <level div>]: the LC584's software edge trigger (lc584_edge) */
+/* the trig584 setting to the hardware; the lines are 9.3.0's nominal ones until they are calibrated */
+static int l584_trig_apply(void)
+{
+	return lc584_trig_set(&bus, &lregs, l584.src, l584.falling, l584.cpl,
+	    lc584_trig_code(l584.level / LC584_COUNTS_PER_DIV), delay_ms, NULL);
+}
+
+#define L584_HW_SPIN_NS		300000u		/* polls without a sleep: a fast signal does not wait for a tick */
+#define L584_HW_END_NS		100000000u	/* a trigger has this long, besides the record, to complete */
+
+/* the time a ring takes to fill at the present rate: no forced stop before it */
+static uint64_t l584_fill_ns(void)
+{
+	return (uint64_t)lregs.seglen * LC584_MAM_BLOCK * lc584_period_ps(&lregs) / 1000u;
+}
+
+/*
+ * Waits for the end of an acquisition armed with lc584_acq_arm_trig(): 1 when it is complete, 0 without a trigger
+ * by tmo_ns (but not before the ring could fill), -EIO, -ETIMEDOUT (triggered and never complete), or -EINTR when
+ * something else armed or changed the set-up. With share the lock goes between polls.
+ */
+static int l584_hw_wait(uint64_t tmo_ns, bool share)
+{
+	const uint64_t t0 = rtems_clock_get_uptime_nanoseconds(), fill = l584_fill_ns() + 1000000u;
+	const unsigned gen = lregs.gen;
+	uint64_t dt;
+	uint8_t st;
+
+	tmo_ns = tmo_ns > fill ? tmo_ns : fill;
+	for (;;) {
+		if (lc584_acq_poll(&bus, &st) != 0)
+			return -EIO;
+		if (lc584_acq_ended(st))
+			return 1;
+		dt = rtems_clock_get_uptime_nanoseconds() - t0;
+		if ((st & LMTB_ST_WAIT) && dt > tmo_ns)
+			return 0;
+		if (dt > tmo_ns + fill + L584_HW_END_NS)
+			return -ETIMEDOUT;
+		if (dt < L584_HW_SPIN_NS)
+			continue;
+		if (share)
+			rtems_recursive_mutex_unlock(&cmd_lock);
+		rtems_task_wake_after(1);
+		if (share) {
+			rtems_recursive_mutex_lock(&cmd_lock);
+			if (gen != lregs.gen || !bus_ready || !lc584_ready)
+				return -EINTR;
+		}
+	}
+}
+
+/*
+ * trig584 probe <shots> [<points>]: triggered records at the present rate, the trigger in the middle. For each the
+ * status, the stop block, the time registers, the position from them and the edge lc584_edge() finds next to it on
+ * the source. The lock is held, so the wave port waits; it ends at the first shot without a trigger (1 s).
+ */
+static int l584_probe(unsigned shots, uint32_t n)
+{
+	struct lc584_acq_info ai;
+	unsigned i, good = 0;
+	uint64_t t0, dt, sum_ns = 0;
+	double x, d, sum = 0, sq = 0;
+	uint32_t from, to;
+	uint8_t st0, st1;
+	unsigned itmb;
+	int rv;
+
+	printf("source ch%d %s, code %04x, %u samples of %.2f ns\n", l584.src + 1, l584.falling ? "falling" : "rising",
+	    lregs.trig.code, (unsigned)n, lc584_period_ps(&lregs) / 1000.0);
+	for (i = 0; i < shots; i++) {
+		if (lc584_acq_arm_trig(&bus, &lregs, n, n / 2) != 0 || lc584_acq_poll(&bus, &st0) != 0) {
+			printf("arm failed\n");
+			return 1;
+		}
+		t0 = rtems_clock_get_uptime_nanoseconds();
+		rv = l584_hw_wait(1000000000u, false);
+		dt = rtems_clock_get_uptime_nanoseconds() - t0;
+		itmb = bus_status(&bus) & STATUS_ITMB;
+		if (rv != 1) {
+			lc584_acq_poll(&bus, &st1);
+			lc584_acq_stop(&bus, &lregs, &ai);
+			printf("%u: %s; status %02x at the arm, %02x now, _ITMB %u, stop %u of %u\n", i,
+			    rv == 0 ? "no trigger" : rv == -ETIMEDOUT ? "triggered, never complete" : "BERR", st0, st1,
+			    itmb != 0, ai.stop, lregs.seglen);
+			return 1;
+		}
+		if ((rv = lc584_acq_take(&bus, &lregs, &ai)) != 0 || (rv = lc584_acq_transfer(&bus, &lregs, &ai)) != 0 ||
+		    (rv = lc584_rec_read(&bus, LC584_FE_REC(l584.src), 0, l584_src, n, 1, false)) != 0) {
+			printf("%u: readout error %d; status %02x, stop %u of %u, IT %u, RT %lu, MCG %02x\n", i, rv, ai.mtb_st,
+			    ai.stop, lregs.seglen, ai.it, (unsigned long)ai.rt, ai.mrt);
+			return 1;
+		}
+		sum_ns += dt;
+		/* the edge nearest to the position: from half a record's quarter before it on */
+		from = ai.pos > n / 8 ? (uint32_t)ai.pos - n / 8 : 0;
+		to = (uint32_t)ai.pos + n / 8 < n ? (uint32_t)ai.pos + n / 8 : n;
+		d = NAN;
+		while (lc584_edge(l584_src, from, to, l584.level, L584_HYST, l584.falling, &x)) {
+			if (isnan(d) || fabs(x - ai.pos) < fabs(d))
+				d = x - ai.pos;
+			from = (uint32_t)x + 1;
+		}
+		if (!isnan(d)) {
+			good++;
+			sum += d;
+			sq += d * d;
+		}
+		if (i < 24)
+			printf("%2u: st %02x>%02x itmb %u %5lu us stop %3u IT %4u RT %3lu MCG %02x pos %8.3f edge %+8.3f (%d..%d)\n",
+			    i, st0, ai.mtb_st, itmb != 0, (unsigned long)(dt / 1000), ai.stop, ai.it, (unsigned long)ai.rt,
+			    ai.mrt, ai.pos, d, ai.min[LC584_FE_REC(l584.src)], ai.max[LC584_FE_REC(l584.src)]);
+	}
+	printf("%u of %u with the edge; less the position: mean %.3f samples (%.3f ns), rms about it %.3f; wait %.0f us\n",
+	    good, shots, good ? sum / good : 0, good ? sum / good * lc584_period_ps(&lregs) / 1000.0 : 0,
+	    good ? sqrt(fmax(0, sq / good - sum / good * sum / good)) : 0, (double)sum_ns / 1000 / shots);
+	return 0;
+}
+
+/*
+ * trig584 [<1..4> <pos|neg> <level div>]: the LC584's edge trigger. In software (lc584_edge()), or in hardware:
+ *   trig584 hw on|off		(on after lc584 init; off disconnects the trigger's sources)
+ *   trig584 cpl dc|ac|lfrej|hfrej, trig584 code <threshold DAC, hex>, trig584 skew <ps>	(hardware only)
+ *   trig584 probe <shots> [<points>]	l584_probe()
+ */
 static int cmd_trig584(int argc, char **argv)
 {
-	int src = argc == 4 ? (int)strtol(argv[1], NULL, 10) - 1 : -1;
+	static const struct { const char *name; uint8_t cpl; } cpls[] = {
+		{ "dc", LTC_DC }, { "ac", LTC_AC }, { "lfrej", LTC_LFREJ }, { "hfrej", LTC_HFREJ },
+	};
+	int src = argc == 4 ? (int)strtol(argv[1], NULL, 10) - 1 : -1, rv = 0;
 	double lvl = argc == 4 ? strtod(argv[3], NULL) * LC584_COUNTS_PER_DIV : 0;
+	unsigned i, n;
 
 	if (argc == 4 && src >= 0 && src <= 3 && (strcmp(argv[2], "pos") == 0 || strcmp(argv[2], "neg") == 0)) {
 		l584.src = src;
 		l584.falling = argv[2][0] == 'n';
 		l584.level = (float)(lvl < -127 ? -127 : lvl > 127 ? 127 : lvl);
+		rv = l584.hw ? l584_trig_apply() : 0;
+	} else if (argc >= 3 && lc584_ready && strcmp(argv[1], "hw") == 0) {
+		l584_roll_stop();
+		l584.hw = strcmp(argv[2], "on") == 0;
+		rv = l584.hw ? l584_trig_apply() : lc584_trig_off(&bus, &lregs, delay_ms, NULL);
+	} else if (argc >= 3 && l584.hw && strcmp(argv[1], "cpl") == 0) {
+		for (i = 0; i < 4 && strcmp(argv[2], cpls[i].name) != 0; i++)
+			;
+		if (i == 4)
+			goto usage;
+		l584.cpl = cpls[i].cpl;
+		rv = l584_trig_apply();
+	} else if (argc >= 3 && l584.hw && strcmp(argv[1], "code") == 0) {
+		rv = lc584_trig_set(&bus, &lregs, l584.src, l584.falling, l584.cpl, (uint16_t)hex(argv[2]), delay_ms, NULL);
+	} else if (argc >= 3 && strcmp(argv[1], "skew") == 0) {
+		lregs.trig_skew_ps = (int32_t)strtol(argv[2], NULL, 10);
+	} else if (argc >= 3 && l584.hw && strcmp(argv[1], "probe") == 0) {
+		i = (unsigned)strtoul(argv[2], NULL, 10);
+		n = argc > 3 ? (unsigned)strtoul(argv[3], NULL, 10) : 1072;
+		if (i < 1 || i > 1000 || n < LC584_ACQ_MIN || n > 20000)
+			goto usage;
+		l584_roll_stop();
+		if (!lregs.trig.on && l584_trig_apply() != 0)
+			return 1;
+		return l584_probe(i, n);
 	} else if (argc != 1) {
-		printf("usage: trig584 [<1..4> <pos|neg> <level div>]\n");
-		return 1;
+		goto usage;
 	}
-	printf("trig584: ch%d %s, %.1f counts (%.2f div)\n", l584.src + 1, l584.falling ? "falling" : "rising",
+	printf("trig584: ch%d %s, %.1f counts (%.2f div), ", l584.src + 1, l584.falling ? "falling" : "rising",
 	    (double)l584.level, (double)l584.level / LC584_COUNTS_PER_DIV);
-	return 0;
+	if (l584.hw)
+		printf("hardware, code %04x, coupling %u, skew %ld ps\n", lregs.trig.code, lregs.trig.cpl,
+		    (long)lregs.trig_skew_ps);
+	else
+		printf("software\n");
+	if (rv != 0)
+		printf("trig584: error %d\n", rv);
+	return rv != 0;
+usage:
+	printf("usage: trig584 [<1..4> <pos|neg> <level div> | hw on|off | skew <ps>]\n"
+	    "       with hw on: trig584 cpl dc|ac|lfrej|hfrej | code <hex> | probe <shots 1..1000> [<points>]\n");
+	return 1;
 }
 
 /*
@@ -2982,11 +3154,11 @@ static size_t wave_frame_lc584(const struct wave_req *req, uint32_t seq, uint8_t
 	unsigned pct = req->trig_pct != 0 ? req->trig_pct : 50, k, n = 0, nch = 0;
 	uint64_t t0 = rtems_clock_get_uptime_nanoseconds();
 	uint64_t tmo = (uint64_t)(req->timeout_ms != 0 ? req->timeout_ms : 1) * 1000000u;
-	bool force = req->flags & WAVE_REQ_FORCE, found;
+	bool force = req->flags & WAVE_REQ_FORCE, found, hw;
 	struct lc584_acq_info ai;
 	uint32_t rec, decim, nacq, ns, pre, first;
 	double pos = 0;
-	int src;
+	int src, rv = 0;
 
 	if (req->flags & WAVE_REQ_ROLL)
 		return wave_roll_lc584(req, seq, out, max);
@@ -3009,6 +3181,32 @@ static size_t wave_frame_lc584(const struct wave_req *req, uint32_t seq, uint8_t
 		ns = nacq / decim;			/* source points read */
 		pre = points * pct / 100;
 		src = l584.src;
+		hw = l584.hw && !force;
+		if (hw) {
+			uint64_t dt = rtems_clock_get_uptime_nanoseconds() - t0;
+
+			if (l584r.on || (!lregs.trig.on && l584_trig_apply() != 0))
+				goto fail;
+			nacq = rec < LC584_ACQ_MIN ? LC584_ACQ_MIN : rec;
+			ns = nacq / decim;
+			if (lc584_acq_arm_trig(&bus, &lregs, nacq, pre * decim) != 0)
+				goto fail;
+			rv = l584_hw_wait(tmo > dt ? tmo - dt : 0, true);
+			found = rv == 1;
+			if (rv == -EIO || (found ? lc584_acq_take(&bus, &lregs, &ai) :
+			    lc584_acq_stop(&bus, &lregs, &ai)) != 0)
+				goto fail;
+			if (rv == -EINTR && rtems_clock_get_uptime_nanoseconds() - t0 < tmo) {
+				rtems_recursive_mutex_unlock(&cmd_lock);	/* set up anew */
+				continue;
+			}
+			if (rv == -EINTR || (!found && !(req->flags & WAVE_REQ_AUTO)))
+				break;			/* no record: WAVE_ST_TIMEOUT below */
+			if (lc584_acq_transfer(&bus, &lregs, &ai) != 0)
+				goto fail;
+			pos = found ? ai.pos / decim : 0;
+			break;
+		}
 		if (lc584_acq(&bus, &lregs, nacq, L584_WAIT_MS, l584_delay, NULL, &ai) != 0 || (!force &&
 		    lc584_rec_read(&bus, LC584_FE_REC(src), 0, l584_src, ns, decim, l584.stride && decim > 1) != 0))
 			goto fail;
@@ -3027,8 +3225,13 @@ static size_t wave_frame_lc584(const struct wave_req *req, uint32_t seq, uint8_t
 	h->trig_src = (uint8_t)(src + 1);
 	h->trig_slope = l584.falling;
 	h->trig_level_div = l584.level / LC584_COUNTS_PER_DIV;
+	if (hw && rv == -EINTR) {
+		h->status = WAVE_ST_TIMEOUT;		/* the set-up kept changing: nothing to show */
+		goto out;
+	}
 	if (found) {
-		first = (uint32_t)pos - pre;	/* in points; pos >= pre, and the frame ends before ns */
+		/* in points; pos >= pre, and the frame ends before ns. The hardware puts the trigger there itself. */
+		first = hw ? 0 : (uint32_t)pos - pre;
 		h->status = WAVE_ST_TRIGGERED;
 		h->trig_pos = (float)(pos - first);
 	} else if (req->flags & (WAVE_REQ_AUTO | WAVE_REQ_FORCE)) {
@@ -3041,7 +3244,7 @@ static size_t wave_frame_lc584(const struct wave_req *req, uint32_t seq, uint8_t
 	for (k = 0; k < 4; k++) {
 		if (!(req->ch_mask & (1u << k)))
 			continue;
-		if ((int)k == src && !force)
+		if ((int)k == src && !force && !hw)
 			memcpy(data + n * points, l584_src + first, points);
 		else if (lc584_rec_read(&bus, LC584_FE_REC(k), first * decim, data + n * points, points, decim,
 		    l584.stride && decim > 1) != 0)
@@ -3591,7 +3794,8 @@ static rtems_task Init(rtems_task_argument arg)
 	    "wave, front ends and trims (lc584 alone lists them)", cmd_lc584_locked);
 	rtems_shell_add_cmd("tb584", "adapter", "tb584 [<sample ns> <points> | stride on|off]: LC584 sample period and "
 	    "record of the wave port", cmd_tb584_locked);
-	rtems_shell_add_cmd("trig584", "adapter", "trig584 [<1..4> <pos|neg> <level div>]: LC584 software edge trigger",
+	rtems_shell_add_cmd("trig584", "adapter", "trig584 [<1..4> <pos|neg> <level div> | hw on|off | probe <shots>]: "
+	    "LC584 edge trigger, in software or hardware",
 	    cmd_trig584_locked);
 	rtems_shell_add_cmd("roll584", "adapter", "roll584 <us a sample> <blocks> [word|byte]: LC584 roll probe: blocks "
 	    "from the MAM data ports while the acquisition runs", cmd_roll584_locked);

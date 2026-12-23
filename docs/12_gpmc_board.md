@@ -2674,7 +2674,8 @@ ERJ-3GEY0R00V C122704.
   - A 1-2-5 value itself still comes from the table, so nothing changes there.
 - **Firmware 1220-1830:** `vert <1..4|all> <V/div>` takes any value from 2 mV to 10 V (`0.62`, `620m`); 10 V/div
   is new (÷100, ×1, a low gain code). `vvar584` shows and loads the knots; the calibration file is version 3 with
-  them (versions 1 and 2 still load; `M93_CAL_IMAGE_MAX` 8192 bytes). `vcal584.py` sends them after the table
+  them (versions 1 and 2 still load; `M93_CAL_IMAGE_MAX` 8192 bytes). Dated copies of the file
+  are in `tools/lc584_proto/calibration/`. `vcal584.py` sends them after the table
   and the trims; `--no-save` leaves out `cal save`.
 - **The screen:** the VAR key (bench keyboard V; the channel menu's V/div button) puts the active channel's
   VOLTS/DIV knob on a grid of about 2 % (1.00, 1.02 … 1.98, 2.00, 2.05 … 4.95, 5.0, 5.1 … 9.9 a decade); VAR again
@@ -2783,3 +2784,62 @@ Firmware 1220-1938, scopegui r0.16. Sources: `sw/app/adaptertest/init.c` (`l584r
 - **Open:** a roll that stops on a trigger (the operator's manual's NORMAL roll) needs the hardware trigger; a
   V/div change that switches relays holds the bus about 12 ms (two blocks at 100 ms/div: within the margin,
   §11.21).
+
+### 11.23 The hardware trigger (2026-12-22)
+
+**Code:** `lc584_trig_set()`, `lc584_acq_arm_trig()`, `lc584_acq_poll()`, `lc584_acq_take()` in `sw/model/lc584.c`;
+`trig584 hw on|off` and `trig584 probe` in the firmware. `lc584 init` connects it; if that fails, or after
+`trig584 hw off`, the software trigger works as before.
+
+**Set-up for an edge**, in this order:
+1. Pick-off: bit 21 (out1, 0x200000) of the source's 24-bit front-end frame, clear on the others.
+2. Comparators, 80 bits to 0x3441_4000: 0x0300 + coupling (2 = DC) + 0x0030 for a falling edge; 0x0302 on the others.
+3. Threshold DACs: code = 8192 + 1000 per division on the source, 0x3FFF on every other one.
+4. TV / external input register 0x3441_5000 = 0xA0.
+5. MST429: trigger unit 00, pattern, 2F, 20, 1E; the three qualifiers 00 00 29 20 A7; 41, 20, C0 and FF to valcasc,
+   trigcasc, sync and MCLR. Pattern bit 2 x n for channel n + 1.
+
+**Status** (MTB411 +1): 0xEA to 0xFA armed, 0x8E or 0x86 at the end. `_ITMB` was low at the end of nearly every record,
+but not at once in all of them; the code polls bit 2, with bit 5 clear.
+- With the MTB411's divider (20 MS/s and slower) the status is 0x8A for a while after the arm: bit 5 (recording) is not
+  set yet. The first version took a clear bit 5 for the end and read the old memory: from 50 us/div on, the picture was
+  a mix of records, with IT and RT 0. Records that did complete at 20 MS/s were within 0.21 samples of the edge.
+
+**Position.** From the trigger to the stop block:
+`IT x 10 ps - 2000 ps + (RT x 8 - (MCG RT >> 5)) x 2 ns + (64 x post - 22) samples`.
+IT ran from 201 to 396: 10 ps a step over a 2 ns period. The result is late by a constant 13.4 ns, taken off as
+`LC584_TRIG_SKEW_PS`.
+
+**Measured** with the internal 1 MHz square wave at 1 GS/s, the position against the edge in the record, 60 to 100
+records a case, after the 13.4 ns:
+
+| Level | ch1 rise / fall | ch2 rise / fall | ch3 rise / fall | ch4 rise / fall |
+|---|---|---|---|---|
+| 1 div | -0.01 / +0.41 ns | (a) / +0.42 | -0.43 / +0.28 | -0.07 / +0.26 |
+| 2 div | +0.16 / +0.22 (b) | -0.12 / +0.18 (b) | +0.11 (b) / +0.17 | +0.18 / +0.09 |
+| 3 div | +0.27 / +0.09 | +0.29 / -0.00 | +0.43 / +0.09 | +0.30 / -0.06 |
+
+- Scatter 0.10 to 0.28 ns rms, the edge search in the record included.
+- (a) The nearest edge the search found was 125 ns away in 57 of 60 records. The cause is [open]: the wave's low end was
+  near this level.
+- (b) Measured before the correction, 13.4 ns added.
+- The calibration wave clipped at the top (127), and ch1 rising had the edge in 46 of 100 records at 2 div. [open]
+- The levels are 9.3.0's nominal ones, not calibrated.
+
+**Slow rates** (firmware 1222-1805, CAL BNC 10 kHz on BNC 1, 10720 samples, position against the edge): 50 MS/s 0.20
+samples mean, 0.23 rms (40 records); 20 MS/s 0.10, 0.21 (40); 10 MS/s 0.11, 0.28 (40); 2 MS/s 1.00, 3.5 (20); 500 kS/s
+0.11, 0.29 (6).
+- At 2 MS/s the first record after the rate change was 16.2 samples off, which accounts for the 3.5 rms. [open]
+- On the screen the slowest time bases show aliasing, as the original does; left as it is (user, 2026-12-22). A frame carries every decim-th sample of the
+  record, about 100 points a division, with no minimum and maximum: 10 kHz at 5 ms/div has two points a period.
+  [inferred from the code, not measured]
+
+**Default** since firmware 1222-1844: the trigger came up by itself after the reboot. The screen goes to 1 ns/div
+(docs/20 §4); not yet judged on the scope.
+
+**Open:** threshold calibration, the couplings other than DC, levels below the centre, the external input.
+The screen refreshes well at 20 to 100 ns/div, where the software search had nearly stopped (user, 2026-12-22).
+
+**Not the trigger:** a script that opened a new connection per command ran the BBB out of sockets
+(`kern.ipc.maxsockets`) for about a minute; it recovered by itself. Send many commands over one connection
+(`bbbcmd.py HOST -`).
