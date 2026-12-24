@@ -31,6 +31,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), u(new struct ui),
 		[](void *w, int src, int slope, int cpl, float level) {
 			static_cast<MainWindow *>(w)->opTrigger(src, slope, cpl, level);
 		},
+		nullptr, nullptr,
 	};
 	QSettings set("LeCroy-Rejuvinate", "scopepanel");
 

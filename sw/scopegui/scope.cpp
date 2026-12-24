@@ -101,11 +101,19 @@ Scope::Scope(QObject *parent)
 	host.vert = hostVert;
 	host.timebase = hostTimebase;
 	host.trigger = hostTrigger;
+	host.smart = hostSmart;
+	host.sequence = hostSequence;
 	ui_init(u, &host);
 	u->sample_min_ns = 0.5;		// LC584: 2 GS/s with four channels
 	u->tdiv_min = 0;		// 1 ns/div: LcScreen::drawTraces interpolates
 	u->range_max = UI_RANGES - 1;	// and 10 V/div, and VAR (any V/div, lc584_vert_var)
 	u->var_ok = true;
+	u->rec_max = 2000000;		// "record up to": an LC584AL, both MAM424s of a path (lc584_acq_max)
+	u->comb_ok = true;		// Channel Use: 4 GS/s and 4 M on two inputs, 8 GS/s and 8 M on one
+	u->delay_ok = true;		// post-trigger delay (tb584 ... exact <post>)
+	u->smart_ok = true;		// pulse width, interval and dropout (trig584 width, interval, dropout; docs/12 §11.27)
+	u->ris_ok = true;		// RIS, to 200 ps/div (tb584 ... ris, docs/12 §11.26)
+	u->seq_ok = true;		// Sequence (seq584, docs/12 §11.25)
 	u->roll_from_s = 0.1;		// roll from 100 ms/div (WAVE_REQ_ROLL, docs/12 §11.22)
 	ui_apply_all(u);
 	if (wm_init(&wm) != 0)
@@ -113,6 +121,8 @@ Scope::Scope(QObject *parent)
 	for (auto &v : volts)
 		v.resize(WAVE_POINTS_MAX);
 	mathSettings = u->s;
+	for (int i = 0; i < MEAS_LINES; i++)
+		wp_default(&ms.custom[i], i == 0 ? WP_PKPK : i == 1 ? WP_FREQ : WP_NONE);
 	msgAge.start();
 	fpsClock.start();
 	reapplied.start();
@@ -142,7 +152,7 @@ void Scope::tick()
 	size_t n;
 
 	powerOffTick();
-	u->need_mask = uint8_t(wm_channels_needed(&wm));
+	u->need_mask = uint8_t(wm_channels_needed(&wm) | measChannels());
 	if (off >= OFF_ADAPTER) {
 		// no more frames
 	} else if (live) {
@@ -184,6 +194,7 @@ void Scope::adapterUp(bool up, const QString &why)
 		return;
 	live = up;
 	u->have_frame = false;
+	seqSent.clear();
 	if (up) {
 		adapter = "adapter " + adapterHost;
 		applyAll();		// every setting to the adapter
@@ -227,7 +238,8 @@ void Scope::requestNext()
 		reqDemod = dmOn;
 		wl.request(req);
 		reqAge.start();
-		reqLimitMs = req.timeout_ms + 3000;
+		// the record and the post-trigger delay come after the trigger
+		reqLimitMs = req.timeout_ms + 3000 + qint64((2 * 10 + u->s.delay_div) * ui_tdiv_s(u) * 1000);
 	}
 }
 
@@ -238,8 +250,14 @@ void Scope::deliverFrame(const struct wave_hdr *h, const int8_t *d, bool demod)
 	if (demod) {
 		demodFrame(h, d);
 	} else {
+		const uint32_t fresh = u->fresh;
+
 		ui_frame(u, h, d);
-		runMath();
+		// without new data (no trigger yet, a sequence on its way) nothing counts the old again
+		if (u->fresh != fresh) {
+			runMath();
+			measure(true);
+		}
 	}
 }
 
@@ -275,6 +293,19 @@ void Scope::hostVert(void *ctx, int ch, const struct ui_channel *c)
 		    .arg(bwl[c->bwl >= 0 && c->bwl <= 2 ? c->bwl : 0]), "vert" + n);
 }
 
+// before each time base; the adapter hears of it only when it changes, so that one without seq584 has no errors
+void Scope::hostSequence(void *ctx, int count, double auto_s)
+{
+	auto *s = static_cast<Scope *>(ctx);
+	const QString c = count != 0 ? QString("seq584 %1 %2").arg(count).arg(std::llround(auto_s * 1000)) : QString();
+
+	wave_sim_sequence(s->sim, count, auto_s);
+	if (!s->live || c == s->seqSent)
+		return;
+	s->wl.command(c.isEmpty() ? "seq584 off" : c, "seq");
+	s->seqSent = c;
+}
+
 // demodulating, the demodulator owns the time base: the core's push sends the demodulator's again instead
 void Scope::hostTimebase(void *ctx, double sample_ns, uint32_t rec_points)
 {
@@ -283,14 +314,46 @@ void Scope::hostTimebase(void *ctx, double sample_ns, uint32_t rec_points)
 	if (s->dmOn)
 		s->dmPeriod = 0;
 	else
-		s->sendTimebase(sample_ns, rec_points);
+		s->sendTimebase(sample_ns, rec_points, true);
 }
 
-void Scope::sendTimebase(double sample_ns, uint32_t rec_points)
+// exact: the screen's rate and record as they are, and the post-trigger delay; else the adapter picks the rate
+void Scope::sendTimebase(double sample_ns, uint32_t rec_points, bool exact)
 {
+	const double delay = exact ? u->s.delay_div * ui_tdiv_s(u) : 0;
+
 	wave_sim_timebase(sim, sample_ns, rec_points);
+	// the demodulator's records (not exact) are of four inputs
+	const unsigned in = exact ? ui_inputs(u) : 0xf;
+	QString inputs;
+
+	for (int i = 0; i < UI_CHANNELS; i++)
+		if (in & (1u << i))
+			inputs += QChar('1' + i);
+	sim->delay_s = delay;
+	sim->inputs = uint8_t(in);
 	if (live)
-		wl.command(QString("tb584 %1 %2").arg(sample_ns, 0, 'g', 9).arg(rec_points), "tb");
+		wl.command(QString("tb584 %1 %2%3").arg(sample_ns, 0, 'g', 9).arg(rec_points)
+			   .arg(exact ? QString(" exact %1 %2").arg(std::llround(delay * 1e9 / sample_ns))
+			   .arg(inputs + (ui_ris_bins(u) != 0 ? " ris" : "")) : ""), "tb");
+}
+
+void Scope::hostSmart(void *ctx, int type, double lt_s, double gt_s)
+{
+	static const char *const names[] = { "edge", "width", "interval", "dropout", "runt", "slew" };
+	auto *s = static_cast<Scope *>(ctx);
+	QString t = QString("trig584 ") + names[type];
+
+	wave_sim_smart(s->sim, type, lt_s, gt_s);
+	wave_sim_upper(s->sim, s->u->s.trig_upper_div);
+	if (s->live && type >= UI_TRIG_RUNT)
+		s->wl.command(QString("trig584 upper %1").arg(s->u->s.trig_upper_div, 0, 'f', 3), "upper");
+	if (lt_s > 0)
+		t += QString(" lt %1").arg(lt_s * 1e9, 0, 'f', 2);
+	if (gt_s > 0)
+		t += QString(" gt %1").arg(gt_s * 1e9, 0, 'f', 2);
+	if (s->live)
+		s->wl.command(t, "smart");
 }
 
 void Scope::hostTrigger(void *ctx, int src, int slope, int cpl, float level_div)
@@ -319,35 +382,19 @@ void Scope::sendCalBnc()
 
 // --- the traces A-D (sw/math) ---
 
-// The channels of the frame in volts, at their times from the trigger, then the shown traces. The accumulations
-// (averages, extrema) start again when an acquisition setting changes, as CLEAR SWEEPS does.
-void Scope::runMath()
+// The channels of the frame in volts, at their times from the trigger
+void Scope::channelWaves()
 {
 	const struct wave_hdr &h = u->hdr;
-	const struct ui_settings &s = u->s;
-	struct wm_wave ch[WM_CHANNELS];
-	bool any = false;
-
-	for (int k = 0; k < WM_TRACES; k++)
-		any |= wm.show[k];
-	if (!any || !u->have_frame || h.points == 0)
-		return;
-	if (std::memcmp(&s, &mathSettings, sizeof(s)) != 0) {
-		wm_clear(&wm);
-		mathSettings = s;
-	}
-	const double dt = h.sample_ns * (h.decim != 0 ? h.decim : 1) * 1e-9;
+	const double dt = ui_point_ns(u) * 1e-9;
 	const double tp = ui_trace_tp(u);
-	const double tdiv = ui_tdiv_s(u);
 
 	for (int c = 0; c < WM_CHANNELS; c++) {
-		struct wm_wave &w = ch[c];
-		const struct wave_ch &hc = h.ch[c];
-		const bool known = hc.volts_per_div > 0;
-		const double cpd = hc.counts_per_div > 0 ? hc.counts_per_div : UI_COUNTS_PER_DIV;
-		const double vdiv = known ? hc.volts_per_div : ui_vdiv(&s.ch[c]);
-		const double off = known ? hc.offset_div : s.ch[c].offset_div;
+		struct wm_wave &w = chw[c];
+		const double cpd = h.ch[c].counts_per_div > 0 ? h.ch[c].counts_per_div : UI_COUNTS_PER_DIV;
+		double vdiv, off;
 
+		frameScale(c, &vdiv, &off);
 		std::memset(&w, 0, sizeof(w));
 		w.y = volts[c].data();
 		w.valid = (h.ch_mask & (1u << c)) != 0;
@@ -362,9 +409,30 @@ void Scope::runMath()
 		w.div_hint = float(vdiv);
 		std::strcpy(w.unit, "V");
 	}
-	wm.x_left = -s.trig_pct / 100.0 * 10 * tdiv;
+}
+
+// The shown traces from the channels. The accumulations (averages, extrema, statistics) start again when an
+// acquisition setting changes, as CLEAR SWEEPS does.
+void Scope::runMath()
+{
+	const double tdiv = ui_tdiv_s(u);
+	bool any = false;
+
+	for (int k = 0; k < WM_TRACES; k++)
+		any |= wm.show[k];
+	if ((!any && ms.top != MeasSetup::PARAMS) || !u->have_frame || u->hdr.points == 0)
+		return;
+	if (std::memcmp(&u->s, &mathSettings, sizeof(u->s)) != 0) {
+		wm_clear(&wm);
+		measClear();
+		mathSettings = u->s;
+	}
+	channelWaves();
+	if (!any)
+		return;
+	wm.x_left = -ui_trig_div(u) * tdiv;
 	wm.x_span = 10 * tdiv;
-	wm_eval(&wm, ch);
+	wm_eval(&wm, chw);
 	for (int k = 0; k < WM_TRACES; k++)
 		if (wm.show[k] && views[k].fit && wm.out[k].valid)
 			fitTrace(k);
@@ -429,7 +497,7 @@ void Scope::traceAxis(int k, double *left, double *xdiv) const
 	} else {		// time: the main time base, the trigger where the screen has it; the zoom about the centre
 		base = ui_tdiv_s(u);
 		*xdiv = base / f;
-		*left = (0.5 - u->s.trig_pct / 100.0) * 10 * base + v.xoff * base - 5 * *xdiv;
+		*left = (5 - ui_trig_div(u)) * base + v.xoff * base - 5 * *xdiv;
 	}
 }
 
@@ -465,6 +533,7 @@ void Scope::traceKey(const QString &name)
 		views[selTrace] = TraceView();
 	} else if (name == "CLEAR SWEEP") {
 		wm_clear(&wm);
+		measClear();
 	}
 }
 
@@ -554,6 +623,21 @@ LcGroup Scope::group()
 	case G_DEMOD:
 		demodMenus(g);
 		break;
+	case G_SEGMENT:
+		segmentMenus(g);
+		break;
+	case G_SPECIAL:
+		specialMenus(g);
+		break;
+	case G_MEAS:
+		measureMenus(g);
+		break;
+	case G_MEASCHG:
+		measChangeMenus(g);
+		break;
+	case G_MEASSET:
+		measSetupMenus(g);
+		break;
 	default:
 		break;
 	}
@@ -608,8 +692,9 @@ void Scope::triggerMenus(LcGroup &g)
 
 	g.name = "TRIGGER SETUP";
 	m[0].title = "type";
-	m[0].items = QStringList{ "Edge" };
-	m[0].sel = 0;
+	m[0].items = QStringList{ "Edge", "Glitch", "Interval", "Dropout", "Runt", "Slew Rate" };
+	m[0].sel = s.trig_type;
+	m[0].press = [this, &s] { ui_trig_type_set(u, (s.trig_type + 1) % UI_TRIG_TYPES); };
 	m[1].title = "trigger on";
 	m[1].items = QStringList{ "1", "2", "3", "4" };
 	m[1].sel = s.trig_src;
@@ -631,6 +716,60 @@ void Scope::triggerMenus(LcGroup &g)
 		s.trig_slope ^= 1;
 		ui_changed(u, UI_CHG_TRIGGER, 0);
 	};
+	if (const struct ui_limits *q = ui_limits(u)) {
+		// the manual's SMART TRIGGER menus for Glitch, Interval and Dropout; the level and the mode have keys of their own
+		const bool runt = s.trig_type == UI_TRIG_RUNT, slew = s.trig_type == UI_TRIG_SLEW, width = s.trig_type == UI_TRIG_WIDTH;
+		const double vdiv = ui_vdiv(&s.ch[s.trig_src]);
+
+		if (s.trig_type == UI_TRIG_DROPOUT) {
+			m[3].title = "after last";
+			m[3].items = QStringList{ "Pos edge", "Neg edge" };
+			m[5].title = "no edge for";
+			m[5].value = lcEng(q->gt_s, "s");
+			m[5].turn = [this](int d) { ui_limit_turn(u, true, d); };
+			return;
+		}
+		if (ui_two_levels(u)) {
+			m[3].title = "with";
+			m[3].items = slew ? QStringList{ "dV", "dT", "Slope" } : QStringList{ "Level", "Width", "Edge" };
+			m[3].sel = trigWith;
+			m[3].press = [this] { trigWith = (trigWith + 1) % 3; };
+			if (trigWith == 0) {
+				m[5].title = "upper level";
+				m[5].value = lcEng(s.trig_upper_div * vdiv, "V");
+				m[5].turn = [this](int d) { ui_upper_turn(u, d); };
+				m[6].title = "lower level";
+				m[6].value = lcEng(s.trig_level_div * vdiv, "V");
+				m[6].turn = [this](int d) { ui_knob(u, "LEVEL", d); };
+				return;
+			}
+			if (trigWith == 2) {
+				m[5].title = slew ? "with slope" : "at end of";
+				m[5].items = slew ? QStringList{ "Positive", "Negative" } : QStringList{ "Pos runt", "Neg runt" };
+				m[5].sel = s.trig_slope;
+				m[5].press = [this, &s] {
+					s.trig_slope ^= 1;
+					ui_changed(u, UI_CHG_TRIGGER, 0);
+				};
+				return;
+			}
+		} else {
+			m[3].title = width ? "at end of" : "between";
+			m[3].items = width ? QStringList{ "Pos pulse", "Neg pulse" } : QStringList{ "Pos edges", "Neg edges" };
+		}
+		for (int k = 0; k < 2; k++) {
+			LcMenu &l = m[5 + k];
+
+			l.title = QString(k == 0 ? "" : q->lt_on ? (q->lt_s > q->gt_s ? "& " : "OR ") : "") +
+			    (slew ? "dT " : runt ? "runt " : width ? "width " : "interval ") + (k == 0 ? "\u2264" : "\u2265");
+			l.items = QStringList{ "Off", "On" };
+			l.sel = k == 0 ? q->lt_on : q->gt_on;
+			l.value = lcEng(k == 0 ? q->lt_s : q->gt_s, "s");
+			l.press = [this, k] { ui_limit_press(u, k == 1); };
+			l.turn = [this, k](int d) { ui_limit_turn(u, k == 1, d); };
+		}
+		return;
+	}
 	m[5].title = "level";
 	m[5].value = lcEng(s.trig_level_div * ui_vdiv(&s.ch[s.trig_src]), "V");
 	m[5].turn = [this](int d) { ui_knob(u, "LEVEL", d); };
@@ -645,35 +784,94 @@ void Scope::triggerMenus(LcGroup &g)
 	m[6].turn = [this, &s](int d) { ui_key(u, kTrigModes[((s.trig_mode + d) % 4 + 4) % 4]); };
 }
 
+// The manual's TIMEBASE menus for the LC564 and LC584 (chapter 7): sampling, sample clock, channel use, sequence and
+// "record up to"; between them what is acquired. What the adapter cannot do yet says so.
 void Scope::timebaseMenus(LcGroup &g)
 {
-	struct ui_settings &s = u->s;
+	LcMenu *m = g.slot;
 	double sample_ns;
 	uint32_t rec;
-	LcMenu *m = g.slot;
+	const auto later = [this](const char *what) {
+		return [this, what] { notice(QString(what) + ": not available yet"); };
+	};
 
 	ui_timebase(u, &sample_ns, &rec);
-	if (u->have_frame && u->hdr.sample_ns > 0) {	// what the hardware does: the LC584 picks its own rate (tb584)
-		sample_ns = u->hdr.sample_ns;
-		rec = u->hdr.rec_points;
+	g.name = "TIMEBASE";
+	m[0].title = "Sampling";
+	m[0].items = QStringList{ "Single Shot", "RIS" };
+	m[0].sel = u->s.ris ? 1 : 0;
+	m[0].press = [this] { ui_ris_set(u, !u->s.ris); };
+	if (u->s.seq)			// Sequence is always Single Shot
+		m[0] = LcMenu();
+	m[1].title = "Sample Clock";
+	m[1].items = QStringList{ "Internal", "External" };
+	m[1].sel = 0;
+	m[1].press = later("External clock");
+	m[2].title = "Channel Use";
+	m[2].items = QStringList{ "4", "2", "1", "Automatic" };
+	m[2].sel = u->s.chan_use;
+	m[2].press = [this] {
+		u->s.chan_use = (u->s.chan_use + 1) % 4;
+		ui_changed(u, UI_CHG_TIMEBASE, 0);
+	};
+	m[4].title = "for " + lcEng(10 * ui_tdiv_s(u), "s");
+	m[4].value = lcEng(std::round(ui_samples(u)), "pts") + "\n" + lcEng(1e9 / sample_ns, "S/s");
+	m[5].title = "Sequence";
+	m[5].items = QStringList{ "Off", "On" };
+	m[5].sel = u->s.seq ? 1 : 0;
+	m[5].press = [this] { ui_seq_set(u, !u->s.seq, u->s.seq_count); };
+	if (u->s.seq) {
+		m[3].action = "SELECT SEGMENT";
+		m[3].press = [this] { grp = G_SEGMENT; };
+		m[5].value = QString("%1 segments").arg(u->s.seq_count);
+		m[5].turn = [this](int d) { ui_seq_step(u, d); };
 	}
-	g.name = "TIMEBASE SETUP";
-	m[0].title = "sampling";
-	m[0].items = QStringList{ "Real Time" };
-	m[0].sel = 0;
-	m[1].title = "record";
-	m[1].value = QString("%1 pts").arg(rec);
-	m[2].title = "sample rate";
-	m[2].value = lcEng(1e9 / sample_ns, "S/s");
-	m[3].action = "CENTER TRIGGER";
-	m[3].press = [&s] { s.trig_pct = 50; };
-	m[5].title = "pre-trigger";
-	m[5].value = QString("%1 %").arg(s.trig_pct);
-	m[5].turn = [this](int d) { ui_knob(u, "DELAY", d); };
-	m[5].press = [&s] { s.trig_pct = 50; };
-	m[6].title = "time/div";
-	m[6].value = lcEng(ui_tdiv_s(u), "s");
-	m[6].turn = [this](int d) { ui_knob(u, "TIME/DIV", d); };
+	m[6].title = u->s.seq ? "Max segment" : "Record up to";
+	m[6].value = lcEng(ui_record(u), "samples");
+	m[6].turn = [this](int d) { ui_record_step(u, d); };
+	m[6].press = [this] {
+		ui_record_step(u, ui_records[u->s.rec] >= ui_record_max(u) ? -UI_RECORDS : 1);
+	};
+}
+
+// what the grid shows of a sequence, and so what the traces A-D work on
+void Scope::segmentMenus(LcGroup &g)
+{
+	LcMenu *m = g.slot;
+
+	g.name = "SEGMENTS";
+	m[5].title = "Selected";
+	m[5].items = QStringList{ "Segment", "All" };
+	m[5].sel = u->seq_view != 0 ? 0 : 1;
+	m[5].press = [this] {
+		ui_seq_show(u, u->seq_view != 0 ? 0 : segment);
+	};
+	if (u->seq_view != 0)
+		segment = u->seq_view;
+	m[6].title = "Segment";
+	m[6].value = QString::number(segment);
+	m[6].turn = [this](int d) {
+		ui_seq_show(u, std::max(1, segment + d));
+		segment = std::max(1, u->seq_view);
+	};
+}
+
+void Scope::specialMenus(LcGroup &g)
+{
+	static const double t[] = { 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000 };
+	LcMenu *m = g.slot;
+
+	g.name = "SPECIAL MODES";
+	m[6].title = "AUTO sequence";
+	m[6].value = "ends after\n" + lcEng(u->s.seq_auto_s, "s");
+	m[6].turn = [this](int d) {
+		int i = 0;
+
+		while (i < int(std::size(t)) - 1 && t[i] < u->s.seq_auto_s * 0.999)
+			i++;
+		u->s.seq_auto_s = t[std::clamp(i + d, 0, int(std::size(t)) - 1)];
+		ui_changed(u, UI_CHG_TIMEBASE, 0);
+	};
 }
 
 void Scope::displayMenus(LcGroup &g)
@@ -910,7 +1108,8 @@ void Scope::utilMenus(LcGroup &g)
 			off = OFF_COUNT;
 			offClock.start();
 			qInfo("power off: counting down");
-		}) : i == 5 ? std::function<void()>([this] { grp = G_CALBNC; }) :
+		}) : i == 4 ? std::function<void()>([this] { grp = G_SPECIAL; }) :
+		    i == 5 ? std::function<void()>([this] { grp = G_CALBNC; }) :
 		    std::function<void()>([this, i] { notice(QString(names[i]) + ": not available yet"); });
 	}
 }
@@ -1141,7 +1340,7 @@ bool Scope::demodRequest(struct wave_req *req)
 	if (p != dmPeriod || n != dmPoints) {
 		dmPeriod = p;
 		dmPoints = n;
-		sendTimebase(p * 1e9, n);
+		sendTimebase(p * 1e9, n, false);
 	}
 	wave_req_init(req);
 	req->flags = WAVE_REQ_FORCE;
@@ -1198,6 +1397,7 @@ void Scope::key(const QString &name)
 	const QByteArray n = name.toLatin1();
 	static const QStringList core = {
 		"TRACE 1", "TRACE 2", "TRACE 3", "TRACE 4", "AUTO", "NORM", "SNGL", "STOP", "FIND", "ZERO", "VAR",
+		"ZERO DELAY",
 	};
 
 	msg.clear();
@@ -1229,17 +1429,23 @@ void Scope::key(const QString &name)
 		grp = G_MATH;
 	} else if (name == "UTILITIES") {
 		grp = G_UTIL;
+	} else if (name == "CURSORS/MEASURE") {
+		grp = G_MEAS;
 	} else if (name.startsWith("ZOOM TRACE ") || name == "SELECT A B C D" || name == "RESET" ||
 	    name == "CLEAR SWEEP") {
 		traceKey(name);
 	} else if (name == "RETURN") {	// one level up
-		grp = grp == G_REDEFINE || grp == G_DEMOD ? G_MATH : grp == G_CALBNC ? G_UTIL : G_NONE;
+		grp = grp == G_REDEFINE || grp == G_DEMOD ? G_MATH : grp == G_CALBNC || grp == G_SPECIAL ? G_UTIL :
+		    grp == G_SEGMENT ? G_TIMEBASE :
+		    grp == G_MEASCHG ? G_MEAS : grp == G_MEASSET ? G_MEASCHG : G_NONE;
 	} else if (core.contains(name)) {
 		ui_key(u, n.constData());
 	} else {
 		notice(name + ": not available yet");
 	}
 	takeCoreNotice();
+	if (u->s.trig_mode == UI_TRIG_STOP)	// no new frame will come: the zooms may have moved
+		measure(false);
 	emit changed();
 }
 
@@ -1266,6 +1472,8 @@ void Scope::knob(const QString &name, int delta)
 		notice(name + ": not available yet");
 	}
 	takeCoreNotice();
+	if (u->s.trig_mode == UI_TRIG_STOP)	// no new frame will come: the zooms may have moved
+		measure(false);
 	emit changed();
 }
 

@@ -14,6 +14,18 @@
  * at the spacing a frame of req.points would have. It waits up to timeout_ms for one. WAVE_ST_ROLL_START: the
  * acquisition started again (first request, new time base or points), the earlier points are not continued.
  *
+ * Sequence (WAVE_REQ_SEQ, the LC584): segments with a trigger each, their number set by the adapter's seq584 command;
+ * points and trig_pct are a segment's. roll_pos 0 starts one, or goes on with it, and answers within timeout_ms: with
+ * WAVE_ST_TIMEOUT while it runs (hdr.seg_done), else with all segments; the next such request starts a new one. With
+ * WAVE_REQ_AUTO a sequence also ends when no trigger comes for seq584's time; WAVE_REQ_FORCE ends it now. A finished
+ * sequence stays until something else is acquired or set: roll_pos k gives its segment k (from 1) as a frame like any
+ * other, WAVE_SEQ_ALL all of them again. WAVE_ST_RETRY: there is none (any more).
+ * All segments: one after the other in equal shares of roll_first points, of which the first hdr.points are there; with
+ * less than 16 for each, pairs of a segment's (or several segments') minimum and maximum.
+ *
+ * RIS (the LC584 after tb584 ... ris): a frame is put together from many triggers. Until it is complete an answer has
+ * WAVE_ST_TIMEOUT, and the next request goes on with it; with WAVE_REQ_AUTO it comes after timeout_ms as far as it is.
+ *
  * Long records (the LC584; the demodulator, docs/23): a request for one channel may ask for up to
  * WAVE_POINTS_LONG points, so a record at the full rate (points = the record, decim 1) comes in one frame.
  */
@@ -35,6 +47,8 @@
 #define WAVE_REQ_AUTO		0x0001u	/* no trigger within timeout_ms: an untriggered frame (else WAVE_ST_TIMEOUT) */
 #define WAVE_REQ_FORCE		0x0002u	/* untriggered frame at once */
 #define WAVE_REQ_ROLL		0x0004u	/* the points that came in since roll_pos (see above) */
+#define WAVE_REQ_SEQ		0x0008u	/* sequence (see above) */
+#define WAVE_SEQ_ALL		0xffffu	/* its roll_pos: all segments of the finished one */
 
 struct wave_req {
 	uint32_t magic;			/* WAVE_REQ_MAGIC */
@@ -44,7 +58,8 @@ struct wave_req {
 	uint16_t points;		/* points per channel, 16..wave_points_max(); 0 = WAVE_POINTS_DEFAULT */
 	uint8_t ch_mask;		/* bit 0 = ch1 */
 	uint8_t trig_pct;		/* trigger position in the record, percent from the start; 0 = 50 */
-	uint16_t roll_pos;		/* roll: the low 16 bits of the next point wanted (hdr.roll_first + hdr.points) */
+	uint16_t roll_pos;		/* roll: the low 16 bits of the next point wanted (hdr.roll_first + hdr.points);
+					   sequence: the segment */
 };
 
 /* wave_hdr.status */
@@ -55,6 +70,8 @@ struct wave_req {
 #define WAVE_ST_RETRY		0x0010u	/* no data: another acquisition, or a new record or time base, came in between */
 #define WAVE_ST_ROLL		0x0020u	/* roll: the new points, the first at roll_first */
 #define WAVE_ST_ROLL_START	0x0040u	/* roll: started again, nothing before these points continues */
+#define WAVE_ST_SEQ		0x0080u	/* sequence: seg_done, seg and seg_time are valid */
+#define WAVE_ST_RIS		0x0100u	/* RIS: seg_done of seg sets of points are there, roll_first triggers so far */
 
 /* wave_ch.coupling */
 enum { WAVE_CPL_DC1M, WAVE_CPL_AC1M, WAVE_CPL_GND, WAVE_CPL_DC50 };
@@ -86,12 +103,15 @@ struct wave_hdr {
 	uint8_t trig_slope;		/* 0 rising, 1 falling */
 	uint32_t decim;			/* record samples per point */
 	uint32_t rec_points;		/* record length */
-	uint32_t roll_first;		/* roll: the number of the first point, counted on the adapter */
+	uint32_t roll_first;		/* roll: the number of the first point, counted on the adapter; sequence, all
+					   segments: the points when every segment is there */
 	double sample_ns;		/* record sample period */
 	float trig_pos;			/* trigger, in points from the first point (fractional; may be outside) */
 	float trig_level_div;		/* trigger level, divisions on the source's trace (NaN unknown) */
 	uint64_t time_us;		/* adapter uptime at the end of the acquisition */
-	uint32_t reserved1[2];
+	uint16_t seg_done;		/* sequence: segments complete, */
+	uint16_t seg;			/* the one in this frame, from 1 (0 = all), */
+	float seg_time;			/* and its trigger, seconds after the first segment's (0 for all) */
 	struct wave_ch ch[4];
 };
 

@@ -1,12 +1,20 @@
 /*
  * AM335x GPIO banks, direct register access (TRM 25.4).
  */
+#include <errno.h>
+
+#include <rtems.h>
+#include <rtems/irq-extension.h>
+
 #include "am335x.h"
 #include "gpio.h"
 
+#define GPIO_IRQSTATUS_1	0x030	/* the bank's second interrupt line: libbsd may take the first */
+#define GPIO_IRQSTATUS_SET_1	0x038
 #define GPIO_CTRL		0x130
 #define GPIO_OE			0x134	/* 1 = input */
 #define GPIO_DATAIN		0x138
+#define GPIO_FALLINGDETECT	0x14c
 #define GPIO_CLEARDATAOUT	0x190
 #define GPIO_SETDATAOUT		0x194
 
@@ -52,4 +60,39 @@ void gpio_input(unsigned pin)
 bool gpio_get(unsigned pin)
 {
 	return (amx_read(bank_base[pin / 32] + GPIO_DATAIN) >> (pin % 32)) & 1;
+}
+
+#define GPIOINT0B		97	/* TRM 6.3 */
+
+static struct {
+	uint32_t bit;
+	void (*fn)(void *arg);
+	void *arg;
+} fall;
+
+static void fall_isr(void *arg)
+{
+	(void)arg;
+	amx_write(bank_base[0] + GPIO_IRQSTATUS_1, fall.bit);
+	fall.fn(fall.arg);
+}
+
+int gpio_on_fall(unsigned pin, void (*fn)(void *arg), void *arg)
+{
+	const uintptr_t b = bank_base[0];
+
+	if (pin >= 32 || fall.fn != NULL)
+		return -EIO;
+	fall.bit = 1u << pin;
+	fall.fn = fn;
+	fall.arg = arg;
+	if (rtems_interrupt_handler_install(GPIOINT0B, "GPIO0B", RTEMS_INTERRUPT_UNIQUE, fall_isr, NULL) !=
+	    RTEMS_SUCCESSFUL) {
+		fall.fn = NULL;
+		return -EIO;
+	}
+	amx_write(b + GPIO_FALLINGDETECT, amx_read(b + GPIO_FALLINGDETECT) | fall.bit);
+	amx_write(b + GPIO_IRQSTATUS_1, fall.bit);
+	amx_write(b + GPIO_IRQSTATUS_SET_1, fall.bit);
+	return 0;
 }

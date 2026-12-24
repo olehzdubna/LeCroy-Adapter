@@ -148,6 +148,7 @@ typedef void (*model_log_fn)(void *arg, const char *fmt, ...);
 #define   MAM_SR_ROLL		0x10
 #define   MAM_SR_ROLL_FLAG	0x20
 #define   MAM_ST_BLOCK		0x80	/* roll: a block waits */
+#define   MAM_ST_256K		0x08	/* the 256K part, else 32K */
 #define   MAM_ST_ACTIVE		0x40	/* the letter recording now */
 /* MNX427 min/max and format chips, one per channel (A = bit 15); several address bits = write to several */
 #define LC584_MNX(ch)		(0x23480000u | (0x8000u >> (ch)))
@@ -167,8 +168,11 @@ typedef void (*model_log_fn)(void *arg, const char *fmt, ...);
 #define   MCG_CS		0x01
 #define     MCG_CS_ENMTB	0x08u	/* the MTB411's divider in the clock path, with MCG_FD_MTB */
 #define     MCG_CS_ENPHDET	0x04u
+#define     MCG_CS_ENPP(c)	((uint8_t)((c) << 4))	/* interleave: 0 none, 1 two phases, 2 four */
+#define     MCG_CS_ENPP_MASK	0x30u
 #define   MCG_FD		0x02	/* divider code; 0xEE goes first whenever it is written */
 #define     MCG_FD_FIRST	0xeeu
+#define     MCG_FD_1		0x01u	/* undivided: never with ENPP 0, a digitizer takes 2 GS/s at most */
 #define     MCG_FD_20		0x30u	/* base period x 20 */
 #define     MCG_FD_40		0x72u	/* base period x 40 */
 #define     MCG_FD_MTB		0x7du	/* base period x 100 x (the MTB411's FD + 1) */
@@ -189,6 +193,8 @@ typedef void (*model_log_fn)(void *arg, const char *fmt, ...);
 #define   LMTB_PO		0x10	/* 4 bytes: blocks after the trigger, - 2 */
 #define   LMTB_RT		0x14	/* R, 4 bytes: trigger time in 16 ns steps */
 #define   LMTB_CTS		0x18
+#define   LMTB_TSH		0x1a	/* R, 2 and 4 bytes: the block clock's count at the trigger, from LMTB_CTS on (docs/12 §11.25) */
+#define   LMTB_TSL		0x1c
 #define   LMTB_T1		0x20
 #define   LMTB_T2		0x24
 #define   LMTB_FD		0x28
@@ -210,6 +216,7 @@ typedef void (*model_log_fn)(void *arg, const char *fmt, ...);
 #define   LMST_TRIGCASC		0x0f
 #define   LMST_SYNC		0x17
 #define   LMST_MCLR		0x1f	/* 0xff after a new program */
+#define LC584_IIC_EEPROM	0x23410600u	/* PCD8584, bus 6: the board's 24LC16, devices 0x50..0x57 */
 /* bit-serial devices (docs/chips/lc584/strap_status_165.md, hsy425_inputsel.md) */
 #define LC584_SER_SDROV		0x34404000u	/* R, 16 bits: overloads in the high byte; the low byte is no status */
 #define LC584_SER_HSY		0x34416000u	/* W, 32 bits: HSY switchyard paths */
@@ -220,7 +227,7 @@ typedef void (*model_log_fn)(void *arg, const char *fmt, ...);
  * Front ends, digitizer trims and the calibration source, all write only (docs/chips/lc584/front_end.md,
  * precision_dac.md, ham435_digitizer.md, ad9850.md; BBB 2026-12-13). A digitizer and its trims are numbered as the
  * record channel they fill. Front-end frame k is the BNC of channel k + 1. With HSY_4CH it feeds, with its two DAC
- * outputs, record channel LC584_FE_REC(k); other path words give other records (hsy425_inputsel.md 2.5).
+ * outputs, record channel LC584_FE_REC(k); other path words give other records (hsy425_inputsel.md 2.5): lc584_use().
  */
 #define LC584_FE_REC(k)		((k) == 1 ? 2 : (k) == 2 ? 1 : (k))
 /* digitizer gain and offset trims: eight 10-bit codes, gain then offset of ADC a, d, b, c */
@@ -233,6 +240,7 @@ typedef void (*model_log_fn)(void *arg, const char *fmt, ...);
 /* front-end frame: out3..0, ctrl19..0 (the 9614-3's 24 bits) */
 #define LC584_SER_TRFE(k)	(0x34410000u + 0x1000u * (k))
 #define   LFE_OUT(k)		((k) & 1 ? 0x400000u : 0x100000u)	/* the output HSY_4CH takes from frame k */
+#define   LFE_OUTS		0x500000u	/* both of them */
 #define   LFE_TRIG		0x200000u	/* out1, the trigger pick-off: lc584_fe_set() adds it to the source */
 #define   LFE_GAIN_X2		0x040000u	/* ctrl19:18: x1 = 00, x2 = 01, x5 = 10 */
 #define   LFE_GAIN_X5		0x080000u
@@ -262,6 +270,7 @@ typedef void (*model_log_fn)(void *arg, const char *fmt, ...);
 #define   LDAC_OFFSET(k)	(2u + 4u * ((k) & 1))
 #define   LDAC_TRIG(k)		(3u + 4u * ((k) & 1))	/* trigger threshold; on DAC E the external input's */
 #define   LDAC_VALI(k)		(4u + 4u * ((k) & 1))	/* validate threshold */
+#define   LDAC_E_MST(u)		(5u + (u))	/* the delay line of MST429 unit u (LMST_UNIT) */
 #define   LDAC_E_CALBNC		1u		/* CAL BNC amplitude: lc584_calbnc() */
 #define   LCB_CODE_ZERO		8191.8		/* its 0 V, from the line through 50 mV .. 1 V (docs/12 §11.14) */
 #define   LDAC_CODE_MAX		0x3fffu
@@ -345,6 +354,11 @@ int m93xx_mem_size_9370(struct bus *bus, int ch, uint32_t max_points, uint32_t *
  */
 int m93xx_wdadc_scan(struct bus *bus, uint8_t val[8]);
 
+/* The same for the PCD8584 whose S0 is at s0, the bus in address bits 8..10 (the LC584's: LC584_IIC_EEPROM) */
+int pcd8584_init(struct bus *bus, uint32_t s0);
+int pcd8584_read(struct bus *bus, uint32_t s0, uint8_t dev, uint8_t off, uint8_t *buf, unsigned n);
+int pcd8584_read_stop(struct bus *bus, uint32_t s0, uint8_t dev, uint8_t off, uint8_t *buf, unsigned n,
+    void (*delay_us)(unsigned), uint8_t *step, uint8_t *s1);
 /* PCD8584: 6.7.0/8.2.2 init (own address 0x55, 8 MHz, 90 kHz SCL); -ENODEV if S0 does not read back */
 int m93xx_iic_init(struct bus *bus);
 
@@ -846,7 +860,10 @@ int lc584_buf_read(struct bus *bus, int ch, uint32_t first, uint16_t *buf, size_
  */
 #define LC584_SAMPLE_PS		10000u		/* the sample period after lc584_init: 100 MS/s */
 #define LC584_ACQ_MIN		64u
-#define LC584_ACQ_MAX		100000u		/* the record stays on MAM chip a, whatever the MAM size */
+#define LC584_MAM_CHIP		0x4000u		/* blocks of 64 samples of a channel on one chip letter, 256K parts */
+#define LC584_ACQ_MAX		2096832u	/* chips a and b, less the ring's margin of 5 blocks; the buffer has 2 M words */
+#define LC584_ACQ_MAX_32K	130752u		/* 32K parts, or the type not known: chip a alone (lc584_acq_max()) */
+#define LC584_POST_MAX		9000000000ll	/* samples from the trigger to the record: 10000 div of a full record */
 #define LC584_ACQ_WAIT_MS	30u		/* arm to forced stop, as 9.3.0's AUTO time-out; + the record time */
 #define LC584_COUNTS_PER_DIV	32		/* the gain calibration's scale: 8 divisions, 256 codes */
 #define LC584_RANGES		(M93_RANGE_MAX - M93_RANGE_MIN + 1)
@@ -881,6 +898,18 @@ struct lc584_var {
 /* couplings of a trigger comparator, as its control word takes them */
 enum lc584_tcpl { LTC_LFREJ = 0, LTC_AC = 1, LTC_DC = 2, LTC_HFREJ = 8 };
 
+/* interleave sets: digitizers at up to 1 GS/s with one input each have the trims alone */
+enum lc584_ilv_set {
+	LC584_ILV_4F,		/* four inputs, 2 GS/s */
+	LC584_ILV_2,		/* two inputs, up to 2 GS/s */
+	LC584_ILV_2F,		/* two inputs, 4 GS/s */
+	LC584_ILV_1,		/* one input, up to 2 GS/s */
+	LC584_ILV_1F,		/* one input, 4 GS/s */
+	LC584_ILV_1FF,		/* one input, 8 GS/s */
+	LC584_ILVS
+};
+extern const char *const lc584_ilv_names[LC584_ILVS];	/* "4f", "2", "2f", "1", "1f", "1ff" */
+
 struct lc584_regs {
 	bool mtb_a;		/* MTB411A */
 	bool s2edge;		/* MCG426 base period 250 ps */
@@ -894,12 +923,22 @@ struct lc584_regs {
 		uint32_t hz;
 		uint16_t mv;
 	} calbnc;
-	/* the armed acquisition, in MAM blocks except n and delay */
+	/*
+	 * Channel use (lc584_use): the inputs acquired, bit 0 = BNC 1; all four, two, or one. comb = 1, 2 or 4 digitizers
+	 * an input, which take its samples in turn.
+	 */
+	uint8_t inputs, comb;
+	bool over8;		/* 8 GS/s: divider 1 with ENPP 1, digitizers 3 and 4 half a clock late */
+	bool trims_known;	/* the digitizers have the trims of trims_set and trims_ref */
+	uint8_t trims_set, trims_in;
+	/* the armed acquisition, in MAM blocks except n and delay: those in samples of a digitizer */
 	unsigned gen;		/* counts what makes a waiting acquisition useless: arms, rate, front end, trigger */
 	uint32_t n;		/* samples per channel */
-	uint32_t delay;		/* samples from the start of the record to the trigger point */
-	uint16_t seglen;	/* ring the MAMs record into */
-	uint16_t pre, post;
+	int64_t delay;		/* samples from the start of the record to the trigger point; < 0: it comes before */
+	uint16_t seglen;	/* ring the MAMs record into, */
+	uint16_t base;		/* its first block: 0, or the sequence's segment (lc584_seq_select) */
+	uint16_t pre;
+	uint32_t post;
 	/* time base: the divider n of the sample period T0 x n (lc584_rate_set); 0 = LC584_SAMPLE_PS */
 	uint32_t div_n;
 	/* by front-end frame (= BNC - 1), as lc584_vert_set() left them; range 0 = not set */
@@ -914,6 +953,19 @@ struct lc584_regs {
 		bool valid;
 	} trim[4];
 	struct lc584_var var[4];
+	/*
+	 * What the trims need besides in each interleave set (lc584_trims_apply), by digitizer and ADC a..d: gain and
+	 * offset steps to add, which bring every ADC to digitizer 1's level, and the delay codes. ref_*: the level of a
+	 * digitizer with its own trims against digitizer 1's, in steps: an input that is on several digitizers keeps the
+	 * level of the one its V/div table was made with.
+	 */
+	struct lc584_ilv {
+		int16_t gain[4][4], offset[4][4];
+		uint8_t delay[4][4];
+	} ilv[LC584_ILVS];
+	int16_t ref_gain[4], ref_offset[4];
+	/* by front end: the trigger level that acts is scale x the level set + centre, divisions; scale 0 = not measured */
+	struct lc584_level { float scale, centre; } level[4];
 	/* by front-end frame: the V/div set (lc584_vert_set, lc584_vert_var), 0 = not set */
 	float vdiv[4];
 	struct lc584_trig {		/* the hardware trigger as lc584_trig_set() left it */
@@ -923,6 +975,15 @@ struct lc584_regs {
 		uint8_t cpl;		/* enum lc584_tcpl */
 		uint16_t code;		/* threshold DAC */
 	} trig;
+	struct lc584_smart {		/* lc584_smart_set(): what the MST429 asks of the pulse or period */
+		uint8_t type;		/* LSM_* */
+		uint8_t test;		/* enum lc584_limit */
+		uint64_t ps[2];		/* the limit, or the lower and the upper one */
+	} smart;
+	uint16_t second;		/* LSM_RUNT, LSM_SLEW: the validate threshold's DAC code */
+	bool std_valid;
+	/* lc584_std_parse(): the delay lines of units trig, qual3; for widths, intervals; up to 10, 100 ns: code and s */
+	struct { uint16_t code; float s; } std[2][2][2][6];
 	int32_t trig_skew_ps;		/* comparator path less sample path: added to the trigger position */
 };
 
@@ -937,6 +998,7 @@ struct lc584_acq_info {
 	uint16_t it;		/* LMTB_IT */
 	uint32_t rt;		/* LMTB_RT */
 	uint8_t mrt;		/* MCG_RT */
+	uint64_t ts;		/* LMTB_TSH, LMTB_TSL */
 	double pos;		/* lc584_acq_transfer(): the trigger, in samples from the start of the record */
 };
 
@@ -1000,6 +1062,20 @@ int lc584_cal(struct bus *bus, struct lc584_regs *r, uint32_t hz, m93xx_delay_fn
  * none. lc584_period_ps() is the period that will be used.
  */
 int lc584_rate_set(struct lc584_regs *r, uint32_t n);
+/*
+ * The sample period of an input, exactly: the ones above; with two or four digitizers an input also 250 ps, with four
+ * 125 ps (S2EDGE only). -EINVAL if there is none.
+ */
+int lc584_period_set(struct lc584_regs *r, uint64_t ps);
+/*
+ * Channel use (docs/12 §11.9, §11.10, §11.12): the inputs to acquire, bit 0 = BNC 1: 0xf, any two or any one. With two
+ * inputs each has two digitizers and their memories, with one it has all four. The path word, digitizerInSel and the
+ * front-end outputs; the interleave clock follows at the next arm. The V/div settings and the trigger pick-off stay, so
+ * an input left out still triggers. A rate that is too fast for the digitizers now becomes 2 GS/s. 0, -EINVAL, -EIO.
+ */
+int lc584_use(struct bus *bus, struct lc584_regs *r, unsigned inputs, m93xx_delay_fn delay, void *darg);
+/* the record channels of input k in the order they sample, rec[0] first; how many, 0 when it is not acquired */
+unsigned lc584_in_recs(const struct lc584_regs *r, int k, uint8_t rec[4]);
 uint32_t lc584_rate_best(const struct lc584_regs *r, uint64_t ps, uint64_t max_ps);
 uint64_t lc584_period_ps(const struct lc584_regs *r);
 
@@ -1035,38 +1111,136 @@ int lc584_var_add(struct lc584_regs *r, int k, int step, unsigned code, double s
  * r->vcal and r->trim as a file image: "L584", version, size, the arrays, a 32-bit sum (as m93xx_cal_pack()).
  * Unpack also takes version 1 (the table alone, every trim invalid).
  */
-#define LC584_CAL_VERSION	3		/* 1: the table; 2: and the trims; 3: and VAR */
+#define LC584_CAL_VERSION	5	/* 1: the table; 2: and the trims; 3: VAR; 4: the interleave sets; 5: the trigger levels */
 int lc584_cal_pack(const struct lc584_regs *r, uint8_t *buf, unsigned len);
 int lc584_cal_unpack(struct lc584_regs *r, const uint8_t *buf, unsigned len);
-/* the valid r->trim entries to their digitizers (lc584_init leaves the trims mid-scale). 0 or -EINVAL. */
-int lc584_trims_apply(struct bus *bus, const struct lc584_regs *r);
+/*
+ * Trims and delays of the 16 ADCs for the present channel use and rate: r->trim (mid-scale where it is not valid) with
+ * the interleave set. The arm does it when the set changed; after a change of r->trim or r->ilv clear r->trims_known.
+ * 0 or -EINVAL (a trim out of range; the others are written).
+ */
+int lc584_trims_apply(struct bus *bus, struct lc584_regs *r);
+/* the interleave sets as measured on 2026-12-13 (docs/12 §11.12): the delays; no gain or offset steps */
+void lc584_ilv_default(struct lc584_regs *r);
 
-/* Time base, MAM ring and start for n samples per channel (LC584_ACQ_MIN..MAX). 0, -EINVAL or -EIO. */
+/*
+ * The longest record of this instrument's memory, up to LC584_ACQ_MAX (measured to 2040000 samples). A ring of
+ * more than LC584_MAM_CHIP blocks runs through chip a, then chip b, as 9.3.0 chains them (mam424_hmm436.md §5.1).
+ */
+uint32_t lc584_acq_max(const struct lc584_regs *r);	/* per input: twice or four times that with lc584_use() */
+/* Time base, MAM ring and start for n samples per channel (LC584_ACQ_MIN..lc584_acq_max()). 0, -EINVAL or -EIO. */
 int lc584_acq_arm(struct bus *bus, struct lc584_regs *r, uint32_t n);
 /*
  * The hardware edge trigger (docs/12 §11.23). lc584_trig_set(): the source's pick-off, the comparators, both
  * threshold DACs and the MST429's edge program; src is the front end 0..3, code the threshold (lc584_trig_code()).
  * lc584_trig_off() disconnects every source. Either way an acquisition still waits for lc584_acq_stop() or its
  * trigger. 0, -EINVAL or -EIO.
- * lc584_acq_arm_trig() arms with the trigger point `delay` samples (0..n) into the record. Then poll
- * lc584_acq_poll(): lc584_acq_ended() is true of its status when the record is complete. After that
+ * lc584_acq_arm_trig() arms with the trigger point `delay` samples (up to n) into the record, or -delay samples (up
+ * to LC584_POST_MAX) before its start: the post-trigger delay; ai->pos is negative then. Then poll
+ * lc584_acq_poll() until lc584_acq_complete(). After that
  * lc584_acq_take() reads the trigger time and lc584_acq_transfer() the record, with ai->pos. An acquisition that
  * did not trigger ends with lc584_acq_stop() instead, once the ring had the time to fill.
  */
 #define LC584_IT_PS		10u		/* the interpolator covers about 190 steps of a 2 ns period */
 #define LC584_TRIG_SKEW_PS	(-13400)	/* measured on all four channels, within 0.45 ns (docs/12 §11.23) */
+#define LC584_SLEW_SKEW_PS	(-2000)		/* LSM_SLEW's path, added to it; 9.3.0 has the same 2 ns (§11.32) */
 #define LC584_TRIG_CODE_ZERO	8192.0f		/* 9.3.0's nominal threshold: the centre of the screen, */
 #define LC584_TRIG_CODE_DIV	1000.0f		/* and codes a division */
-uint16_t lc584_trig_code(float level_div);
+/*
+ * The SMART triggers on a pulse's width or on the time between two like edges, as 9.3.0 programs the MST429 and the
+ * MTB411's timers (docs/12 §11.27). lt, gt: "not longer than", "not shorter than", ps; 0 = off. Both: inside the
+ * range if gt < lt, outside it (shorter than lt or longer than gt) otherwise. Neither: a plain edge. The trigger is at
+ * the end of the pulse or period; `falling` of lc584_trig_set() then picks negative pulses, falling edges.
+ * LSM_RUNT triggers at the end of a pulse that crosses the first level and comes back without having crossed the second
+ * one, r->second (lc584_second_code()): the lower and the upper level for positive pulses, the upper and the lower one
+ * for negative. The limits are for its width and may both be 0.
+ * LSM_SLEW triggers when an edge that crossed r->second crosses the trigger level: the time ends at the trigger
+ * comparator [measured 2026-12-24], so the levels are the other way round than for a runt. The limits are for the time
+ * between the two and may both be 0. lc584_two_levels() puts the levels where they belong.
+ * LSM_DROPOUT triggers gt after an edge that no other one has followed; it takes no lt.
+ * Takes effect with the next lc584_trig_set(). -EINVAL: a limit out of range; -ENOENT: one below 100 ns, which the
+ * delay lines measure, without their curves.
+ * lc584_ee_read() reads the board's EEPROM (about 0.2 s), lc584_std_parse() takes the delay lines' factory curves from
+ * it; without them the lines are left in the middle, and the limits from 100 ns on are off by some ns.
+ */
+enum { LSM_EDGE, LSM_WIDTH, LSM_INTERVAL, LSM_DROPOUT, LSM_RUNT, LSM_SLEW };
+enum lc584_limit { LSL_GT, LSL_LT, LSL_IN, LSL_OUT, LSL_NONE };
+#define LC584_SMART_MIN_PS	2000ull			/* 2 ns, widths 600 ps, as the manual has them */
+#define LC584_WIDTH_MIN_PS	600ull
+#define LC584_LINE_PS	100000ull		/* below it the delay lines measure, from it on the timers */
+#define LC584_SMART_MAX_PS	20000000000000ull	/* 20 s */
+int lc584_smart_set(struct lc584_regs *r, int type, uint64_t lt, uint64_t gt);
+#define LC584_EE_SIZE	2048u
+int lc584_ee_read(struct bus *bus, uint8_t ee[LC584_EE_SIZE], void (*delay_us)(unsigned), model_log_fn log, void *arg);
+int lc584_std_parse(struct lc584_regs *r, const uint8_t ee[LC584_EE_SIZE], model_log_fn log, void *arg);
+/* a limit as the MST429's time register and the MTB411's timer hold it; the timer is 0 below 100 ns */
+uint8_t lc584_smart_time(uint64_t ps, uint32_t *timer);
+/* the threshold for a level of front end src: 9.3.0's nominal line, corrected by r->level (docs/12 §11.30) */
+uint16_t lc584_trig_code(const struct lc584_regs *r, int src, float level_div);
+/* the trigger's code for a lower and an upper level by r->smart's type and the slope; sets r->second */
+uint16_t lc584_two_levels(struct lc584_regs *r, int src, bool falling, float lower_div, float upper_div);
+/* lc584_trig_code() for the validate comparator: the scale is the input's, its centre is not measured */
+uint16_t lc584_second_code(const struct lc584_regs *r, int src, float level_div);
+/* r->level[src]; scale 1, centre 0 is the nominal line. -EINVAL: scale not 0.8 .. 1.25 or centre over a division */
+int lc584_level_set(struct lc584_regs *r, int src, float scale, float centre);
 int lc584_trig_set(struct bus *bus, struct lc584_regs *r, int src, bool falling, int cpl, uint16_t code,
     m93xx_delay_fn delay, void *darg);
 int lc584_trig_off(struct bus *bus, struct lc584_regs *r, m93xx_delay_fn delay, void *darg);
-int lc584_acq_arm_trig(struct bus *bus, struct lc584_regs *r, uint32_t n, uint32_t delay);
+int lc584_acq_arm_trig(struct bus *bus, struct lc584_regs *r, uint32_t n, int64_t delay);
+/*
+ * Sequence (docs/04 §4.5): `count` records, each with a trigger of its own, in rings one after the other in the MAM424s.
+ * No ring goes over the end of a chip. lc584_seq_max: the longest record of an input (lc584_acq_arm_trig's n) that
+ * leaves room for count of them, 0 = none. lc584_seq_arm starts segment 0. Once it has ended (lc584_acq_poll)
+ * lc584_seq_next takes its result and starts segment k + 1, unless k is the last: as few bus cycles as possible, since
+ * a trigger in between is lost. Afterwards lc584_seq_select points lc584_acq_transfer at segment k, with the ai of its
+ * lc584_seq_next, as often as wanted until the next arm.
+ */
+#define LC584_SEQ_MAX		5460	/* segments: 6 blocks each on both chips (9.3.0 on the LC584AL: 6000) */
+uint32_t lc584_seq_max(const struct lc584_regs *r, unsigned count);
+int lc584_seq_arm(struct bus *bus, struct lc584_regs *r, uint32_t n, int64_t delay, unsigned count);
+int lc584_seq_next(struct bus *bus, struct lc584_regs *r, unsigned k, unsigned count, struct lc584_acq_info *ai);
+void lc584_seq_select(struct lc584_regs *r, unsigned k);
 int lc584_acq_poll(struct bus *bus, uint8_t *st);
 static inline bool lc584_acq_ended(uint8_t st)
 {
 	return (st & (LMTB_ST_END | LMTB_ST_BUSY)) == LMTB_ST_END;
 }
+/*
+ * The record is complete, by the status, _ITMB (low = true) and the times since the arm (ns) and since the status first
+ * showed the end (*end_ns, the caller's, 0 at the arm; kept in the units of ns). The status alone is wrong at both ends
+ * when a block is long (docs/12 §11.25): just after an arm it can still be the last record's, and it shows the end up
+ * to a block before the last one is in, when the stop block reads one too low. _ITMB falls at the end itself; without
+ * it two more blocks do.
+ */
+bool lc584_acq_complete(const struct lc584_regs *r, uint8_t st, bool itmb, uint64_t ns, uint64_t *end_ns);
+/*
+ * RIS (random interleaved sampling, docs/12 §11.26): a repetitive signal at up to LC584_RIS_BINS times the 2 GS/s, from
+ * many triggered records. The trigger falls anywhere between two samples, and a record gives the points of the fine grid
+ * its samples come next to: its class. The grid is relative to the trigger, bins steps to a sample period: point j lies
+ * at q0 + j x decim steps (q0 < 0: before the trigger).
+ *   lc584_ris_init    the classes this grid needs
+ *   lc584_ris_rec     the record to arm (lc584_seq_arm): its length, and *delay
+ *   lc584_ris_class   the class of a record whose trigger lies at pos (lc584_trig_pos), and the distance of its samples
+ *                     from the grid, in steps (0 .. 0.5)
+ *   lc584_ris_points  the points it gives: point *j, *j + *jstep .. from sample *i, *i + *istep .. of the record;
+ *                     returns how many, 0 when the grid does not need the class
+ */
+#define LC584_RIS_BINS	25u
+struct lc584_ris {
+	unsigned bins, points, decim;
+	int64_t q0;
+	unsigned need, have;		/* classes */
+	float err[LC584_RIS_BINS];	/* by class: the distance of what is there; 1 = nothing yet, < 0 = not needed */
+};
+int lc584_ris_init(struct lc584_ris *q, unsigned bins, unsigned points, unsigned decim, int64_t q0);
+uint32_t lc584_ris_rec(const struct lc584_ris *q, int64_t *delay);
+unsigned lc584_ris_class(const struct lc584_ris *q, double pos, float *err);
+unsigned lc584_ris_points(const struct lc584_ris *q, double pos, unsigned *j, unsigned *jstep, uint32_t *i, unsigned *istep);
+/* the trigger's place in the record, in samples of an input, before or without lc584_acq_transfer(); < 0 or > n with a
+ * record that does not hold it */
+double lc584_trig_pos(const struct lc584_regs *r, const struct lc584_acq_info *ai);
+/* the trigger's time, ps on the scope's clock from the time stamp's clear (lc584_acq_arm_trig, lc584_seq_arm) on */
+int64_t lc584_trig_time(const struct lc584_regs *r, const struct lc584_acq_info *ai);
 int lc584_acq_take(struct bus *bus, struct lc584_regs *r, struct lc584_acq_info *ai);
 /* Stop the clock generator and read the stop block. 0, -EIO, or -ERANGE (stop block outside the ring). */
 int lc584_acq_stop(struct bus *bus, struct lc584_regs *r, struct lc584_acq_info *ai);
@@ -1098,6 +1272,9 @@ int lc584_acq(struct bus *bus, struct lc584_regs *r, uint32_t n, unsigned wait_m
  * address, which the instrument has not shown yet (lc584 rec compares the two). 0, -EINVAL or -EIO.
  */
 int lc584_rec_read(struct bus *bus, int ch, uint32_t first, int8_t *out, size_t points, unsigned decim, bool stride);
+/* the same of input k (BNC k + 1), whose samples lie in one, two or four records. -EINVAL if it is not acquired. */
+int lc584_in_read(struct bus *bus, const struct lc584_regs *r, int k, uint32_t first, int8_t *out, size_t points,
+    unsigned decim, bool stride);
 
 /*
  * Software trigger: the first edge through level (counts) at a sample index in [from, to) of s[0..to). A rising

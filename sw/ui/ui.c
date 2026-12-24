@@ -14,14 +14,21 @@ const char *const ui_range_names[UI_RANGES] = {
 };
 
 /* time/div, 1-2-5 */
-static const double tdivs[] = {
+static const double tdiv_tab[] = {
+	200e-12, 500e-12,		/* RIS */
 	1e-9, 2e-9, 5e-9, 10e-9,	/* from u->tdiv_min on */
 	20e-9, 50e-9, 100e-9, 200e-9, 500e-9, 1e-6, 2e-6, 5e-6, 10e-6, 20e-6, 50e-6, 100e-6, 200e-6, 500e-6,
 	1e-3, 2e-3, 5e-3, 10e-3, 20e-3, 50e-3, 100e-3, 200e-3, 500e-3, 1.0, 2.0, 5.0, 10.0,
 };
-#define TDIVS		(int)(sizeof(tdivs) / sizeof(tdivs[0]))
+const uint32_t ui_records[UI_RECORDS] = {
+	500, 1000, 2500, 5000, 10000, 25000, 50000, 100000, 250000, 500000, 1000000, 2000000,
+	4000000, 8000000,
+};
+#define TDIV_FIRST	(-UI_TDIV_RIS)		/* the index of 1 ns, struct ui_settings' 0 */
+#define TDIVS		((int)(sizeof(tdiv_tab) / sizeof(tdiv_tab[0])) - TDIV_FIRST)
 #define TDIV_20NS	4
 #define PTS_PER_DIV	100	/* points per division at the slower rates */
+#define FINE_POINTS	((WAVE_POINTS_MAX - 34) / 1.02)	/* on the 10 divisions, with u->fine */
 #define SAMPLE_MIN_NS	4.0	/* 937x: one channel per ADC (docs/19 §2.24); the default of sample_min_ns */
 #define REC_MARGIN	64	/* both sides: the trigger lands on a 16-sample block, 9 samples + 20 ns late */
 #define LEVEL_STEP	0.04f	/* one ADC count at 25 per division */
@@ -77,18 +84,102 @@ static void push_vert(struct ui *u, int ch)
 		u->host.vert(u->host.ctx, ch, &u->s.ch[ch]);
 }
 
+static bool seq_on(const struct ui *u)
+{
+	return u->seq_ok && u->s.seq;
+}
+
+static void push_trigger(struct ui *u);
+
+void ui_trig_type_set(struct ui *u, int type)
+{
+	if (!u->smart_ok || type < UI_TRIG_EDGE || type >= UI_TRIG_TYPES || type == u->s.trig_type)
+		return;
+	u->s.trig_type = type;
+	push_trigger(u);
+}
+
+void ui_limit_turn(struct ui *u, bool gt, int delta)
+{
+	struct ui_limits *q = ui_limits(u);
+	double *v, dec, n, min;
+
+	if (q == NULL || delta == 0)
+		return;
+	v = gt ? &q->gt_s : &q->lt_s;
+	dec = fmax(pow(10, floor(log10(*v) + 1e-9) - 2), 1e-11);	/* the third digit, 10 ps at least */
+	n = floor(*v / dec + 0.5) + (delta >= -1 && delta <= 1 ? delta : 10 * delta);
+	if (n < 100 && dec > 1.01e-11) {		/* below the decade its steps are smaller */
+		dec /= 10;
+		n = delta >= -1 ? 999 : 990;
+	}
+	min = u->s.trig_type == UI_TRIG_INTERVAL || u->s.trig_type == UI_TRIG_DROPOUT ? UI_LIMIT_MIN_S : UI_WIDTH_MIN_S;
+	*v = fmin(fmax(n * dec, min), UI_LIMIT_MAX_S);
+	if (gt ? q->gt_on : q->lt_on)
+		push_trigger(u);
+}
+
+bool ui_two_levels(const struct ui *u)
+{
+	return u->smart_ok && (u->s.trig_type == UI_TRIG_RUNT || u->s.trig_type == UI_TRIG_SLEW);
+}
+
+void ui_upper_turn(struct ui *u, int delta)
+{
+	u->s.trig_upper_div = clampf(u->s.trig_upper_div + LEVEL_STEP * (float)delta, u->s.trig_level_div + UI_RUNT_GAP, LEVEL_MAX);
+	push_trigger(u);
+}
+
+void ui_limit_press(struct ui *u, bool gt)
+{
+	struct ui_limits *q = ui_limits(u);
+
+	if (q == NULL || u->s.trig_type == UI_TRIG_DROPOUT)
+		return;
+	if (gt)
+		q->gt_on = !q->gt_on;
+	else
+		q->lt_on = !q->lt_on;
+	push_trigger(u);
+}
+
+/* RIS chosen, and a time/div for it */
+static bool ris_on(const struct ui *u)
+{
+	return u->ris_ok && u->s.ris && !u->s.seq && ui_tdiv_s(u) <= UI_RIS_MAX_S * 1.001;
+}
+
 static void push_timebase(struct ui *u)
 {
 	double s;
 	uint32_t n;
 
+	u->inputs_set = (uint8_t)ui_inputs(u);
+	u->seq_running = u->seq_have = u->seq_want = false;
+	u->ris_have = u->ris_need = 0;
+	if (u->host.sequence != NULL)
+		u->host.sequence(u->host.ctx, seq_on(u) ? u->s.seq_count : 0, u->s.seq_auto_s);
 	ui_timebase(u, &s, &n);
 	if (u->host.timebase != NULL)
 		u->host.timebase(u->host.ctx, s, n);
 }
 
+struct ui_limits *ui_limits(struct ui *u)
+{
+	return u->smart_ok && u->s.trig_type != UI_TRIG_EDGE ? &u->s.lim[u->s.trig_type - UI_TRIG_WIDTH] : NULL;
+}
+
 static void push_trigger(struct ui *u)
 {
+	const struct ui_limits *q = ui_limits(u);
+
+	if (ui_two_levels(u)) {	/* the lower level pushes the upper one */
+		u->s.trig_level_div = fminf(u->s.trig_level_div, LEVEL_MAX - UI_RUNT_GAP);
+		u->s.trig_upper_div = fmaxf(u->s.trig_upper_div, u->s.trig_level_div + UI_RUNT_GAP);
+	}
+	if (u->host.smart != NULL)
+		u->host.smart(u->host.ctx, q != NULL ? u->s.trig_type : UI_TRIG_EDGE, q != NULL && q->lt_on ? q->lt_s : 0,
+		    q != NULL && q->gt_on ? q->gt_s : 0);
 	if (u->host.trigger != NULL)
 		u->host.trigger(u->host.ctx, u->s.trig_src, u->s.trig_slope, u->s.trig_cpl, u->s.trig_level_div);
 }
@@ -107,14 +198,23 @@ void ui_init(struct ui *u, const struct ui_host *host)
 		u->s.ch[i].bwl = WAVE_BWL_FULL;
 	}
 	u->tdiv_min = TDIV_20NS;
+	for (i = 0; i < 2; i++)
+		u->s.lim[i] = (struct ui_limits){ .lt_on = true, .lt_s = 1e-6, .gt_s = 1e-6 };
+	u->s.lim[UI_TRIG_DROPOUT - UI_TRIG_WIDTH] = (struct ui_limits){ .gt_on = true, .lt_s = 1e-6, .gt_s = 1e-6 };
 	u->s.tdiv = 8;				/* 500 ns/div */
 	u->s.trig_src = 1;			/* ch2: the CAL output on the bench */
+	u->s.lim[UI_TRIG_RUNT - UI_TRIG_WIDTH] = (struct ui_limits){ .lt_s = 1e-6, .gt_s = 1e-6 };
+	u->s.lim[UI_TRIG_SLEW - UI_TRIG_WIDTH] = (struct ui_limits){ .lt_s = 100e-9, .gt_s = 100e-9 };
 	u->s.trig_level_div = 0.5f;
+	u->s.trig_upper_div = 1.5f;
 	u->s.trig_pct = 50;
+	u->s.rec = 4;				/* 10 k */
 	u->s.trig_mode = UI_TRIG_AUTO;
 	u->active_ch = 1;
 	u->sample_min_ns = SAMPLE_MIN_NS;
 	u->range_max = 10;
+	u->s.seq_count = 10;
+	u->s.seq_auto_s = 1;
 }
 
 double ui_vdiv(const struct ui_channel *c)
@@ -178,14 +278,191 @@ void ui_changed(struct ui *u, unsigned what, int ch)
 
 double ui_tdiv_s(const struct ui *u)
 {
-	return tdivs[u->s.tdiv];
+	return tdiv_tab[u->s.tdiv + TDIV_FIRST];
+}
+
+unsigned ui_inputs(const struct ui *u)
+{
+	unsigned m = 0, i, n = 0;
+
+	if (!u->comb_ok || ui_rolling(u) || ris_on(u) || u->s.chan_use == UI_USE_4)
+		return 0xf;
+	if (u->s.chan_use != UI_USE_AUTO)
+		return u->s.chan_use == UI_USE_2 ? 0x6 : 0x2;
+	for (i = 0; i < UI_CHANNELS; i++)
+		if (u->s.ch[i].on || (u->need_mask & (1u << i))) {
+			m |= 1u << i;
+			n++;
+		}
+	return n == 1 || n == 2 ? m : 0xf;
+}
+
+/* digitizers an input */
+static unsigned comb(const struct ui *u)
+{
+	const unsigned m = ui_inputs(u);
+
+	return m == 0xf ? 1 : (m & (m - 1)) != 0 ? 2 : 4;
+}
+
+/* the longest segment the memory has room for (lc584_seq_max, 256K MAM424s, or chip a alone below 2 M) */
+static uint32_t seq_room(const struct ui *u, int count)
+{
+	const unsigned c = comb(u), two = u->rec_max >= 1000000;
+	const int blocks = (two ? 16384 : 2048) / (two ? (count + 1) / 2 : count) - 5;
+
+	return blocks <= 0 ? 0 : (uint32_t)blocks * 64 * c - (c > 1 ? c : 0);
+}
+
+/* the samples rec_plan() takes for a record of n, at most: the margins on both sides */
+static double rec_room(uint32_t n)
+{
+	return n * 1.027 + 34;
+}
+
+uint32_t ui_record_max(const struct ui *u)
+{
+	static const uint32_t small[] = { 250, 100 };
+	uint32_t room;
+	int i;
+
+	if (!seq_on(u))
+		return u->rec_max * comb(u);
+	room = seq_room(u, u->s.seq_count);
+	for (i = UI_RECORDS - 1; i >= 0; i--)
+		if (ui_records[i] <= u->rec_max * comb(u) && rec_room(ui_records[i]) <= room)
+			return ui_records[i];
+	return rec_room(small[0]) <= room ? small[0] : small[1];
+}
+
+int ui_seq_max(const struct ui *u)
+{
+	int n = UI_SEQ_MAX;
+
+	while (n > 2 && seq_room(u, n) < rec_room(100))
+		n--;
+	return n;
+}
+
+void ui_seq_set(struct ui *u, bool on, int count)
+{
+	if (!u->seq_ok)
+		return;
+	if (on)				/* Sequence is Single Shot */
+		ui_ris_set(u, false);
+	u->s.seq = on;
+	u->s.seq_count = clampi(count, 2, ui_seq_max(u));
+	u->seq_view = 0;
+	u->single_done = false;
+	push_timebase(u);
+}
+
+void ui_seq_step(struct ui *u, int n)
+{
+	int c = u->s.seq_count, d;
+
+	for (; n != 0; n += n > 0 ? -1 : 1) {
+		/* steps of 5 to 10 % of the number: 1 to 20, 2 to 50, 5 to 100, 10 to 200 .. */
+		const int v = n > 0 ? c : c - 1;
+
+		d = v < 20 ? 1 : v < 50 ? 2 : v < 100 ? 5 : v < 200 ? 10 : v < 500 ? 20 : v < 1000 ? 50 : v < 2000 ? 100 :
+		    v < 5000 ? 200 : 500;
+		c = n > 0 ? c / d * d + d : (c - 1) / d * d;
+		c = clampi(c, 2, ui_seq_max(u));
+	}
+	if (c != u->s.seq_count)
+		ui_seq_set(u, u->s.seq, c);
+}
+
+void ui_seq_show(struct ui *u, int view)
+{
+	const int n = u->seq_have ? u->seq_done : u->s.seq_count;
+
+	view = clampi(view, 0, n);
+	if (seq_on(u) && view != u->seq_view) {
+		u->seq_view = view;
+		u->seq_want = u->seq_have;
+	}
+}
+
+uint32_t ui_record(const struct ui *u)
+{
+	const uint32_t max = ui_record_max(u);
+
+	return ui_records[u->s.rec] < max ? ui_records[u->s.rec] : max;
+}
+
+void ui_ris_set(struct ui *u, bool on)
+{
+	if (!u->ris_ok || u->s.seq || on == u->s.ris)
+		return;
+	u->s.ris = on;
+	u->single_done = false;
+	if (!on && u->s.tdiv < u->tdiv_min)
+		u->s.tdiv = u->tdiv_min;
+	push_timebase(u);
+}
+
+unsigned ui_ris_bins(const struct ui *u)
+{
+	static const uint8_t bins[] = { 25, 10, 5, 2 };		/* 20, 50, 100, 250 ps */
+	const double span = UI_GRID_X * ui_tdiv_s(u) * 1e9;
+	unsigned i;
+
+	if (ris_on(u))
+		for (i = 0; i < sizeof(bins); i++)
+			if (span * bins[i] / 0.5 <= ui_record(u) * (1 + 1e-9))
+				return bins[i];
+	return 0;
+}
+
+/* rec_max: the period, the samples between two points of a frame, and the points */
+static double rec_plan(const struct ui *u, uint32_t *decim, uint32_t *points)
+{
+	static const double m[] = { 1, 2, 4, 5 };
+	const double span = UI_GRID_X * tdiv_tab[u->s.tdiv + TDIV_FIRST] * 1e9;
+	double n = ui_record(u), want, dec, p, on;
+	const double pmin = u->sample_min_ns / comb(u);
+	const unsigned bins = ui_ris_bins(u);
+	int i = 0;
+
+	if (ui_rolling(u) && n > UI_ROLL_REC)
+		n = UI_ROLL_REC;
+	want = fmax(span / n, pmin) * (1 - 1e-9);
+	for (p = bins != 0 ? 0.5 / bins : pmin < 0.5 ? pmin : 0.5, dec = 1; bins == 0 && p < want; ) {
+		if (p > 0 && p < 0.5) {
+			p *= 2;
+			continue;
+		}
+		p = dec * m[i];
+		if (++i == 4) {
+			i = 0;
+			dec *= 10;
+		}
+		if (p == 4)
+			p = 0;
+	}
+	/* at least 100 points a division, where there are samples for them; or what the frame's margins (below) leave */
+	if (u->fine)
+		*decim = (uint32_t)fmax(1, ceil(span / FINE_POINTS / p * (1 - 1e-9)));
+	else
+		*decim = (uint32_t)fmax(1, floor(span / (UI_GRID_X * PTS_PER_DIV) / p * (1 + 1e-9)));
+	on = ceil(span / (p * *decim) * (1 - 1e-9));
+	/* both sides: 1 % for a trigger at the edge, and what the interpolation takes when every sample is a point */
+	*points = (uint32_t)(on + ceil(on / 50) + (*decim == 1 ? 32 : 4));
+	return p;
 }
 
 void ui_timebase(const struct ui *u, double *sample_ns, uint32_t *rec_points)
 {
-	double t = tdivs[u->s.tdiv] * 1e9, s = t / PTS_PER_DIV;
-	uint32_t n;
+	double t = tdiv_tab[u->s.tdiv + TDIV_FIRST] * 1e9, s = t / PTS_PER_DIV;
+	uint32_t n, decim;
 
+	if (u->rec_max != 0) {
+		*sample_ns = rec_plan(u, &decim, &n);
+		*rec_points = n * decim;
+		return;
+	}
 	if (s < u->sample_min_ns)
 		s = u->sample_min_ns;
 	n = (uint32_t)ceil(UI_GRID_X * t / s) + REC_MARGIN;
@@ -193,27 +470,77 @@ void ui_timebase(const struct ui *u, double *sample_ns, uint32_t *rec_points)
 	*rec_points = (n + 15) / 16 * 16;
 }
 
+double ui_samples(const struct ui *u)
+{
+	double s;
+	uint32_t n;
+
+	ui_timebase(u, &s, &n);
+	return UI_GRID_X * tdiv_tab[u->s.tdiv + TDIV_FIRST] * 1e9 / s;
+}
+
+void ui_record_step(struct ui *u, int n)
+{
+	int top = UI_RECORDS - 1, v;
+
+	while (top > 0 && ui_records[top] > ui_record_max(u))
+		top--;
+	v = clampi(u->s.rec + n, 0, top);
+	if (u->rec_max != 0 && v != u->s.rec) {
+		u->s.rec = v;
+		push_timebase(u);
+	}
+}
+
+double ui_trig_div(const struct ui *u)
+{
+	return u->s.trig_pct / 100.0 * UI_GRID_X - u->s.delay_div;
+}
+
 bool ui_rolling(const struct ui *u)
 {
-	return u->roll_from_s > 0 && tdivs[u->s.tdiv] >= u->roll_from_s * 0.999;
+	return !seq_on(u) && u->roll_from_s > 0 && tdiv_tab[u->s.tdiv + TDIV_FIRST] >= u->roll_from_s * 0.999;
+}
+
+/* the frame on the screen is all segments of a sequence */
+static bool seq_all(const struct wave_hdr *h)
+{
+	return (h->status & WAVE_ST_SEQ) && h->seg == 0 && h->roll_first != 0;
+}
+
+double ui_point_ns(const struct ui *u)
+{
+	const struct wave_hdr *h = &u->hdr;
+
+	if (seq_all(h))
+		return UI_GRID_X * tdiv_tab[u->s.tdiv + TDIV_FIRST] * 1e9 / h->roll_first;
+	return h->sample_ns * (h->decim != 0 ? h->decim : 1);
 }
 
 double ui_trace_tp(const struct ui *u)
 {
 	const struct wave_hdr *h = &u->hdr;
+	const double per_div = tdiv_tab[u->s.tdiv + TDIV_FIRST] * 1e9 / ui_point_ns(u);
+
+	if (seq_all(h))				/* the first point at the left edge */
+		return ui_trig_div(u) * per_div;
 
 	if (h->status & WAVE_ST_ROLL)	/* the last point at the right edge */
-		return h->points - 1 - (100 - u->s.trig_pct) / 100.0 * UI_GRID_X * tdivs[u->s.tdiv] * 1e9 /
-		    (h->sample_ns * (h->decim != 0 ? h->decim : 1));
-	return (h->status & WAVE_ST_TRIGGERED) ? h->trig_pos : h->points * u->s.trig_pct / 100.0;
+		return h->points - 1 - (UI_GRID_X - ui_trig_div(u)) * per_div;
+	return (h->status & WAVE_ST_TRIGGERED) ? h->trig_pos :
+	    h->points * u->s.trig_pct / 100.0 - u->s.delay_div * per_div;
 }
 
 /* the points a request asks for at this time base */
-static int req_points(const struct ui *u)
+int ui_points(const struct ui *u)
 {
 	double s;
-	uint32_t n;
+	uint32_t n, decim;
 
+	if (u->rec_max != 0) {
+		rec_plan(u, &decim, &n);
+		return (int)n;
+	}
 	ui_timebase(u, &s, &n);
 	return (int)(n <= WAVE_POINTS_MAX ? n : WAVE_POINTS_DEFAULT);
 }
@@ -221,7 +548,7 @@ static int req_points(const struct ui *u)
 /* a roll reply: its points after the ones held, the oldest dropped beyond the screen's; a new start clears them */
 static void roll_frame(struct ui *u, const struct wave_hdr *hdr, const int8_t *data)
 {
-	const int p = req_points(u), k = hdr->points, m = k < p ? k : p;
+	const int p = ui_points(u), k = hdr->points, m = k < p ? k : p;
 	int i, j = 0, v = u->hdr.points, drop;
 
 	if ((hdr->status & WAVE_ST_ROLL_START) || !(u->hdr.status & WAVE_ST_ROLL) || u->roll_points != p ||
@@ -247,16 +574,27 @@ bool ui_next_request(struct ui *u, struct wave_req *req)
 	double s;
 	uint32_t n;
 	double rec_ms;
+	bool stop = false, show = false;
 
-	if (stopped(u))
+	if (seq_on(u) && u->seq_running && u->s.trig_mode == UI_TRIG_STOP)
+		stop = true;			/* STOP: the segments so far */
+	else if (seq_on(u) && u->seq_have && u->seq_want)
+		show = true;
+	else if (stopped(u))
 		return false;
+	/* a channel shown or hidden, or a math source: Automatic gives the digitizers to other inputs */
+	if (ui_inputs(u) != u->inputs_set) {
+		push_timebase(u);
+		if (stop || show)		/* and the sequence is gone */
+			return false;
+	}
 	ui_timebase(u, &s, &n);
 	rec_ms = s * n * 1e-6;
 	wave_req_init(req);
 	req->flags = u->s.trig_mode == UI_TRIG_AUTO ? WAVE_REQ_AUTO : 0;
 	/* auto: a free run after twice the record time, at least 100 ms; else poll every half second */
 	req->timeout_ms = (uint16_t)(u->s.trig_mode == UI_TRIG_AUTO ? fmin(fmax(2 * rec_ms, 100), 60000) : 500);
-	req->points = (uint16_t)req_points(u);
+	req->points = (uint16_t)ui_points(u);
 	req->ch_mask = 0;
 	for (int i = 0; i < UI_CHANNELS; i++)
 		if (u->s.ch[i].on || i == u->s.trig_src || (u->need_mask & (1u << i)))
@@ -268,6 +606,14 @@ bool ui_next_request(struct ui *u, struct wave_req *req)
 		req->timeout_ms = 200;
 		req->roll_pos = (uint16_t)u->roll_next;
 	}
+	if (ui_ris_bins(u) != 0 && u->s.trig_mode == UI_TRIG_AUTO)
+		req->timeout_ms = 1000;		/* AUTO shows what is there each second, as the LC584 */
+	if (seq_on(u)) {
+		/* start or go on, short waits so that STOP and the count come through; or the finished one's segments */
+		req->flags = WAVE_REQ_SEQ | (stop ? WAVE_REQ_FORCE : u->s.trig_mode == UI_TRIG_AUTO ? WAVE_REQ_AUTO : 0);
+		req->timeout_ms = 200;
+		req->roll_pos = !show ? 0 : u->seq_view != 0 ? (uint16_t)u->seq_view : WAVE_SEQ_ALL;
+	}
 	return true;
 }
 
@@ -276,8 +622,42 @@ void ui_frame(struct ui *u, const struct wave_hdr *hdr, const int8_t *data)
 	int i, k = 0;
 
 	u->frames++;
+	if (u->s.trig_mode == UI_TRIG_STOP || !(hdr->status & WAVE_ST_SEQ))
+		u->seq_running = false;		/* asked once */
+	if (hdr->status & WAVE_ST_SEQ) {
+		if (!seq_on(u))
+			return;			/* asked for before it was switched off */
+		if (hdr->status & WAVE_ST_RETRY) {
+			u->seq_running = u->seq_have = u->seq_want = false;
+			return;
+		}
+		u->seq_done = hdr->seg_done;
+		u->seq_running = (hdr->status & WAVE_ST_TIMEOUT) != 0;
+		if (hdr->status & WAVE_ST_TRIGGERED) {
+			const bool all = hdr->seg == 0;
+
+			if (all && !u->seq_want) {	/* a new one is complete */
+				u->seq_view = u->seq_view < u->seq_done ? u->seq_view : u->seq_done;
+				u->seq_have = true;
+				if (u->s.trig_mode == UI_TRIG_SINGLE)
+					u->single_done = true;
+			}
+			u->seq_want = hdr->seg != u->seq_view;
+			if (u->seq_want)
+				return;			/* the one to show is asked for next */
+		} else
+			u->seq_have = u->seq_want = false;
+	}
+	if (hdr->status & WAVE_ST_RIS) {
+		u->ris_have = hdr->seg_done;
+		u->ris_need = hdr->seg;
+		if (hdr->status & WAVE_ST_TIMEOUT)
+			return;			/* on its way: the old one stays */
+	}
 	if ((hdr->status & WAVE_ST_ROLL) && hdr->points <= WAVE_POINTS_MAX) {
 		roll_frame(u, hdr, data);
+		if (hdr->points != 0)
+			u->fresh++;
 		return;
 	}
 	if (!(hdr->status & (WAVE_ST_TRIGGERED | WAVE_ST_AUTO)) || hdr->points > WAVE_POINTS_MAX) {
@@ -287,15 +667,45 @@ void ui_frame(struct ui *u, const struct wave_hdr *hdr, const int8_t *data)
 		return;
 	}
 	u->hdr = *hdr;
+	u->fresh++;
 	for (i = 0; i < UI_CHANNELS; i++)
 		if (hdr->ch_mask & (1u << i))
 			memcpy(u->data[i], data + (size_t)k++ * hdr->points, hdr->points);
 	u->have_frame = true;
-	if (u->s.trig_mode == UI_TRIG_SINGLE && (hdr->status & WAVE_ST_TRIGGERED))
+	if (u->s.trig_mode == UI_TRIG_SINGLE && (hdr->status & WAVE_ST_TRIGGERED) && !(hdr->status & WAVE_ST_SEQ))
 		u->single_done = true;
 }
 
 /* --- controls --- */
+
+/* 1 % a click down to 0 %, then the post-trigger delay: 0.1 div a click up to 10 div, 1 to 100, 10 to 1000, 100 on */
+static void delay_knob(struct ui *u, int delta)
+{
+	double d = u->s.delay_div, step;
+
+	for (; delta < 0; delta++) {
+		if (u->s.trig_pct > 0) {
+			u->s.trig_pct--;
+		} else if (u->delay_ok) {
+			step = d < 9.95 ? 0.1 : d < 99.5 ? 1 : d < 995 ? 10 : 100;
+			d = fmin((floor(d / step + 0.5) + 1) * step, UI_DELAY_MAX);
+		}
+	}
+	for (; delta > 0; delta--) {
+		if (d > 0.05) {
+			step = d < 10.05 ? 0.1 : d < 100.5 ? 1 : d < 1005 ? 10 : 100;
+			d = fmax((floor(d / step + 0.5) - 1) * step, 0);
+			if (d < 0.05)
+				d = 0;
+		} else if (u->s.trig_pct < 100) {
+			u->s.trig_pct++;
+		}
+	}
+	if (d != u->s.delay_div) {
+		u->s.delay_div = d;
+		push_timebase(u);
+	}
+}
 
 static void set_mode(struct ui *u, int mode)
 {
@@ -374,6 +784,12 @@ void ui_key(struct ui *u, const char *name)
 	} else if (strcmp(name, "COUPLING") == 0) {
 		u->menu = UI_MENU_CHANNEL;
 		menu_key(u, 2);
+	} else if (strcmp(name, "ZERO DELAY") == 0) {	/* the trigger at the left edge */
+		u->s.trig_pct = 0;
+		if (u->s.delay_div != 0) {
+			u->s.delay_div = 0;
+			push_timebase(u);
+		}
 	} else if (strcmp(name, "ZERO") == 0) {
 		u->s.ch[u->active_ch].offset_div = 0;
 		push_vert(u, u->active_ch);
@@ -457,13 +873,13 @@ void ui_knob(struct ui *u, const char *name, int delta)
 		c->offset_div = clampf(c->offset_div + 0.04f * (float)delta, -OFFSET_MAX, OFFSET_MAX);
 		push_vert(u, u->active_ch);
 	} else if (strcmp(name, "TIME/DIV") == 0) {
-		v = clampi(u->s.tdiv - delta, u->tdiv_min, TDIVS - 1);	/* clockwise: faster */
+		v = clampi(u->s.tdiv - delta, ris_on(u) ? UI_TDIV_RIS : u->tdiv_min, TDIVS - 1);	/* clockwise: faster */
 		if (v != u->s.tdiv) {
 			u->s.tdiv = v;
 			push_timebase(u);
 		}
 	} else if (strcmp(name, "DELAY") == 0) {
-		u->s.trig_pct = clampi(u->s.trig_pct + delta, 0, 100);
+		delay_knob(u, delta);
 	} else if (strcmp(name, "LEVEL") == 0) {
 		u->s.trig_level_div = clampf(u->s.trig_level_div + LEVEL_STEP * (float)delta, -LEVEL_MAX, LEVEL_MAX);
 		push_trigger(u);
@@ -543,7 +959,7 @@ static void draw_grid(struct ui_canvas *c, const struct layout *l)
 static void draw_traces(struct ui *u, struct ui_canvas *c, const struct layout *l)
 {
 	const struct wave_hdr *h = &u->hdr;
-	double tdiv_ns = tdivs[u->s.tdiv] * 1e9, step, x0, tp;
+	double tdiv_ns = tdiv_tab[u->s.tdiv + TDIV_FIRST] * 1e9, step, x0, tp;
 	int ch, i, v, x, y, px = 0, py = 0, cy = l->gy + l->gh / 2;
 	int16_t ypx[256];	/* screen y by sample value */
 	float cpd;
@@ -552,8 +968,8 @@ static void draw_traces(struct ui *u, struct ui_canvas *c, const struct layout *
 		return;
 	/* the trigger at trig_pct of the screen; untriggered frames at trig_pct of the record */
 	tp = ui_trace_tp(u);
-	step = h->sample_ns * h->decim / tdiv_ns * l->div;	/* pixels per point */
-	x0 = l->gx + u->s.trig_pct / 100.0 * l->gw - tp * step;
+	step = ui_point_ns(u) / tdiv_ns * l->div;	/* pixels per point */
+	x0 = l->gx + ui_trig_div(u) / UI_GRID_X * l->gw - tp * step;
 	ui_clip(c, l->gx + 1, l->gy + 1, l->gx + l->gw, l->gy + l->gh);
 	for (ch = UI_CHANNELS - 1; ch >= 0; ch--) {
 		if (!u->s.ch[ch].on || !(h->ch_mask & (1u << ch)))
@@ -703,7 +1119,7 @@ static void draw_status(struct ui *u, struct ui_canvas *c, const struct layout *
 	}
 	ui_text(c, &ui_font_8x16, 8, 3, st, col);
 	ui_timebase(u, &s, &n);
-	fmt_eng(t, sizeof(t), tdivs[u->s.tdiv], "s/div");
+	fmt_eng(t, sizeof(t), tdiv_tab[u->s.tdiv + TDIV_FIRST], "s/div");
 	fmt_eng(r, sizeof(r), u->have_frame && u->hdr.sample_ns > 0 ? 1e9 / u->hdr.sample_ns : 1e9 / s, "S/s");
 	snprintf(b, sizeof(b), "%s   %s   %lu pts", t, r, (unsigned long)n);
 	ui_text(c, &ui_font_8x16, 110, 3, b, COL_TEXT);

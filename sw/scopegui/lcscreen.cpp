@@ -28,6 +28,8 @@ const int MX = 530, MW = 104;
 const double SLOT_Y0 = 61, SLOT_PITCH = 49.4, SLOT_H = 41;
 // bottom block: the acquisition summary's rows
 const int ROW0 = 386, ROW = 16;
+// right of it the cursors' or the parameters' lines; the trigger's then go below them
+const int RX = 160, RW = 366, MEAS_ROW0 = 385, MEAS_ROW = 14;
 
 const QColor bg(0, 0, 0), ink(215, 215, 215), bright(255, 255, 255), dim(125, 125, 125), frameInk(170, 170, 170),
     warn(255, 170, 60);
@@ -49,6 +51,60 @@ QPen cosmetic(const QColor &c, double w)
 	p.setCosmetic(true);
 	p.setWidthF(w);
 	return p;
+}
+
+QColor sourceCol(int src)
+{
+	return src < UI_CHANNELS ? chCol[src] : mathCol[src - UI_CHANNELS];
+}
+
+bool cursorsOn(const Scope *scope)
+{
+	return scope->measSetup().top == MeasSetup::CURSORS && !scope->demodOn();
+}
+
+bool paramsOn(const Scope *scope)
+{
+	return scope->measSetup().top == MeasSetup::PARAMS && !scope->demodOn();
+}
+
+// The manual's symbols for how a parameter was found and what is wrong with it, 13 wide, their middle at y; the
+// place after them
+double paramSymbols(QPainter &p, double x, double y, unsigned f)
+{
+	const auto path = [&](std::initializer_list<QPointF> pts) {
+		QPolygonF q;
+
+		for (const QPointF &t : pts)
+			q << QPointF(x + t.x(), y + t.y());
+		p.drawPolyline(q);
+	};
+	const auto arrow = [&](double dir) {
+		path({ { 5, -4 * dir }, { 5, 4 * dir } });
+		path({ { 2, -1 * dir }, { 5, -4 * dir }, { 8, -1 * dir } });
+	};
+
+	if (f & (WP_F_OVER | WP_F_UNDER)) {
+		p.setPen(cosmetic(warn, 1.4));
+		if (f & WP_F_OVER)
+			arrow(1);
+		if (f & WP_F_UNDER)
+			arrow(-1);
+	} else if (f & WP_F_LESS) {
+		p.setPen(cosmetic(warn, 1.4));
+		path({ { 8, -4 }, { 1, 0 }, { 8, 4 } });
+	} else if (f & WP_F_FLAT) {	// a pulse crossed out
+		p.setPen(cosmetic(warn, 1.2));
+		path({ { 0, 3 }, { 3, 3 }, { 3, -3 }, { 8, -3 }, { 8, 3 }, { 11, 3 } });
+		path({ { 1, -4 }, { 10, 4 } });
+	} else if (f & WP_F_CYCLIC) {
+		p.setPen(cosmetic(dim, 1.2));
+		path({ { 0, 0 }, { 1.5, -3 }, { 3, -4 }, { 4.5, -3 }, { 6, 0 }, { 7.5, 3 }, { 9, 4 }, { 10.5, 3 }, { 12, 0 } });
+	} else if (f & WP_F_PERIODS) {
+		p.setPen(cosmetic(dim, 1.2));
+		path({ { 0, 3 }, { 2, 3 }, { 2, -3 }, { 5, -3 }, { 5, 3 }, { 8, 3 }, { 8, -3 }, { 11, -3 }, { 11, 3 } });
+	}
+	return x + 14;
 }
 
 // the trigger status' mode: STOPPED, DEMOD, ROLL or the trigger mode
@@ -197,6 +253,7 @@ QByteArray LcScreen::layerKey() const
 		k.append(o.unit);
 		k.append(o.err != nullptr ? o.err : "");
 	}
+	raw(scope->measSetup());
 	str(g.name);
 	for (const LcMenu &m : g.slot) {
 		str(m.title);
@@ -382,9 +439,6 @@ void LcScreen::drawDemod(QPainter &p)
 	p.setFont(font);
 }
 
-// samples per division below which the traces are interpolated: 10 ns/div and faster at 2 GS/s
-static const double SINX_BELOW = 39;
-
 void LcScreen::drawTraces(QPainter &p)
 {
 	const struct ui &u = scope->engine();
@@ -398,11 +452,11 @@ void LcScreen::drawTraces(QPainter &p)
 	// the trigger at its sub-sample position (trig_pos), placed at trig_pct of the screen, as in sw/ui/ui.c; in
 	// roll the newest point at the right edge (ui_trace_tp)
 	tp = ui_trace_tp(&u);
-	step = h.sample_ns * h.decim / (ui_tdiv_s(&u) * 1e9) * DIV;
-	x0 = GX + u.s.trig_pct / 100.0 * GW - tp * step;
+	step = ui_point_ns(&u) / (ui_tdiv_s(&u) * 1e9) * DIV;
+	x0 = GX + ui_trig_div(&u) * DIV - tp * step;
 	// few samples a division: sin(x)/x between them, 100 points a division or so, over the samples on the grid and
 	// one either side; as dots only the samples themselves
-	const bool sparse = scope->dotJoin && !(h.status & WAVE_ST_ROLL) && DIV / step < SINX_BELOW && h.points > 1;
+	const bool sparse = scope->interpolated();
 	const unsigned up = sparse ? unsigned(std::clamp(std::ceil(100 * step / DIV), 1.0, double(WM_INTERP_MAX))) : 1;
 	const int i0 = std::clamp(int(std::floor((GX - x0) / step)) - 1, 0, std::max(0, h.points - 2));
 	const int i1 = std::clamp(int(std::ceil((GX + GW - x0) / step)) + 1, i0 + 1, std::max(i0 + 1, h.points - 1));
@@ -493,7 +547,7 @@ void LcScreen::drawMarkers(QPainter &p)
 	p.setRenderHint(QPainter::Antialiasing, true);
 	// each trace's number and ground level at the grid's right edge
 	for (int ch = 0; ch < UI_CHANNELS; ch++) {
-		if (!u.s.ch[ch].on)
+		if (!u.s.ch[ch].on || !(ui_inputs(&u) & (1u << ch)))
 			continue;
 		y = cy - u.s.ch[ch].offset_div * DIV;
 		if (y < GY || y > GY + GH)
@@ -513,9 +567,11 @@ void LcScreen::drawMarkers(QPainter &p)
 		p.drawText(QPointF(GX + GW + 13, y + 1), QString(QChar('A' + t)));
 		p.drawLine(QPointF(GX + GW + 21, y), QPointF(GX + GW + 25, y));
 	}
-	// the trigger level: arrows on both sides of the grid
-	y = cy - u.s.trig_level_div * DIV;
-	if (y >= GY && y <= GY + GH) {
+	// the trigger level, or the two of a runt or slew rate: arrows on both sides of the grid
+	for (int i = 0; i < (ui_two_levels(&u) ? 2 : 1); i++) {
+		y = cy - (i == 0 ? u.s.trig_level_div : u.s.trig_upper_div) * DIV;
+		if (y < GY || y > GY + GH)
+			continue;
 		p.setPen(Qt::NoPen);
 		p.setBrush(tc);
 		p.drawPolygon(QPolygonF{ QPointF(GX - 8, y - 4), QPointF(GX - 1, y), QPointF(GX - 8, y + 4) });
@@ -523,11 +579,24 @@ void LcScreen::drawMarkers(QPainter &p)
 			QPointF(GX + GW + 9, y + 4) });
 		p.setBrush(Qt::NoBrush);
 	}
+	// the part of the traces that is measured
+	if (paramsOn(scope)) {
+		p.setRenderHint(QPainter::Antialiasing, false);
+		QPen q = cosmetic(ink, 1);
+		q.setDashPattern({ 3, 5 });
+		p.setPen(q);
+		for (double at : { scope->measSetup().from, scope->measSetup().to })
+			p.drawLine(QPointF(GX + at * DIV, GY), QPointF(GX + at * DIV, GY + GH));
+		p.setRenderHint(QPainter::Antialiasing, true);
+	}
 	// the trigger time: an arrow under the grid
-	x = GX + u.s.trig_pct / 100.0 * GW;
+	x = GX + ui_trig_div(&u) * DIV;
 	p.setPen(Qt::NoPen);
 	p.setBrush(ink);
-	p.drawPolygon(QPolygonF{ QPointF(x - 4, GY + GH + 10), QPointF(x, GY + GH + 3), QPointF(x + 4, GY + GH + 10) });
+	if (u.s.delay_div > 0)	// post-trigger: it was before the left edge
+		p.drawPolygon(QPolygonF{ QPointF(GX + 7, GY + GH + 3), QPointF(GX, GY + GH + 7), QPointF(GX + 7, GY + GH + 11) });
+	else
+		p.drawPolygon(QPolygonF{ QPointF(x - 4, GY + GH + 10), QPointF(x, GY + GH + 3), QPointF(x + 4, GY + GH + 10) });
 	p.setBrush(Qt::NoBrush);
 }
 
@@ -540,7 +609,7 @@ std::vector<LcScreen::Label> LcScreen::labels() const
 	std::vector<Label> l;
 
 	for (int ch = 0; ch < UI_CHANNELS; ch++)
-		if (u.s.ch[ch].on)
+		if (u.s.ch[ch].on && (ui_inputs(&u) & (1u << ch)))
 			l.push_back(Label{ ch, 0 });
 	for (int t = 0; t < WM_TRACES; t++)
 		if (wm.show[t])
@@ -593,7 +662,17 @@ void LcScreen::drawLabels(QPainter &p)
 		p.setPen(bg);
 		p.drawText(tab, Qt::AlignCenter, math ? QString(QChar('A' + t)) : QString::number(b.trace + 1));
 		p.setPen(c);
-		if (full) {
+		if (cursorsOn(scope)) {	// the values at the cursors under the name or the scale (drawCursors)
+			const bool bad = math && !wm.out[t].valid;
+
+			p.drawText(QPointF(24, b.y0 + (full ? 14 : 12)), math ? l1 : l3);
+			if (bad || (full && math && !(scope->measSetup().both && !scope->measSetup().absolute))) {
+				p.setFont(small);
+				p.setPen(bad ? warn : c);
+				p.drawText(QPointF(12, b.y0 + (full ? 47 : 26)), bad ? l2 : l3 + " " + l2);
+				p.setFont(font);
+			}
+		} else if (full) {
 			if (!l1.isEmpty())
 				p.drawText(QPointF(26, b.y0 + 14), l1);
 			p.setPen(math && !wm.out[t].valid ? warn : c);
@@ -651,17 +730,40 @@ void LcScreen::drawMenu(QPainter &p, const LcMenu &m, int k)
 		p.setBrush(Qt::NoBrush);
 	}
 	if (!m.items.isEmpty()) {	// the options, flowed into lines, the selected one inverse
-		double x = c.left(), y = c.top();
+		const int fit = m.value.isEmpty() ? 2 : 1;
+		QVector<QRectF> at;
+		int line = 0, selLine = 0;
+		const auto flow = [&](double right) {
+			double x = c.left();
+
+			at.clear();
+			line = 0;
+			for (int i = 0; i < m.items.size(); i++) {
+				const double w = fm.horizontalAdvance(m.items[i]);
+
+				if (x > c.left() && x + w > right) {
+					x = c.left();
+					line++;
+				}
+				if (i == m.sel)
+					selLine = line;
+				at.append(QRectF(x - 1, line, w + 2, lh));
+				x += w + sp;
+			}
+		};
+
+		flow(c.right());
+		if (line >= fit)	// too many: room for the marks
+			flow(c.right() - fm.horizontalAdvance(' '));
+		// more lines than the box has: those that end with the selected one, or the first ones
+		const int first = line < fit ? 0 : qMax(0, selLine - fit + 1), last = qMin(line, first + fit - 1);
 
 		for (int i = 0; i < m.items.size(); i++) {
-			const double w = fm.horizontalAdvance(m.items[i]);
+			const int l = int(at[i].y());
+			const QRectF ir(at[i].x(), c.top() + (l - first) * lh, at[i].width(), lh);
 
-			if (x > c.left() && x + w > c.right()) {
-				x = c.left();
-				y += lh;
-			}
-			const QRectF ir(x - 1, y, w + 2, lh);
-
+			if (l < first || l > last)
+				continue;
 			if (i == m.sel) {
 				p.fillRect(ir, ink);
 				p.setPen(bg);
@@ -669,7 +771,26 @@ void LcScreen::drawMenu(QPainter &p, const LcMenu &m, int k)
 				p.setPen(ink);
 			}
 			p.drawText(ir, Qt::AlignCenter, m.items[i]);
-			x += w + sp;
+		}
+		if (line >= fit) {		// a mark where there are more; drawn, as the AI-64's font has no such signs
+			const double w = fm.horizontalAdvance(' '), x = c.right() - w / 2;
+			const auto mark = [&](int l, double d) {
+				const double y = c.top() + (l + 0.5) * lh;
+
+				p.drawPolygon(QPolygonF{ QPointF(x - 3.5, y + 2.5 * d), QPointF(x + 3.5, y + 2.5 * d), QPointF(x, y - 3 * d) });
+			};
+
+			p.setPen(Qt::NoPen);
+			p.setBrush(bright);
+			if (first > 0)
+				mark(0, 1);
+			if (last < line)
+				mark(fit - 1, -1);
+			p.setBrush(Qt::NoBrush);
+		}
+		if (!m.value.isEmpty()) {	// and what the knob sets, under them
+			p.setPen(bright);
+			p.drawText(QRectF(c.left(), c.top() + (last - first + 1) * lh, c.width(), lh), Qt::AlignCenter, m.value);
 		}
 	} else if (!m.action.isEmpty()) {
 		p.setPen(ink);
@@ -685,6 +806,7 @@ void LcScreen::drawBottom(QPainter &p)
 	const struct ui &u = scope->engine();
 	const QFontMetricsF fm(font);
 	const int ts = u.s.trig_src;
+	const bool meas = cursorsOn(scope) || paramsOn(scope);
 	double base, sample_ns;
 	uint32_t rec;
 	QString t;
@@ -693,24 +815,32 @@ void LcScreen::drawBottom(QPainter &p)
 	// the acquisition summary: time/div, then each channel with its number inverse, the active one bright
 	p.setPen(ink);
 	p.drawText(QPointF(8, ROW0), lcEng(ui_tdiv_s(&u), "s"));
+	const unsigned inputs = ui_inputs(&u);
 	for (int ch = 0; ch < UI_CHANNELS; ch++) {
 		const struct ui_channel &c = u.s.ch[ch];
+		const bool used = inputs & (1u << ch);	// Channel Use leaves the others for the trigger
 		const QRectF num(8, ROW0 + (ch + 1) * ROW - 12, 11, 14);
 
 		base = ROW0 + (ch + 1) * ROW;
-		p.fillRect(num, c.on ? chCol[ch] : dim);
+		p.fillRect(num, c.on && used ? chCol[ch] : dim);
 		p.setPen(bg);
 		p.drawText(num, Qt::AlignCenter, QString::number(ch + 1));
 		t = QString("%1 %2%3").arg(lcEng(ui_vdiv(&c), "V"), -8)
 			.arg(c.coupling == WAVE_CPL_AC1M ? "AC" : "DC")
 			.arg(c.bwl == WAVE_BWL_25M ? " 25M" : c.bwl == WAVE_BWL_200M ? " 200M" : "");
-		p.setPen(!c.on ? dim : ch == u.active_ch ? bright : ink);
+		if (!used)
+			t = "trig only";
+		p.setPen(!c.on || !used ? dim : ch == u.active_ch ? bright : ink);
 		p.drawText(QPointF(24, base), t);
 	}
+	// the trigger delay: the time from the trigger to the left edge of the screen, negative with pre-trigger
+	p.setPen(ink);
+	t = lcEng(-ui_trig_div(&u) * ui_tdiv_s(&u), "s");
+	p.drawText(QPointF(RX, meas ? 458 : ROW0 + ROW), "Delay " + (u.s.delay_div > 0 ? "+" + t : ui_trig_div(&u) == 0 ? "0 s" : t));
 	// the trigger configuration: an edge icon, source, coupling, level
-	base = ROW0 + 3 * ROW;
+	base = meas ? 474 : ROW0 + 3 * ROW;
 	{
-		const double x = 160, hi = base - 11, lo = base - 1;
+		const double x = RX, hi = base - 11, lo = base - 1;
 		const bool pos = u.s.trig_slope == 0;
 
 		p.setPen(cosmetic(ink, 1.2));
@@ -721,6 +851,20 @@ void LcScreen::drawBottom(QPainter &p)
 		p.setPen(ink);
 		p.drawText(QPointF(x + 46, base), QString("%1 %2").arg(tcplNames[u.s.trig_cpl])
 			.arg(lcEng(u.s.trig_level_div * ui_vdiv(&u.s.ch[ts]), "V")));
+		// a SMART trigger: what it asks of the pulse or period
+		if (const struct ui_limits *q = u.smart_ok && u.s.trig_type != UI_TRIG_EDGE ? &u.s.lim[u.s.trig_type - 1] : nullptr) {
+			t = u.s.trig_type == UI_TRIG_WIDTH ? "width" : u.s.trig_type == UI_TRIG_INTERVAL ? "interval" :
+			    u.s.trig_type == UI_TRIG_DROPOUT ? "dropout" :
+			    QString(u.s.trig_type == UI_TRIG_RUNT ? "runt to " : "slew to ") + lcEng(u.s.trig_upper_div * ui_vdiv(&u.s.ch[ts]), "V");
+			if (q->lt_on)
+				t += " \u2264 " + lcEng(q->lt_s, "s");
+			if (q->gt_on)
+				t += QString(q->lt_on ? q->lt_s > q->gt_s ? " &" : " or" : "") + " \u2265 " + lcEng(q->gt_s, "s");
+			if (meas)
+				p.setFont(small);
+			p.drawText(meas ? QPointF(x + 140, 458) : QPointF(x, base + ROW), t);
+			p.setFont(font);
+		}
 	}
 	// trigger status: sample rate, the acquisition box, the mode
 	ui_timebase(&u, &sample_ns, &rec);
@@ -758,6 +902,170 @@ void LcScreen::drawTop(QPainter &p)
 }
 
 // what changes from frame to frame, over the layer: the clock, the acquisition box, the frame rate
+// The cursors on the grid, the traces' values at them in the labels, times and frequencies under the grid
+void LcScreen::drawCursors(QPainter &p)
+{
+	const MeasSetup &m = scope->measSetup();
+	const std::vector<Label> l = labels();
+	const bool full = l.size() <= 5, two = !m.absolute;
+	const double cy = GY + GH / 2.0;
+	const double at[2] = { m.ampl ? m.vRef : m.tRef, m.ampl ? m.vDif : m.tDif };
+	QString t;
+
+	p.save();
+	p.setRenderHint(QPainter::Antialiasing, false);
+	if (m.ampl) {
+		for (int k = 0; k < (two ? 2 : 1); k++) {
+			QPen q = cosmetic(bright, 1);
+
+			q.setDashPattern(k == 0 ? QList<qreal>{ 6, 4 } : QList<qreal>{ 2, 4 });
+			p.setPen(q);
+			p.drawLine(QPointF(GX, cy - at[k] * DIV), QPointF(GX + GW, cy - at[k] * DIV));
+		}
+		if (two && m.track) {
+			p.setPen(cosmetic(bright, 3));
+			p.drawLine(QPointF(GX + 3, cy - at[0] * DIV), QPointF(GX + 3, cy - at[1] * DIV));
+		}
+	} else if (two && m.track) {
+		p.setPen(cosmetic(bright, 3));
+		p.drawLine(QPointF(GX + at[0] * DIV, GY + 3), QPointF(GX + at[1] * DIV, GY + 3));
+	}
+	p.setRenderHint(QPainter::Antialiasing, true);
+	for (const Label &b : l) {
+		double v[2] = { NAN, NAN };
+
+		for (int k = 0; k < (two ? 2 : 1); k++) {
+			bool on = false;
+			const double y = m.ampl ? at[k] : scope->sourceY(b.trace, at[k], &on);
+			const double px = GX + at[k] * DIV, py = cy - y * DIV;
+
+			v[k] = scope->sourceUnits(b.trace, y);
+			if (b.trace >= UI_CHANNELS && !scope->math().out[b.trace - UI_CHANNELS].valid)
+				v[k] = NAN;
+			if (m.ampl || !std::isfinite(y) || py < GY || py > GY + GH)
+				continue;
+			p.setPen(cosmetic(bright, 1.4));
+			if (!two) {		// a cross-hair, open in the middle; bars at its ends on a point of the trace
+				p.drawLine(QPointF(px, py - 11), QPointF(px, py - 3));
+				p.drawLine(QPointF(px, py + 3), QPointF(px, py + 11));
+				p.drawLine(QPointF(px - 7, py), QPointF(px - 3, py));
+				p.drawLine(QPointF(px + 3, py), QPointF(px + 7, py));
+				if (on) {
+					p.drawLine(QPointF(px - 4, py - 11), QPointF(px + 4, py - 11));
+					p.drawLine(QPointF(px - 4, py + 11), QPointF(px + 4, py + 11));
+				}
+			} else {		// the reference an arrow from below, the difference one from above
+				const double d = k == 0 ? 1 : -1;
+
+				p.drawLine(QPointF(px, py + 1 * d), QPointF(px, py + 18 * d));
+				p.drawPolyline(QPolygonF{ QPointF(px - 4, py + 6 * d), QPointF(px, py + 1 * d), QPointF(px + 4, py + 6 * d) });
+				if (on)
+					p.drawLine(QPointF(px - 4, py + 18 * d), QPointF(px + 4, py + 18 * d));
+			}
+		}
+		if (!scope->traceLabels || (b.trace >= UI_CHANNELS && !scope->math().out[b.trace - UI_CHANNELS].valid))
+			continue;
+		const QByteArray un = scope->sourceUnit(b.trace).toUtf8();
+		const auto val = [&](double x, int digits) { return std::isfinite(x) ? measText(x, un, digits) : QString("---"); };
+
+		p.setPen(sourceCol(b.trace));
+		if (two && m.both) {
+			if (full) {
+				p.drawText(QPointF(12, b.y0 + 31), "\u2193" + val(v[1], 4));
+				p.drawText(QPointF(12, b.y0 + 47), "\u2191" + val(v[0], 4));
+			} else {
+				p.setFont(small);
+				p.drawText(QPointF(9, b.y0 + 26), val(v[1], 3).remove(' ') + " " + val(v[0], 3).remove(' '));
+				p.setFont(font);
+			}
+		} else {
+			p.drawText(QPointF(12, b.y0 + (full ? 31 : 27)), val(two ? v[1] - v[0] : v[0], 4));
+		}
+	}
+	p.restore();
+	if (m.ampl)
+		return;
+	// each horizontal scale on the screen once: the channels', and the traces' that have their own
+	std::vector<std::array<double, 2>> seen;
+	double y = MEAS_ROW0;
+
+	for (const Label &b : l) {
+		double left, xdiv;
+		bool freq;
+
+		if (b.trace >= UI_CHANNELS && !scope->math().out[b.trace - UI_CHANNELS].valid)
+			continue;
+		scope->sourceAxis(b.trace, &left, &xdiv, &freq);
+		if (std::any_of(seen.begin(), seen.end(), [&](const auto &q) {
+			return std::fabs(q[0] - left) < 1e-6 * xdiv && std::fabs(q[1] - xdiv) < 1e-6 * xdiv; }))
+			continue;
+		seen.push_back({ left, xdiv });
+		const double d = (at[1] - at[0]) * xdiv;
+
+		t.clear();
+		if (b.trace >= UI_CHANNELS)
+			t = QString("%1: ").arg(wm_source_name(b.trace));
+		if (!two)
+			t += (freq ? "f  " : "t  ") + lcEng(left + at[0] * xdiv, freq ? "Hz" : "s", 5);
+		else
+			t += (freq ? "\u0394f " : "\u0394t ") + lcEng(d, freq ? "Hz" : "s", 5);
+		if (two && !freq)
+			t += "   1/\u0394t " + (std::fabs(d) > 0 ? lcEng(1 / std::fabs(d), "Hz", 5) : QString("---"));
+		p.setPen(b.trace < UI_CHANNELS ? bright : sourceCol(b.trace));
+		p.drawText(QPointF(RX, y), t);
+		y += MEAS_ROW;
+	}
+}
+
+// the parameters under the grid; with their statistics in a smaller type
+void LcScreen::drawParams(QPainter &p)
+{
+	const MeasSetup &m = scope->measSetup();
+	const double vx = RX + 68, cw = 56;	// the value's column, after the name
+	double y = MEAS_ROW0;
+
+	p.save();
+	p.setRenderHint(QPainter::Antialiasing, true);
+	if (m.stats) {
+		static const char *const head[] = { "average", "low", "high", "sigma" };
+
+		p.setFont(small);
+		p.setPen(dim);
+		y = 381;
+		p.drawText(QPointF(RX, y), QString("%1 sweeps").arg(scope->measSweeps()));
+		for (int k = 0; k < 4; k++)
+			p.drawText(QPointF(vx + 14 + (k + 2) * cw - 3 - QFontMetricsF(small).horizontalAdvance(head[k]), y), head[k]);
+		y += 13;
+	}
+	for (const Scope::MeasLine &l : scope->measLines()) {
+		const auto put = [&](int col, double v, bool ok, const char *unit) {
+			const QString t = ok ? measText(v, unit).remove(' ') : "---";
+
+			p.drawText(QPointF(vx + 14 + (col + 1) * cw - 3 - QFontMetricsF(small).horizontalAdvance(t), y), t);
+		};
+		const double sx = m.stats ? vx : RX + 90;
+
+		p.setPen(sourceCol(l.src));
+		p.drawText(QPointF(RX, y), l.name);
+		if (l.val.valid)
+			paramSymbols(p, sx, y - 4, l.val.flags);
+		p.setPen(bright);
+		if (!m.stats) {
+			p.drawText(QPointF(sx + 16, y), l.val.valid ? measText(l.val.v, l.val.unit) : "---");
+			y += MEAS_ROW;
+			continue;
+		}
+		put(0, l.val.v, l.val.valid, l.val.unit);
+		p.setPen(ink);
+		put(1, l.stat.mean, l.stat.n > 0, l.stat.unit);
+		put(2, l.stat.lo, l.stat.n > 0, l.stat.unit);
+		put(3, l.stat.hi, l.stat.n > 0, l.stat.unit);
+		put(4, wp_stat_sigma(&l.stat), l.stat.n > 0, l.stat.unit);
+		y += 13;
+	}
+	p.restore();
+}
+
 void LcScreen::drawLive(QPainter &p)
 {
 	const struct ui &u = scope->engine();
@@ -766,6 +1074,10 @@ void LcScreen::drawLive(QPainter &p)
 	const unsigned frames = scope->demodOn() ? scope->demodCaptures() : u.frames;
 	QString t;
 
+	if (cursorsOn(scope))
+		drawCursors(p);
+	else if (paramsOn(scope))
+		drawParams(p);
 	p.setPen(ink);
 	p.drawText(QPointF(6, 29), QTime::currentTime().toString("hh:mm:ss"));
 	if (frames != frameSeen) {	// it flashes with the acquisitions
@@ -791,13 +1103,36 @@ void LcScreen::drawLive(QPainter &p)
 			const double tw = QFontMetricsF(small).horizontalAdvance(t);
 			char name[32];
 
-			// two-line labels: on the name's line, where there is room beside it
-			if (l.size() > 5 && 24 + fm.horizontalAdvance(QString::fromLatin1(wm_name(&scope->math().def[k], name,
+			// two-line labels, and those with the cursors' values: on the name's line, where there is room beside it
+			if ((l.size() > 5 || cursorsOn(scope)) && 24 + fm.horizontalAdvance(QString::fromLatin1(wm_name(&scope->math().def[k], name,
 			    sizeof(name)))) + 4 + tw > 93)
 				continue;
 			p.setPen(mathCol[k]);
-			p.drawText(QPointF(93 - tw, b.y0 + (l.size() <= 5 ? 30 : 12)), t);
+			p.drawText(QPointF(93 - tw, b.y0 + (l.size() > 5 ? 12 : cursorsOn(scope) ? 14 : 30)), t);
 		}
+	}
+	// Sequence: how far it is, or what the grid shows
+	if (u.seq_ok && u.s.seq && !scope->demodOn()) {
+		const struct wave_hdr &h = u.hdr;
+
+		if (u.seq_running)
+			t = QString("%1 of %2 segments").arg(u.seq_done).arg(u.s.seq_count);
+		else if (!u.have_frame || !(h.status & WAVE_ST_SEQ))
+			t.clear();
+		else if (h.seg != 0)
+			t = QString("Segment %1 of %2, at %3").arg(h.seg).arg(h.seg_done).arg(lcEng(double(h.seg_time), "s", 6));
+		else
+			t = h.seg_done < u.s.seq_count ? QString("%1 of %2 segments").arg(h.seg_done).arg(u.s.seq_count) :
+			    QString("All %1 segments").arg(h.seg_done);
+		p.setFont(small);
+		p.setPen(ink);
+		p.drawText(QPointF(GX + 4, GY + GH - 5), t);
+	}
+	// RIS: the sets of points still missing, or missing in the frame shown
+	if (ui_ris_bins(&u) != 0 && !scope->demodOn() && u.ris_have < u.ris_need) {
+		p.setFont(small);
+		p.setPen(ink);
+		p.drawText(QPointF(GX + 4, GY + GH - 5), QString("RIS: %1 of %2").arg(u.ris_have).arg(u.ris_need));
 	}
 	// frames/s, render time and layer redraws/s, small, for tuning
 	p.setPen(dim);

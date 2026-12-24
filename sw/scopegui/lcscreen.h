@@ -53,6 +53,8 @@ private:
 	void drawBottom(QPainter &p);
 	void drawTop(QPainter &p);
 	void drawLive(QPainter &p);
+	void drawCursors(QPainter &p);
+	void drawParams(QPainter &p);
 	void drawPowerOff(QPainter &p);
 	QByteArray layerKey() const;
 	void drawLayer(const QPointF &org, double s);

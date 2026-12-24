@@ -184,6 +184,8 @@ void wave_sim_timebase(void *sim, double sample_ns, uint32_t rec_points)
 
 	w->sample_ns = sample_ns;
 	w->rec = rec_points;
+	w->seq_done = 0;
+	w->seq_run = false;
 }
 
 void wave_sim_trigger(void *sim, int src, int slope, int cpl, float level_div)
@@ -197,26 +199,84 @@ void wave_sim_trigger(void *sim, int src, int slope, int cpl, float level_div)
 	w->tc_stale = true;
 }
 
-/* a time in [0, period) where the source crosses the level with the slope; false if it never does */
-static bool find_crossing(struct wave_sim *w, double *tc)
+void wave_sim_smart(void *sim, int type, double lt_s, double gt_s)
+{
+	struct wave_sim *w = sim;
+
+	w->smart = lt_s > 0 || gt_s > 0 || type >= UI_TRIG_RUNT ? type : UI_TRIG_EDGE;
+	w->smart_lt = lt_s;
+	w->smart_gt = gt_s;
+	w->tc_stale = true;
+}
+
+void wave_sim_upper(void *sim, float upper_div)
+{
+	struct wave_sim *w = sim;
+
+	w->trig_upper_div = upper_div;
+	w->tc_stale = true;
+}
+
+/* a time in [0, period) where the source crosses the level, falling or rising; false if it never does */
+static bool cross(struct wave_sim *w, float level, bool falling, double *tc)
 {
 	int ch = w->trig_src, i, n = 4000;
 	double per = period_s(ch), a, b, ta;
 
-	if (ch == 2)
-		return false;
 	a = to_div(w, ch, sig(w, ch, 0, false));
 	for (i = 1; i <= n; i++) {
 		ta = per * i / n;
 		b = to_div(w, ch, sig(w, ch, ta, false));
-		if (w->trig_slope ? (a > w->trig_level_div && b <= w->trig_level_div) :
-		    (a < w->trig_level_div && b >= w->trig_level_div)) {
-			*tc = ta - per / n * (b - w->trig_level_div) / (b - a);
+		if (falling ? (a > level && b <= level) : (a < level && b >= level)) {
+			*tc = ta - per / n * (b - level) / (b - a);
 			return true;
 		}
 		a = b;
 	}
 	return false;
+}
+
+/* the trigger in the source's period: an edge, the end of a pulse, period or runt that passes the limits, a dropout, or
+ * the end of an edge between two levels */
+static bool find_crossing(struct wave_sim *w, double *tc)
+{
+	const bool runt = w->smart == UI_TRIG_RUNT, width = w->smart == UI_TRIG_WIDTH || runt;
+	const bool falling = (w->trig_slope != 0) != width;
+	const double per = period_s(w->trig_src), lt = w->smart_lt, gt = w->smart_gt;
+	/* a negative runt or slew goes down through the upper level first */
+	const bool upper = (runt || w->smart == UI_TRIG_SLEW) && w->trig_slope != 0;
+	const float level = upper ? w->trig_upper_div : w->trig_level_div, second = upper ? w->trig_level_div : w->trig_upper_div;
+	double t, start, other;
+
+	if (w->trig_src == 2 || !cross(w, level, falling, &t))
+		return false;
+	*tc = t;
+	if (w->smart == UI_TRIG_EDGE)
+		return true;
+	if (w->smart == UI_TRIG_DROPOUT) {		/* gt after the edge, if the next one is not there yet */
+		*tc = t + gt - (t + gt >= per ? per : 0);
+		return per > gt;
+	}
+	start = t - per;
+	if (w->smart == UI_TRIG_SLEW) {
+		start = t;
+		if (!cross(w, second, falling, &t))
+			return false;
+		*tc = t;
+		start -= start > t ? per : 0;
+	}
+	if (width) {
+		if (!cross(w, level, !falling, &start))
+			return false;
+		/* periodic: a runt's pulses never get to the other level */
+		if (runt && cross(w, second, falling, &other))
+			return false;
+		start -= start > t ? per : 0;
+	}
+	t -= start;
+	if (lt <= 0 && gt <= 0)
+		return true;
+	return lt <= 0 ? t >= gt : gt <= 0 ? t <= lt : lt > gt ? t >= gt && t <= lt : t <= lt || t >= gt;
 }
 
 static void sim_channels(const struct wave_sim *w, struct wave_hdr *h)
@@ -285,6 +345,113 @@ static size_t sim_roll(struct wave_sim *w, const struct wave_req *req, uint8_t *
 	return sizeof(*h) + (size_t)m * n;
 }
 
+void wave_sim_sequence(void *sim, int count, double auto_s)
+{
+	struct wave_sim *w = sim;
+
+	(void)auto_s;
+	w->seq_count = count;
+	w->seq_done = 0;
+	w->seq_run = false;
+}
+
+/* sequence as the adapter does it (wave_proto.h) */
+static size_t sim_seq(struct wave_sim *w, const struct wave_req *req, uint8_t *out, unsigned points)
+{
+	struct wave_hdr *h = (struct wave_hdr *)out;
+	int8_t *data = (int8_t *)(out + sizeof(*h));
+	const double s = w->sample_ns * 1e-9;
+	const unsigned decim = w->rec / points, pct = req->trig_pct != 0 ? req->trig_pct : 50;
+	unsigned per = 0, group = 1, slots, i, g, m = 0;
+	double pre = w->delay_s > 0 ? -w->delay_s : w->rec * s * pct / 100.0;
+	int ch, k, n;
+
+	h->points = 0;
+	h->status = WAVE_ST_RETRY | WAVE_ST_SEQ;
+	if (w->seq_count == 0)
+		return sizeof(*h);
+	if (req->roll_pos == 0) {
+		if (req->flags & WAVE_REQ_FORCE) {
+			w->seq_run = false;
+		} else if (!w->seq_run && (w->seq_done == 0 || w->seq_sent)) {
+			w->seq_run = true;
+			w->seq_sent = false;
+			w->seq_done = 0;
+		}
+		if (w->tc_stale) {
+			w->tc_valid = find_crossing(w, &w->tc);
+			w->tc_stale = false;
+		}
+		for (n = w->seq_count / 5 + 1; w->seq_run && w->tc_valid && n > 0; n--) {
+			const double per_s = period_s(w->trig_src);
+
+			w->t_us += 1000 + urand(w) * 500;
+			w->seq_t[w->seq_done] = w->tc + floor(w->t_us * 1e-6 / per_s) * per_s;
+			if (++w->seq_done == w->seq_count)
+				w->seq_run = false;
+		}
+		h->seg_done = (uint16_t)w->seq_done;
+		if (w->seq_run) {
+			h->status = WAVE_ST_TIMEOUT | WAVE_ST_SEQ;
+			return sizeof(*h);
+		}
+	}
+	if (w->seq_run || w->seq_done == 0 || (req->roll_pos > w->seq_done && req->roll_pos != WAVE_SEQ_ALL))
+		return sizeof(*h);
+	h->status = WAVE_ST_TRIGGERED | WAVE_ST_SEQ;
+	h->seg_done = (uint16_t)w->seq_done;
+	h->decim = decim;
+	h->rec_points = w->rec;
+	h->sample_ns = w->sample_ns;
+	sim_channels(w, h);
+	if (req->roll_pos != 0 && req->roll_pos != WAVE_SEQ_ALL) {
+		k = req->roll_pos - 1;
+		h->points = (uint16_t)points;
+		h->seg = req->roll_pos;
+		h->seg_time = (float)(w->seq_t[k] - w->seq_t[0]);
+		h->trig_pos = (float)(pre / s / decim);
+	} else {
+		k = -1;
+		w->seq_sent = true;
+		per = WAVE_POINTS_MAX / (unsigned)w->seq_count;
+		per = per > points ? points : per;
+		if (per < 16) {
+			per = 2;
+			group = ((unsigned)w->seq_count + WAVE_POINTS_MAX / 2 - 1) / (WAVE_POINTS_MAX / 2);
+		}
+		slots = ((unsigned)w->seq_done + group - 1) / group;
+		h->points = (uint16_t)(slots * per);
+		h->roll_first = ((unsigned)w->seq_count + group - 1) / group * per;
+	}
+	for (ch = 0; ch < UI_CHANNELS; ch++) {
+		int8_t *d = data + m * h->points;
+
+		if (!(req->ch_mask & (1u << ch)) || (w->inputs != 0 && !(w->inputs & (1u << ch))))
+			continue;
+		for (i = 0; i < h->points; i++) {
+			if (k >= 0) {
+				d[i] = sim_count(w, ch, w->seq_t[k] - pre + (double)i * decim * s);
+			} else if (per > 2) {
+				d[i] = sim_count(w, ch, w->seq_t[i / per] - pre + (double)(i % per) * (points / per) * decim * s);
+			} else {
+				/* the minimum, then the maximum, of 32 samples */
+				int v = i % 2 == 0 ? 127 : -128;
+
+				for (g = 0; g < 32; g++) {
+					const int c = sim_count(w, ch, w->seq_t[i / 2 * group] - pre + w->rec * s * g / 32);
+
+					v = i % 2 == 0 ? (c < v ? c : v) : c > v ? c : v;
+				}
+				d[i] = (int8_t)v;
+			}
+		}
+		h->ch_mask |= (uint8_t)(1u << ch);
+		m++;
+	}
+	h->time_us = (uint64_t)w->t_us;
+	return sizeof(*h) + (size_t)m * h->points;
+}
+
 size_t wave_sim_frame(struct wave_sim *w, const struct wave_req *req, uint32_t seq, uint8_t *out, size_t max)
 {
 	struct wave_hdr *h = (struct wave_hdr *)out;
@@ -306,6 +473,8 @@ size_t wave_sim_frame(struct wave_sim *w, const struct wave_req *req, uint32_t s
 	if (req->flags & WAVE_REQ_ROLL)
 		return sim_roll(w, req, out, points);
 	w->roll_on = false;	/* a frame ends a roll, as on the adapter */
+	if (req->flags & WAVE_REQ_SEQ)
+		return sim_seq(w, req, out, points);
 	decim = w->rec / points;
 	pct = req->trig_pct != 0 ? req->trig_pct : 50;
 	h->decim = decim;
@@ -321,6 +490,7 @@ size_t wave_sim_frame(struct wave_sim *w, const struct wave_req *req, uint32_t s
 	trig = !(req->flags & WAVE_REQ_FORCE) && w->tc_valid;
 	tc = w->tc;
 	if (trig) {
+		ip = w->delay_s > 0 ? -w->delay_s / s - urand(w) : ip;
 		t0 = tc - ip * s;
 		h->status = WAVE_ST_TRIGGERED;
 		h->trig_pos = (float)((ip - (w->rec - (double)points * decim)) / decim);
@@ -334,7 +504,7 @@ size_t wave_sim_frame(struct wave_sim *w, const struct wave_req *req, uint32_t s
 		return sizeof(*h);
 	}
 	for (ch = 0; ch < UI_CHANNELS; ch++) {
-		if (!(req->ch_mask & (1u << ch)))
+		if (!(req->ch_mask & (1u << ch)) || (w->inputs != 0 && !(w->inputs & (1u << ch))))
 			continue;
 		for (i = 0; i < points; i++)
 			data[k * points + i] = sim_count(w, ch, t0 + ((double)(w->rec - points * decim) + (double)i * decim) * s);

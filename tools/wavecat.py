@@ -10,12 +10,13 @@ import time
 
 PORT = 5001
 REQ = struct.Struct('<IHHHHBBH')                         # 16 bytes
-HDR = struct.Struct('<IHHIHHBBBBIIIdffQ8x')              # 64 bytes, then 4 x wave_ch
+HDR = struct.Struct('<IHHIHHBBBBIIIdffQHHf')              # 64 bytes, then 4 x wave_ch
 CH = struct.Struct('<fffBBBB')                           # 16 bytes
 REQ_MAGIC, HDR_MAGIC, VERSION = 0x5257434c, 0x4657434c, 1
 ST = {1: 'TRIGGERED', 2: 'AUTO', 4: 'TIMEOUT', 8: 'ERROR'}
-REQ_AUTO, REQ_FORCE, REQ_ROLL = 1, 2, 4                 # wave_req.flags
-ST_ERROR, ST_ROLL, ST_ROLL_START = 0x8, 0x20, 0x40      # wave_hdr.status
+REQ_AUTO, REQ_FORCE, REQ_ROLL, REQ_SEQ = 1, 2, 4, 8     # wave_req.flags
+SEQ_ALL = 0xffff                                        # REQ_SEQ: roll_pos for all segments again
+ST_ERROR, ST_RETRY, ST_ROLL, ST_ROLL_START, ST_SEQ = 0x8, 0x10, 0x20, 0x40, 0x80     # wave_hdr.status
 CPL = ['DC1M', 'AC1M', 'GND', 'DC50']
 BWL = ['full', '200M', '25M']
 
@@ -31,13 +32,13 @@ def recv_all(s, n):
 
 
 def frame(s, points=1024, mask=0xf, timeout_ms=200, flags=1, pct=50, roll_pos=0):
-    """one request (flags 1 AUTO, 2 FORCE, 4 ROLL: the points after roll_pos, wave_proto.h)"""
+    """one request (flags 1 AUTO, 2 FORCE, 4 ROLL: the points after roll_pos, 8 SEQ: segment roll_pos; wave_proto.h)"""
     s.sendall(REQ.pack(REQ_MAGIC, VERSION, flags, timeout_ms, points, mask, pct, roll_pos & 0xffff))
     raw = recv_all(s, 128)
     f = HDR.unpack_from(raw)
     h = dict(zip(('magic', 'version', 'hdr_bytes', 'seq', 'status', 'points', 'ch_mask', 'bits', 'trig_src',
                   'trig_slope', 'decim', 'rec_points', 'roll_first', 'sample_ns', 'trig_pos', 'trig_level_div',
-                  'time_us'), f))
+                  'time_us', 'seg_done', 'seg', 'seg_time'), f))
     if h['magic'] != HDR_MAGIC:
         raise ValueError('bad magic %08x' % h['magic'])
     h['ch'] = [dict(zip(('volts_per_div', 'offset_div', 'counts_per_div', 'coupling', 'bwl', 'range', 'flags'),

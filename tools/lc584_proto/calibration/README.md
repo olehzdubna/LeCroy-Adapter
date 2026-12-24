@@ -5,13 +5,15 @@ One directory per copy, named by the date it was taken from the adapter's µSD c
 | Copy | Scope | Format | Size | MD5 |
 |---|---|---|---|---|
 | `2026-12-22/cal584.bin` | LC584 | 3 | 5268 bytes | `ace35652a2a1a829c15df90010d2d29a` |
+| `2026-12-24/cal584.bin` | LC584 | 4 | 5764 bytes | `f63adc082e343b11a07aefb3959a1d17` |
 | `2026-12-22/cal93.bin` | 9304 | 1 | 668 bytes | `64ac34030299c219df67a2c08094dda6` |
 | `2026-12-22/cal9374.bin` | 9374 | 2 | 776 bytes | `e03c85a13c748753c084708329d0c837` |
 
 Each file has a checksum, which the firmware tests when it loads the file:
 
 - `cal584.bin`: the V/div table (gain, zero and codes per division), the ADC trims and the VAR knots of all four inputs
-  (`lc584_cal_pack()` in `sw/model/lc584.c`, docs/12 §11.14–11.20).
+  (`lc584_cal_pack()` in `sw/model/lc584.c`, docs/12 §11.14–11.20); format 4 also the interleave sets. The 2026-12-24
+  copy is from just before the trigger levels (format 5, docs/12 §11.30); firmware older than that needs it.
 - `cal93.bin`: the 9304's trigger threshold lines and V/div table (`m93xx_cal_pack()`, docs/18 part 8).
 - `cal9374.bin`: the 9374's V/div table with the G codes, and the trigger threshold lines (`m937x_cal_pack()`,
   docs/19 §2.16–2.23).

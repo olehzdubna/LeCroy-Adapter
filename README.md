@@ -9,19 +9,21 @@ This repository contains:
 - **the firmware**, on RTEMS 7, plus host tools;
 - **the reverse-engineering notes** behind both.
 
+**Videos** of the project: [youtube.com/@HerdingElectrons2](https://www.youtube.com/@HerdingElectrons2)
+
 The adapter board connects the BBB's GPMC bus to the scope's 68k-style backplane with 74-series logic and no
 CPLD or FPGA. It has a PAGE/CTRL/STATUS register set, Intel→Motorola strobe logic, DSACK→WAIT and a bus time-out.
 
-## Status (2026-12-20)
+## Status (2026-12-24)
 
 | | |
 |---|---|
 | **Rev C board** | Built (ordered 2026-10-25). Runs in a 9304 and a 9374: identification, front end, calibration, trigger, time base and acquisition are being brought up (`docs/16`, `docs/18`, `docs/19`). |
 | **Rev D board** | Built; runs in a 9314 and an LC584 since 2026-12-12 (`docs/12` §11). Turns the rev C bodges into parts and moves the BBB and J1 for the LC584's shield. Open on the 9314: MTB411 reads are stable only about 600 ns into the cycle. |
 | **Rev D1 board** | Rev D with side cut-outs at J1, the battery connector on the top side and a cleaned-up silkscreen. Fab files are done; not ordered yet (`docs/12` §9). |
-| **LC584** | Acquires on all four channels, 2 GS/s each, and 8 GS/s on one input with host scripts. The gain of all four inputs is calibrated with the CAL signal (`docs/12` §11.3–11.17). The firmware sets V/div from that table (with the ADC trims, kept on the µSD card) and reads the CAL level to 0.1 % from 5 mV to 1 V/div; it serves live frames on the wave port, 40 to 247 frames/s on four channels (`docs/12` §11.18). Time bases down to 10 s/div through the MTB411 divider, with a roll mode from 100 ms/div (§11.19, §11.21–11.22); any V/div from 2 mV to 10 V (VAR, §11.20); full-rate records of one channel, 65535 samples in about 90 ms (`docs/23`). A hardware edge trigger on all four channels, on by default, its level not calibrated yet (§11.23); the screen goes down to 1 ns/div with sin(x)/x between the samples (`docs/20`). |
+| **LC584** | Acquires on all four channels, 2 GS/s each, and 8 GS/s on one input with host scripts. The gain of all four inputs is calibrated with the CAL signal (`docs/12` §11.3–11.17). The firmware sets V/div from that table (with the ADC trims, kept on the µSD card) and reads the CAL level to 0.1 % from 5 mV to 1 V/div; it serves live frames on the wave port, 40 to 247 frames/s on four channels (`docs/12` §11.18). Time bases down to 10 s/div through the MTB411 divider, with a roll mode from 100 ms/div (§11.19, §11.21–11.22); any V/div from 2 mV to 10 V (VAR, §11.20); full-rate records of one channel, 65535 samples in about 90 ms (`docs/23`). A hardware edge trigger on all four channels, its level corrected per channel (§11.23, §11.30), and the SMART triggers: pulse width, interval, dropout, runt and slew rate (§11.27–11.32). Records up to 2 M samples a channel, 8 M on one; Channel Use (4 GS/s on two channels, 8 GS/s on one), Sequence and RIS (§11.24–11.26); the screen goes down to 1 ns/div with sin(x)/x between the samples (`docs/20`). |
 | **Firmware** | RTEMS 7 on the BBB. A bring-up shell, telnet and a script port over the network, in-place updates, the front-panel link and HDMI output (`sw/README.md`, `docs/17`). A USB CDC Ethernet link to a BeagleBone AI-64 host, with the front panel's key and knob events on TCP port 5002 (`docs/17` §4.7, `docs/20` §7). |
-| **Screen / UI** | Portable C core (`docs/20`). Runs in a Qt6 desktop mock-up of the 93xx front panel, and full screen on a BeagleBone AI-64 in the LC-series screen layout, driven by the LC584's own front panel over the USB link (`sw/scopegui`, `docs/20` §7). It shows the LC584's live traces from the adapter's wave port (`--sim` for simulated ones), the processing traces A–D with FFT (`docs/22`), and a demodulator that shows the constellation of a BPSK, QPSK, 8PSK or 16-QAM carrier with its EVM and MER (`docs/23`). The instrument starts by itself: a service on the AI-64 reboots the BBB and runs the start commands (`sw/ai64/README.md`). UTILITIES, POWER OFF shuts both boards down and switches the LC584's supply off (`docs/20` §7). |
+| **Screen / UI** | Portable C core (`docs/20`). Runs in a Qt6 desktop mock-up of the 93xx front panel, and full screen on a BeagleBone AI-64 in the LC-series screen layout, driven by the LC584's own front panel over the USB link (`sw/scopegui`, `docs/20` §7). It shows the LC584's live traces from the adapter's wave port (`--sim` for simulated ones), the processing traces A–D with FFT (`docs/22`), cursors and 38 waveform parameters with statistics (`docs/24`), and a demodulator that shows the constellation of a BPSK, QPSK, 8PSK or 16-QAM carrier with its EVM and MER (`docs/23`). The instrument starts by itself: a service on the AI-64 reboots the BBB and runs the start commands (`sw/ai64/README.md`). UTILITIES, POWER OFF shuts both boards down and switches the LC584's supply off (`docs/20` §7). |
 
 ## Layout
 
@@ -31,7 +33,7 @@ CPLD or FPGA. It has a PAGE/CTRL/STATUS register set, Intel→Motorola strobe lo
 | `hw/lc584gpmc_revD/` | Rev D adapter: the same flow. The routed board is rev D1; fab files are in `fab/` (rev D) and `fab/revD1/` |
 | `hw/front_panel_9374/` | 9374 front frame that takes an iPad 2 9.7" LCD in place of the CRT: FreeCAD script, STEP, STL print parts (`docs/21`) |
 | `hw/front_panel_lc584/` | LC584 frame that takes an iPad 3 9.7" LCD in place of the CRT: FreeCAD script, STEP, STL print parts |
-| `sw/` | Adapter firmware (RTEMS 7, BBB), host tests, Qt6 panel mock-up, the AI-64 scope screen (`scopegui/`), waveform math and the demodulator (`math/`) and the AI-64's Yocto layer (`ai64/`); see `sw/README.md` and `sw/ai64/README.md` |
+| `sw/` | Adapter firmware (RTEMS 7, BBB), host tests, Qt6 panel mock-up, the AI-64 scope screen (`scopegui/`), waveform math, parameters and the demodulator (`math/`) and the AI-64's Yocto layer (`ai64/`); see `sw/README.md` and `sw/ai64/README.md` |
 | `tools/` | Network client for the adapter, front-panel capture decoder, the LC584 floppy-boot test rig (`lc584_test/`), the LC584 acquisition and gain-calibration scripts (`lc584_proto/`), Ghidra scripts, font generator |
 | `docs/` | Reverse-engineering notes and design documents; the index is `docs/README.md` |
 

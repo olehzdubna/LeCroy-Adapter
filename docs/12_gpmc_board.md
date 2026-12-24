@@ -2843,3 +2843,250 @@ The screen refreshes well at 20 to 100 ns/div, where the software search had nea
 **Not the trigger:** a script that opened a new connection per command ran the BBB out of sockets
 (`kern.ipc.maxsockets`) for about a minute; it recovered by itself. Send many commands over one connection
 (`bbbcmd.py HOST -`).
+
+### 11.24 Channel Use: two inputs at 4 GS/s, one at 8 GS/s, 8 M records (2026-12-24)
+
+Firmware 1224-1426, `lc584_use()`; the CAL output on BNC 1, the other inputs open. `tools/use584.py`: 0 bad.
+
+- **Routing:** all eleven choices (each input alone, each pair, all four) at every rate they have bring the right input
+  to the right record: the square wave on input 1 only, the open inputs flat at the offsets set for them. That settles
+  the pairs not tried in §11.9 and **a two-channel path word at N = 1 (4 GS/s on two inputs)**.
+- **The trigger's place** (edge less trigger, 30 records each) with 9.3.0's latencies 30, 46 and 60:
+
+  | Inputs | 8 GS/s | 4 GS/s | 2 GS/s | 1 GS/s |
+  |---|---|---|---|---|
+  | four | – | – | +125 ps, sd 18 | +217 ps, sd 53 |
+  | two | – | −95 ps, sd 20 | −13 ps, sd 24 | +16 ps, sd 52 |
+  | one | +30 ps, sd 16 | +3 ps, sd 18 | −18 ps, sd 23 | +1 ps, sd 55 |
+
+- **Records** of 1 M to 8.16 M on one and two inputs, trigger at 10, 50 and 90 %: every edge in its place. A frame of
+  1024 points from 2 M × 4, 4 M × 2 or 8 M × 1 takes 0.33 s, a short one at 8 GS/s 3 ms.
+- **The ADCs** (`tools/ilvcal584.py`, the internal 30.65 MHz square wave, §11.12's method), before and after the
+  corrections; rms over the 16 ADCs:
+
+  | Set | Time, ps | Gain, % | Offset, counts |
+  |---|---|---|---|
+  | 4f: four inputs, 2 GS/s | 22.6 → 1.4 | 0.20 → 0.03 | 1.25 → 0.06 |
+  | 2f: two inputs, 4 GS/s | 4.3 → 1.1 | 0.24 → 0.02 | 1.67 → 0.05 |
+  | 1f: one input, 4 GS/s | 3.0 → 1.4 | 0.21 → 0.03 | 0.69 → 0.05 |
+  | 1ff: one input, 8 GS/s | 3.7 → 1.8 | 0.27 → 0.03 | 1.40 → 0.03 |
+  | 2: two inputs, up to 2 GS/s | about 26, left | 0.20 → 0.03 | 0.99 → 0.07 |
+  | 1: one input, up to 2 GS/s | about 30, left | 0.23 → 0.03 | 0.70 → 0.06 |
+
+  - Times of 2f are inside each pair of digitizers. The time between the two pairs is not measured.
+  - **At N = 2 with ENPP 2 the ADCs' times are not constant:** a pattern of ±40 to ±100 ps over four samples, which
+    moves by two samples from one acquisition to the next (the open point of §11.12). At N = 1 there is none. So no
+    delay setting removes it, and the sets 1 and 2 keep the nominal delays.
+- **The internal calibration signal reaches the inputs one after the other:** input 2, 3 and 4 see it 0.42 to 0.47,
+  0.79 and 1.23 ns after input 1, in every mode. It cannot align inputs with each other.
+- **The calibration oscillator (CALOSC bit 4) has to be off for normal use:** left on, its signal reaches every input
+  in the normal front-end position, over the whole ADC range at 200 mV/div. `calbnc` leaves the bit alone, as the CAL
+  BNC has another source; `lc584 cal off` clears it.
+- **Saved** on the BBB's card (`cal save`, file version 4). Firmware up to 1224-1401 reads version 3 at most: for it
+  the file from before is `/sd/cal584_v3.bin`, to be copied back over `cal584.bin`.
+
+### 11.25 Sequence, and the end of a slow record (2026-12-24)
+
+`lc584_seq_arm()`, `lc584_seq_next()`, `lc584_seq_select()`; firmware command `seq584`, wave request WAVE_REQ_SEQ.
+
+- Each segment is a ring of its own in the MAM424s (its record and 5 blocks), the first ones on chip a, the rest on b;
+  no ring goes over the end of a chip. SR bit 0 and the reload values name the chip and block a ring starts at.
+- At a segment's end the task reads the stop block, IT, RT and the time stamp (MTB411 +0x1A, +0x1C), clears, and starts
+  the next ring; PE, PO, the trigger and the clock stay as they are. The MTB411's _ITMB wakes it through
+  GPIO0_15's falling edge; without an edge it polls each 1 ms tick.
+- **First run** (firmware 1224-1448, 2026-12-24): 2 to 4096 segments on one, two and four inputs at 0.125 to 10 ns a
+  sample complete, 12 to 18 segments of each read back with every edge in its place, on both chips. From a segment's end
+  (the edge of _ITMB, one for each segment) to the next start 53 µs, at most 69 (the manual: 30 typical, 65 at most).
+- **The status is late after an arm:** from 50 ns a sample on, the MTB411 still showed the last record's end when it
+  was read right after the next arm, and segments "ended" 55 µs apart with IT = RT = 0. The status follows the block
+  clock, and is believed only after the blocks a record has to take.
+- **And early at the end:** the status shows the end up to a block before the last block is in; read then, the stop block
+  is one too low and the record 64 samples early. Seen from 2 µs a sample on, in sequences and in plain triggered frames
+  (there 8 of 12 at 10 µs a sample), whenever a poll came in between. _ITMB falls at the end itself, once for each
+  segment: `lc584_acq_complete()` waits for it, or for two blocks more.
+- **The time stamp** (+0x1A, +0x1C) counts 64 periods of the divided clock, N × 16 ns, from CTS on, also when ENPP makes
+  the digitizers slower: 16.000 ns at N = 1, 31.994 at 2, 639.996 at 40. It is the count at the clock edge that took the
+  trigger in, so that stamp × N × 16 ns − (IT, RT, MCG RT as in §11.23) is the trigger itself (`lc584_trig_time()`): 100.000 µs
+  between the triggers of a 10 kHz signal at 10 ns a sample, where the stamp alone moves by 640 ns.
+- **With both corrected** (firmware 1224-1501, `tools/seq584.py`: 0 bad): sequences right at every rate tried, 0.125 ns
+  to 20 µs a sample, and 100 plain triggered frames at 1 to 20 µs. From a segment's end to the next start 54 to 56 µs, at
+  most 72, but once 5.3 ms at 20 µs a sample (that segment and the next ones were right; not explained). The order of
+  the segments, STOP on the way and AUTO's end work. The triggers of a 1 to 10 kHz square wave by the stamps: within
+  0.8 ns of an even grid, sd 0.16 to 0.27 ns at every rate.
+
+### 11.26 RIS (2026-12-24, firmware 1224-1509)
+
+`lc584_ris_*()`, `tb584 <ps/1000> <points> exact <post> 1234 ris`; the wave port's frames then come from many triggers.
+
+- 9.3.0 divides the 500 ps between two samples into bins, sorts the triggered records by where the trigger falls, keeps
+  the one nearest to each bin and gives up after 2000 triggers that bring nothing (04 §4.4). Its manual: 200 ps/div to
+  1 µs/div, 104 triggers on average, AUTO shows what there is each second.
+- Here 25, 10, 5 or 2 steps of 20 to 250 ps. A record's trigger place (`lc584_trig_pos()`, IT and RT to 10 ps) gives its
+  step; with 25 steps at random places all are there after 25 × (1 + 1/2 .. + 1/25) = 95 triggers on average. Only the
+  steps the screen's points need are waited for.
+- The records are taken as a sequence's segments, up to 100 between two readouts, and only those used are read.
+- Measured with the CAL square wave on BNC 1 (`tools/ris584.py`, 0 bad):
+  - All 54 frames complete, at 20, 50, 100 and 250 ps and 20 kHz to 1 MHz. At 20 ps a point (25 sets): 17 to 20 ms a
+    frame, 100 to 400 triggers, counted in whole batches of 100.
+  - A rising edge at 20 ps against the mean of 60 single shots at 8 GS/s: 90 ps later, and with that taken off at most
+    1.6 counts different (rms 0.7), steepest 105 counts/ns. Where the 90 ps come from is not known.
+  - From point to point rms 1.4 counts, worst 6.
+  - 500 Hz in requests of 40 ms: 15, 21, 23, 23, 25 of 25 sets. AUTO without a trigger shows an untriggered record.
+  - Not measured: signals from another generator, delay after the trigger, inputs 2 to 4.
+- An unfinished frame starts again when a setting changes: `lregs.gen`, and the gain and offset DACs, which `gen` does
+  not count.
+
+### 11.27 Triggers on pulse width and interval
+
+`lc584_smart_set()`, `lc584_ee_read()`, `lc584_std_parse()`, `trig584 width|interval [lt <ns>] [gt <ns>]`, `trig584 edge`, `trig584 std`.
+
+- **Program** (9.3.0's modes PULS_ and INTV_): the comparator gives the sign (inverted for falling edges and, as the chip
+  measures the low pulse, for positive pulses); the trigger unit takes the source, with bit 7 of pat_h for widths; lat 0x29 or 0x27; sync 0xC4 for widths.
+- **Conditions:** cond 02, 03 (width), 0A, 0B (interval) for "not shorter", "not longer". Two limits take two units: the
+  trigger unit has the lower limit and 00, 01 or 08, 09 for inside, outside, qualifier 3 the upper one and 9F;
+  valcasc 0x51.
+- **Limits from 100 ns to 20 s:** the count n = (t - 13 ns) / 2 ns - 1. The time register holds 0x40 and n mod 16, the
+  MTB411's timer (n / 16) x 2 - 1: T1 for the trigger unit, T2 for qualifier 3 [read: `ae404`, the timers' order for
+  boards that are not revision B at 0xB1D64]. This answers mst429.md's open question on the extended count.
+- **Delay lines:** each unit's stands at 10 ns, by its factory curve: EEPROM records "9614-3 STd1" (trigger unit, DAC E
+  address 8) and "STd2" (qualifier 3, address 7). Read once, before the first such trigger. Limits below 100 ns use
+  the lines alone: §11.29.
+- **Measured** 2026-12-24 (`tools/smart584.py`, firmware 1224-1541, CAL signals on BNC 1), 0 bad: >=, <=, inside and
+  outside for widths of 500 ns to 50 us and intervals of 500 ns to 1 ms, both signs, limits 20 % off; a 25 ns pulse is
+  under 100 ns. The trigger is 0.2 ns before the end of the pulse or interval (sd 0.06 ns), with the edge trigger's skew.
+  ">=" changes over at +1.0 to +3.7 ns, "<=" at -1.8 to +1.2 ns. RIS and Sequence tests: 0 bad.
+- **What the first runs showed** [measured]:
+  - The delay line's code matters: at 0x2000 the limits do nothing; 0x400 more moves them by 2 ns (-5 ns at 0x400, +7 ns at
+    0x1800). Without the EEPROM the code is 0x1000.
+  - The chip measures the low pulse: the comparator is inverted for positive pulses.
+  - With two limits the condition belongs to the trigger unit and 9F to qualifier 3; the other way round it never triggers.
+- **The EEPROM** takes no word address on this board and gives the slave's own address before the data. `lc584_ee_read()` reads
+  the ring of 2 KB in one go from wherever it stands and turns it to the header; the first try after a start can find the
+  bus busy, the controller's init frees it. Records: E, A, B, C, D, STd1..4 (STd2..4 alike in the parts compared). 10 ns is
+  code 0x0D9A (width), 0x0FF2 (interval) for the trigger unit, 0x0DF8, 0x1016 for qualifier 3.
+- Open: inputs 2 to 4, other signals than CAL.
+
+### 11.28 Dropout trigger
+
+- `trig584 dropout gt <ns>`, type Dropout in TRIGGER SETUP: triggers the set time after an edge of the chosen slope when no
+  other such edge has followed; each edge starts the time again. 100 ns to 20 s.
+- 9.3.0's stage 47, TOUT_RE [read]: as the interval trigger of §11.27 (lat 0x27, T1, the interval curve) with cond 0x0E and
+  sync 0xC2. Its other two, TOUT_NR and TOUT_STAT, are not used by its menus.
+- **Measured** 2026-12-24 (`tools/smart584.py`, firmware 1224-1548, CAL signals on BNC 1), 0 bad: triggers with the time at
+  0.8 periods and not at 1.2 (500 ns, 1 us, 1 ms periods, both slopes). For times of 100 to 480 ns the trigger is 0.6 to
+  1.0 ns early, sd 0.5 to 0.7 ns: about what steps of 2 ns give (0.58) when the count does not start with the edge [inferred].
+  Widths, intervals, RIS and Sequence as before: 0 bad.
+- Open: the trigger's place for times over 480 ns, inputs 2 to 4, a signal that really stops.
+
+### 11.29 Trigger times below 100 ns
+
+- Widths from 600 ps, intervals and dropouts from 2 ns, the manual's limits. `trig584 width|interval|dropout` as before.
+- **9.3.0** [read: `Mst429_encodeTime` b1720, the curve's choice c802c]: the unit's delay line measures alone and its timer
+  is 0. From 10 ns on the time register is 0xA0 and the line stands at the time by the EEPROM's "<100ns" curve; below
+  10 ns 0xE0 and the "<10ns" curve. Where the test is "not longer than" (one limit, the upper one of a range, the lower
+  one for "outside") the line gets 0.9 ns less, below 10 ns 0.12 ns less.
+- The curves are needed: without them `lc584_smart_set()` refuses such a limit (-ENOENT).
+- **Measured** 2026-12-24 (`tools/smart584.py` part 4, firmware 1224-1555, CAL signals on BNC 1):
+  - Dropouts of 2 to 9.9 ns: the trigger is 0.11 to 0.23 ns early (sd 0.03 at most). 10 to 99 ns: 0.04 ns early to
+    0.42 ns late (sd 0.08 at most). Both slopes.
+  - The CAL BNC's 25 ns pulse, 27.17 ns wide in the records at the centre: ">=" changes over at +0.33 ns, "<=" at
+    +0.14 ns. One and two limits from 0.6 to 1200 ns on it and its 1000 ns period: 18 of 18 right.
+  - At levels off the centre the widths do not fit the records: at -1.5 divisions +5.58 and +3.33 ns, at +1.5 divisions
+    -2.58 and -4.08 ns. Next point.
+  - **Edges and widths against the level** (`tools/edge584.py`, the same pulse, levels as they act by the next point): the
+    trigger is 0.08 to 0.17 ns before the rising edge from -2 to +0.5 divisions, 0.10 to 0.19 ns before the falling one
+    from +2 to -0.5. So the trigger path is not slower on the steep part. Late, and scattered, only where the edge ends:
+    rising +1.84 ns at +1.5 and +3.46 at +2 divisions, falling +1.95 at -1.5 and +10.1 at -2. The chip's width is within
+    0.4 ns of the record's from -0.5 to +1 division, +1.85 ns at -1, +3.43 at -1.5, +2.61 at +1.5, +6.25 at +2, +15.0
+    at -2. There the pulse is flat: its width in the record changes by 5 to 24 ns a division, by 1 ns at the centre.
+  - The widths near the pulse's ends are thus a matter of where on a flat edge the comparator trips: 0.1 to 0.4 divisions
+    would do, but not at -2, by the pulse's foot (1.8). Why it is that much is [open]: at +1.5 and +2 divisions the times of the two edges give a narrower pulse than the record,
+    the chip a wider one; the hysteresis with the comparator inverted, as for widths, has not been measured.
+  - **The level** (`tools/level584.py`, 1 kHz squares of 50 to 1000 mV on each BNC, 50 to 500 mV/div, 6 to 8 points a
+    setting, within 0.02 divisions of the lines). Level that acts = scale x level set + centre, plus or minus half the
+    hysteresis; means of the four settings, which agree within 0.01 in scale and 0.03 divisions in the centre:
+
+    | Channel | Scale | Centre, div | Hysteresis, div |
+    |---|---|---|---|
+    | 1 | 1.060 | -0.04 | 0.24 |
+    | 2 | 1.056 | +0.13 | 0.24 |
+    | 3 | 1.041 | -0.01 | 0.21 |
+    | 4 | 1.053 | -0.01 | 0.17 |
+
+    So scale and centre belong to the channel, not to the sensitivity. Coarser settings than 500 mV/div, and finer than
+    50, not measured. Corrected by §11.30.
+  - The parts from 100 ns on, RIS and Sequence: 0 bad.
+- Open: pulses under 25 ns (they need another source), inputs 2 to 4.
+
+### 11.30 Trigger level by channel
+
+- `struct lc584_level`, scale and centre per front end: the code is 8192 + 1000 x (level - centre) / scale for every
+  hardware trigger, edge and SMART. Without them, or with values out of range, the nominal code.
+- `level584 <1..4> <scale> <centre div>` sets them, `level584 default` drops them, `cal save` keeps them: `cal584.bin`
+  version 5. Versions 1 to 4 still load, with nominal levels. A firmware from before this refuses a version-5 file: going
+  back to one takes the saved version-4 copy too.
+- `tools/level584.py` prints the command for the channel it measured. With a correction already in it measures what that
+  leaves, and the command holds both.
+- **On the scope** 2026-12-24 (firmware 1224-1640): the lines 1.0593 -0.0365, 1.0560 +0.1293, 1.0408 -0.0125 and
+  1.0525 -0.0063 for channels 1 to 4, saved and loaded again. Channel 1 with it: scale 0.990 to 1.005, mean 0.999,
+  centre -0.009 to +0.016 divisions over 50 to 500 mV/div.
+- With the correction in, `smart584.py`, `ris584.py` and `seq584.py` on channel 1: 0 bad. The 25 ns pulse's width
+  (§11.29) comes closer off the centre too: at -1.5 divisions +3.33 and +1.55 ns (it was +5.58, +3.33), at +1.5 divisions
+  -0.14 and -1.36 ns (-2.58, -4.08); from -0.5 to +0.5 within 0.14 ns.
+- Open: channels 2 to 4 with the correction in.
+
+### 11.31 Runt trigger
+
+- A runt crosses a first level and comes back over it without having crossed a second one. The trigger is at its end.
+  Positive runts start at the lower level and do not reach the upper one, negative ones the other way.
+- `trig584 runt [lt <ns>] [gt <ns>]`, with the width limits of §11.27 and §11.29, or none for any width; `trig584 upper
+  <div>` sets the upper level, the level of `trig584 <ch> pos|neg <div>` is the lower one. TRIGGER SETUP: type Runt, "with"
+  Level, Width or Edge (docs/20).
+- Settings, from 9.3.0's modes 36 to 40: both deciding units on the source with lat 0x39 and pattern bit 7, the trigger
+  unit's condition 06 without a limit, else as for widths; the second unit 0x9F; VALCASC 0x51, TRIGCASC 0xA0, sync 0xC4.
+  The first level is on the trigger comparator, the second on the validate comparator; both inverted for positive runts,
+  as for widths.
+- The validate comparator's level line is not measured: it gets the channel's scale (§11.30) and no centre.
+- `tools/runt584.py`: the CAL square wave with the second level beyond its end (each pulse a runt) and within it (none),
+  both signs, with limits; where the second level acts, at three heights; the 25 ns pulse.
+- **On the scope** 2026-12-24 (firmware 1224-1657, scopegui r0.36, channel 1, 200 mV/div): `runt584.py` 0 bad.
+  - 500 ns pulses, 11 sets of limits at 4 second levels: 44 of 44 right for positive runts, 44 of 44 for negative. The
+    trigger is 0.16 to 0.21 ns before the runt's end, sd 0.03 to 0.05 ns. The 25 ns pulse, positive: 8 of 8.
+  - The second level: a positive pulse counts as crossing it from 0.11 to 0.16 divisions beyond the set level, a negative
+    one from 0.26 to 0.28, the same at three heights. If the hysteresis is alike both ways, that is 0.2 divisions either
+    way and a centre 0.07 off. Not corrected.
+  - `smart584.py`, `ris584.py` and `seq584.py` after it: 0 bad.
+- Open: channels 2 to 4, other sensitivities, the menu on the panel.
+- With the CAL output every pulse is a runt or none is. A single runt among full pulses needs another source.
+
+### 11.32 Slew rate trigger
+
+- An edge that crosses a first level and then a second one; the time between the two is compared with limits as for widths
+  (600 ps to 20 s), or none for any time. The trigger is where it crosses the second level. Rising edges go from the lower
+  level to the upper one, falling ones the other way.
+- `trig584 slew [lt <ns>] [gt <ns>]`; the levels as for the runt (§11.31). TRIGGER SETUP: type Slew Rate, "with" dV, dT or
+  Slope (docs/20).
+- Settings, from 9.3.0's modes 41 to 45: as the runt's, but lat 0x38, no pattern bit 7, TRIGCASC 0x48, sync 0xC1. The
+  comparators are inverted for falling edges. The delay lines have the widths' curves.
+- `tools/slew584.py`: the CAL square wave's edges with levels within and beyond it, where the trigger is, and the time
+  the chip finds against the records, for several pairs of levels.
+- **The order of the levels** [measured 2026-12-24]: the time ends at the trigger comparator, so that has the second level
+  and the validate comparator the first one, the other way round than for a runt. Set as for a runt (firmware 1224-1705)
+  the chip never triggered on either slope; swapped, on every edge. `lc584_two_levels()` puts both where they belong.
+- With both levels at the centre the trigger came out 2.0 ns after the edge, so the position gets 2 ns less for this type
+  (`LC584_SLEW_SKEW_PS`); 9.3.0 has a 2 ns value for the slew modes only [read], most likely for the same.
+- On the scope with firmware 1224-1705 and `slew584.py` swapping the levels and taking off the 2 ns itself, channel 1:
+  - with levels in the signal and beyond it, and 12 sets of limits: 36 of 36 right for rising edges, 36 of 36 for falling
+  - the trigger is within 0.6 ns of where the record crosses the second level, up to 3.2 ns late with that level at 1.5
+    divisions, where the edge is flat
+  - the time reads long. -1 to +1 division takes 0.8 ns in the records; "<=" triggers from 1.4 ns, ">=" up to 1.8 ns
+    rising and 3.4 falling. -1.5 to +1.5 takes 3.0 and 3.7 ns; from 5.1 up to 7.0 and from 5.9 up to 8.4.
+  - The two limits lie apart because one odd edge of the thousands that pass in a shot is enough: at 1 kHz they are
+    about half as far apart. The levels as they act, with the hysteresis, add 0.8 ns at most. Why the rest, 0.6 to 3 ns,
+    is there is [open].
+- **With the fix** (firmware 1224-1725, scopegui r0.37, 2026-12-24, channel 1): `slew584.py` 0 bad, the same figures. The
+  time less the record's, the middle of the two limits: +0.5 ns over 1 division, +0.8 (rising) and +1.6 (falling) over 2,
+  +3.1 and +3.4 over 3, +5.0 and +5.3 over 3.6 of the signal's 5. The script checks the first two spans to 2 ns and only
+  shows the others. `runt584.py`, `smart584.py`, `ris584.py`, `seq584.py`: 0 bad.
+- Open: channels 2 to 4, other sensitivities, the menu on the panel.
+- The CAL output's edges take some ns: times above about 30 ns need another source.

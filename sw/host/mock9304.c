@@ -128,12 +128,17 @@ int8_t mock_lc584_code(int ch, uint64_t t)
 	return (int8_t)((int)((t * 37u + (t >> 6) * 11u) % 97u) - 48 + 5 * ch);
 }
 
-/* the code at sample p of the ring when the acquisition stopped: the last one written there */
+/* the code at sample p of the memory: the last one the acquisition that wrote the block put there */
 static int8_t lc_ring_code(const struct mock9304 *m, int ch, uint32_t p)
 {
-	if (p >= m->lc_ring || p >= m->lc_samples)
+	const unsigned k = m->lc_blk != NULL && p / 64 < 0x8000 ? m->lc_blk[p / 64] : 0;
+	const struct mock_lcrec *q = k != 0 ? &m->lc_rec[k - 1] : NULL;
+
+	if (q == NULL || p - q->base >= q->samples)
 		return -128;					/* never written */
-	return mock_lc584_code(ch, m->lc_samples - 1 - (m->lc_samples - 1 - p) % m->lc_ring);
+	p -= q->base;
+	return mock_lc584_code(m->lc_sig[ch], (q->samples - 1 - (q->samples - 1 - p) % q->ring) * m->lc_comb +
+	    m->lc_turn[ch] + q->off);
 }
 
 static unsigned mam_be16(const struct mock_mam *c, unsigned off)
@@ -147,18 +152,44 @@ static void mam_load(struct mock_mam *c)
 	c->left = (uint16_t)mam_be16(c, 2);
 }
 
-/* the chip's place after `blocks` more blocks */
-static void mam_advance(struct mock_mam *c, uint64_t blocks)
+static uint32_t mam_blocks(const struct mock9304 *m)
 {
-	unsigned md = mam_be16(c, 2);
+	return m->lc_mam_256k ? 0x4000 : 0x800;
+}
 
-	if (blocks < c->left) {
-		c->cnt += (uint16_t)blocks;
-		c->left -= (uint16_t)blocks;
-	} else if (md != 0) {
-		blocks = (blocks - c->left) % md;
-		c->cnt = (uint16_t)(mam_be16(c, 0) + blocks);
-		c->left = (uint16_t)(md - blocks);
+/* the ring once it has gone round: the start chip alone by its count, or all of chip a and chip b's count */
+static uint32_t mam_ring(const struct mock9304 *m, const struct mock_mam *c)
+{
+	const unsigned s = c[0].reg[8] & 1 ? 0 : 1;
+	const uint32_t md = mam_be16(&c[s], 2), size = mam_blocks(m);
+
+	return s == 1 || mam_be16(&c[0], 0) + md <= size ? md : size - mam_be16(&c[0], 0) + mam_be16(&c[1], 2);
+}
+
+/*
+ * A path's place after `blocks` more blocks. A chip that reaches its end hands over to the next one, a chip whose
+ * count runs out to the one with SR bit 0; either starts again from its SA and MD.
+ */
+static void mam_advance(const struct mock9304 *m, struct mock_mam *c, uint8_t *act, uint64_t blocks)
+{
+	const uint32_t size = mam_blocks(m), ring = mam_ring(m, c);
+
+	while (blocks != 0 && *act < 2) {
+		struct mock_mam *p = &c[*act];
+		const uint32_t room = p->left < size - p->cnt ? p->left : size - p->cnt;
+
+		if (*act == (c[0].reg[8] & 1 ? 0 : 1) && p->cnt == mam_be16(p, 0) && p->left == mam_be16(p, 2) && ring != 0 && blocks >= ring) {
+			blocks %= ring;
+			continue;
+		}
+		if (blocks < room) {
+			p->cnt += (uint16_t)blocks;
+			p->left -= (uint16_t)blocks;
+			return;
+		}
+		blocks -= room;
+		*act = room == p->left ? (c[0].reg[8] & 1 ? 0 : 1) : (uint8_t)(*act + 1);
+		mam_load(p);
 	}
 }
 
@@ -167,9 +198,53 @@ static uint64_t lc_samples_now(const struct mock9304 *m)
 	return (m->t_ns - m->lc_t0) * 1000u / m->lc_period_ps;
 }
 
+/* what each digitizer samples: the switchyard's units (hsy425_inputsel.md §2.5) and the interleave clock */
+static void lc_route(struct mock9304 *m, uint64_t n)
+{
+	static const uint8_t turn2[4] = { 1, 0, 1, 0 }, turn4[4] = { 2, 0, 3, 1 };
+	static const uint8_t native[4] = { 0, 2, 1, 3 };		/* the record of an input alone on a digitizer */
+	const unsigned enpp = m->mcg[1] >> 4 & 3;
+	unsigned ch, on[4] = { 0 }, comb = 0, k;
+	const uint64_t t0 = m->lc_s2edge ? 250 : 500;
+
+	for (ch = 0; ch < 4; ch++) {
+		/* records 1 and 2 take unit 0 or 2, 3 and 4 unit 1 or 3; 10 = the unit of A and B */
+		const unsigned sel = m->insel >> (2 * ch) & 3, unit = (sel == 1 ? 2 : 0) + ch / 2;
+		const unsigned w = m->hsy >> (8 * unit) & 0xff, in = (unit < 2 ? 0 : 2) + ((w & 3) == 1);
+		const uint32_t out = unit == 0 || unit == 2 ? 0x100000u : 0x400000u;
+
+		if ((sel != 1 && sel != 2) || w == 0xff || (w & 3) == 0 || (w & 3) == 3)
+			violation(m, "a digitizer without an input", 0x34418000);
+		if ((m->lc_fe[in] & out) == 0)
+			violation(m, "a front-end output that the switchyard takes is off", 0x34410000u + 0x1000u * in);
+		m->lc_sig[ch] = native[in];
+		on[in]++;
+	}
+	for (k = 0; k < 4; k++) {
+		if (on[k] == 0 && (m->lc_fe[k] & 0x500000u))
+			violation(m, "a front-end output on that nothing takes", 0x34410000u + 0x1000u * k);
+		comb = on[k] > comb ? on[k] : comb;
+	}
+	for (k = 0; k < 4; k++)
+		if (on[k] != 0 && on[k] != comb)
+			violation(m, "inputs with different numbers of digitizers", 0x34416000);
+	if (enpp == 3 || !((comb == 1 && enpp == 0) || (comb == 2 && enpp == 1) || (comb == 4 && (enpp == 2 ||
+	    (enpp == 1 && n == 1)))))
+		violation(m, "MCG426 ENPP does not fit the switchyard", 0x23440001);
+	m->lc_comb = comb != 0 ? comb : 1;
+	for (ch = 0; ch < 4; ch++)
+		m->lc_turn[ch] = comb == 2 ? turn2[ch] : comb == 4 ? turn4[ch] : 0;
+	m->lc_period_ps = (n << (enpp & 3)) * t0;
+	m->lc_tick_ps = (uint32_t)(64 * n * t0);
+	if (m->lc_period_ps < 500)
+		violation(m, "a digitizer faster than 2 GS/s", 0x23440002);
+	m->lc_in_ps = m->lc_period_ps / m->lc_comb;
+}
+
 static void lc_start(struct mock9304 *m)
 {
 	const struct mock_mam *ref = &m->mam[3][3][0];
+	const unsigned s = ref->reg[8] & 1 ? 0 : 1;	/* the chip the ring starts on */
 	unsigned ch, path;
 	uint64_t n;
 
@@ -177,12 +252,17 @@ static void lc_start(struct mock9304 *m)
 		violation(m, "MCG426 started with the MTB411 not armed", 0x23440000);
 	for (ch = 0; ch < 4; ch++)
 		for (path = 0; path < 4; path++) {
-			const struct mock_mam *c = &m->mam[ch][path][0];
+			const struct mock_mam *c = &m->mam[ch][path][s], *b = &m->mam[ch][path][1];
+			const uint32_t size = mam_blocks(m);
 
-			if ((c->reg[8] & 1) == 0 || c->cnt != mam_be16(c, 0) || c->left != mam_be16(c, 2) ||
-			    c->left == 0 || memcmp(c->reg, ref->reg, 4) != 0)
-				violation(m, "MAM chip a not set up like the others at the start",
-				    0x23000000u | (0x8000u >> ch) | (0x800u >> path));
+			if ((c->reg[8] & 1) == 0 || (m->mam[ch][path][s ^ 1].reg[8] & 1) || c->cnt != mam_be16(c, 0) ||
+			    c->left != mam_be16(c, 2) || c->left == 0 || memcmp(c->reg, ref[s].reg, 4) != 0 ||
+			    m->mam_act[ch][path] != s || (s == 1 && size != 0x4000))
+				violation(m, "MAM chips not set up alike at the start", 0x23000000u | (0x8000u >> ch) | (0x800u >> path));
+			/* a ring stays on its chip, or takes all of chip a and goes on into b */
+			if (c->cnt + c->left > size && (s != 0 || c->cnt != 0 || c->left != 0x7fff || b->cnt != 0 ||
+			    b->left == 0 || b->left > size || memcmp(b->reg, ref[1].reg, 4) != 0))
+				violation(m, "MAM ring over the end of a chip", 0x23000020u | (0x8000u >> ch) | (0x800u >> path));
 		}
 	switch (m->mcg[2]) {
 	case 0x7d:					/* MCG / 100, then the MTB411's FD + 1 */
@@ -198,6 +278,7 @@ static void lc_start(struct mock9304 *m)
 	case 0x6d: n = 5; break;
 	case 0x6a: n = 4; break;
 	case 0x28: n = 2; break;
+	case 0x01: n = 1; break;
 	default: n = 0; break;
 	}
 	if (n == 0) {
@@ -206,25 +287,45 @@ static void lc_start(struct mock9304 *m)
 	}
 	if (((m->mcg[1] & 0x08) != 0) != (m->mcg[2] == 0x7d))
 		violation(m, "MCG426 CS.ENMTB and FD code 0x7D not together", 0x23440001);
-	if ((m->mcg[1] & ~0x08) != 0x04)
-		violation(m, "MCG426 CS changed besides ENMTB", 0x23440001);
-	m->lc_period_ps = n * (m->lc_s2edge ? 250 : 500);
-	m->lc_ring = ref->left * 64u;
+	if ((m->mcg[1] & ~0x38) != 0x04)
+		violation(m, "MCG426 CS changed besides ENMTB and ENPP", 0x23440001);
+	lc_route(m, n);
+	m->lc_ring = mam_ring(m, ref) * 64u;
 	m->lc_t0 = m->t_ns;
+	if (m->lc_step != 0)			/* the block clock runs on */
+		m->lc_t0 -= m->lc_t0 % (64 * m->lc_period_ps / 1000);
 	m->lc_run = true;
 	m->lc_done = false;
 }
 
 static void lc_stop_at(struct mock9304 *m, uint64_t samples)
 {
-	unsigned ch, path, chip;
+	unsigned ch, path;
 
 	m->lc_samples = samples;
+	if (m->lc_blk == NULL) {
+		m->lc_blk = calloc(0x8000, sizeof(*m->lc_blk));
+		m->lc_rec = calloc(0x8000, sizeof(*m->lc_rec));
+	}
+	{
+		/* full after 32767 acquisitions: the last entry is used again */
+		const unsigned i = m->lc_nrec < 0x7fff ? m->lc_nrec++ : 0x7ffe;
+		const struct mock_mam *ref = m->mam[3][3];
+		const unsigned s = ref[0].reg[8] & 1 ? 0 : 1;
+		struct mock_lcrec *q = &m->lc_rec[i];
+		uint32_t b;
+
+		q->base = (s * mam_blocks(m) + mam_be16(&ref[s], 0)) * 64u;
+		q->ring = m->lc_ring;
+		q->samples = samples;
+		q->off = m->lc_step * i;
+		for (b = 0; b < m->lc_ring / 64 && q->base / 64 + b < 0x8000; b++)
+			if (b * 64ull < samples)	/* a block not written keeps what it had */
+				m->lc_blk[q->base / 64 + b] = (uint16_t)(i + 1);
+	}
 	for (ch = 0; ch < 4; ch++)
 		for (path = 0; path < 4; path++)
-			for (chip = 0; chip < 2; chip++)
-				if (m->mam[ch][path][chip].reg[8] & 1)
-					mam_advance(&m->mam[ch][path][chip], m->lc_samples / 64);
+			mam_advance(m, m->mam[ch][path], &m->mam_act[ch][path], m->lc_samples / 64);
 	m->lc_run = false;
 }
 
@@ -237,7 +338,8 @@ static void lc_stop(struct mock9304 *m)
 
 /*
  * The MTB411's status with the trigger, and its time registers and the MCG426's: what 9.3.0's formula turns back
- * into the event (docs/chips/lc584/mtb411.md §3.6). 22 samples is the latency it takes off.
+ * into the event (docs/chips/lc584/mtb411.md §3.6). The latency it takes off is 22, 30 or 46 samples of the input for
+ * 1, 2, 4 digitizers, and 60 at 8 GS/s.
  */
 static uint8_t lc_mtb_status(struct mock9304 *m)
 {
@@ -246,11 +348,14 @@ static uint8_t lc_mtb_status(struct mock9304 *m)
 	const uint64_t post = ((uint64_t)m->lmtb[0x10] << 24 | (uint32_t)m->lmtb[0x11] << 16 |
 	    (uint32_t)m->lmtb[0x12] << 8 | m->lmtb[0x13]) + 2;
 	uint64_t ev = m->lc_trig_ps, late, end;
+	const unsigned lat = m->lc_in_ps == 125 ? 60 : m->lc_comb == 4 ? 46 : m->lc_comb == 2 ? 30 : 22;
 	uint32_t coarse;
 
 	if (!(m->lmtb[1] & 1))
 		return 0x0e;
 	if (m->lc_done)
+		return 0x8e;
+	if (m->lc_run && m->lc_step != 0 && m->lc_nrec != 0 && now < blk)
 		return 0x8e;
 	if (m->lc_run && now < 2 * blk)
 		return 0x8a;			/* armed, not recording yet: seen at 20 MS/s and slower */
@@ -264,23 +369,66 @@ static uint8_t lc_mtb_status(struct mock9304 *m)
 	if (now < ev)
 		return 0xfa;
 	end = ((ev + blk - 1) / blk + post) * blk;
-	if (now < end)
-		return 0xf2;
-	m->lc_trig_at = (double)ev / (double)m->lc_period_ps;
-	late = end - post * blk - ev + 22 * m->lc_period_ps;		/* = IT x 10 - 2000 + coarse x 2000 */
+	if (now < end)			/* the end shows a block early */
+		return m->lc_step != 0 && now + blk >= end ? 0x8e : 0xf2;
+	m->lc_trig_at = (double)ev / (double)m->lc_in_ps;
+	late = end - post * blk - ev + lat * m->lc_in_ps;		/* = IT x 10 - 2000 + coarse x 2000 */
 	coarse = (uint32_t)((late + 2000) / 2000);
 	m->lc_it = (uint16_t)((late + 2000) % 2000 / 10);
 	m->lc_rt = (coarse + 7) / 8;
 	m->lc_mrt = (uint8_t)((m->lc_rt * 8 - coarse) << 5);
+	m->lc_ts = (m->lc_t0 * 1000u + end - post * blk) / m->lc_tick_ps;
 	lc_stop_at(m, end / m->lc_period_ps);
 	m->lc_done = true;
 	return 0x8e;
 }
 
-/* MAM424 at one position; all registers are bytes on BD15..8 */
-static void mam_access(struct mock9304 *m, struct mock_mam *c, unsigned reg, bool write, uint16_t *data, uint32_t a)
+/* the PCD8584 as pcd8584_read() and pcd8584_read_stop() use it: bytes are done at once and acknowledged */
+static bool iic_access(struct mock9304 *m, unsigned reg, bool write, uint16_t *data)
 {
-	struct mock_mam now = *c;
+	const uint8_t v = (uint8_t)*data;
+
+	if (reg == 2 && !write) {
+		*data = m->iic_state == 0 ? 0x81 : 0x00;	/* PIN, bus free; or a byte done and acknowledged */
+	} else if (reg == 2) {
+		m->iic_ctl = v;
+		if (v == 0xc5)
+			m->iic_state = (m->iic_out & 0xf0) != 0xa0 ? 0 : (m->iic_out & 1) ? 4 : 1;
+		else if (v == 0xc3)
+			m->iic_state = 0;
+	} else if (reg != 0) {
+		return false;
+	} else if (!write) {
+		if (m->iic_ctl == 0x80)
+			*data = m->iic_own;
+		else if (m->iic_state == 4)
+			m->iic_state = m->iic_quirk ? 5 : 3;	/* the dummy read starts the first byte */
+		else if (m->iic_state == 5)
+			*data = (uint8_t)m->iic_out, m->iic_state = 3;
+		else
+			*data = m->lc_ee[m->iic_off & 0x7ff], m->iic_off = (m->iic_off + 1) & 0x7ff;
+	} else if (m->iic_ctl == 0x80) {
+		m->iic_own = v;
+	} else if (m->iic_ctl == 0xa0) {
+		m->iic_clk = v;
+	} else if (m->iic_ctl == 0x45) {
+		m->iic_state = v == (m->iic_out | 1) ? 4 : 0;
+	} else if (m->iic_state == 1) {
+		if (!m->iic_quirk)
+			m->iic_off = (unsigned)(m->iic_out & 0x0e) << 7 | v;
+		m->iic_state = 2;
+	} else {
+		m->iic_out = v;
+	}
+	return true;
+}
+
+/* MAM424 at one position; all registers are bytes on BD15..8 */
+static void mam_access(struct mock9304 *m, unsigned ch, unsigned path, unsigned chip, unsigned reg, bool write,
+    uint16_t *data, uint32_t a)
+{
+	struct mock_mam *c = &m->mam[ch][path][chip], now[2];
+	uint8_t act = m->mam_act[ch][path];
 
 	if (write) {
 		switch (reg) {
@@ -288,8 +436,11 @@ static void mam_access(struct mock9304 *m, struct mock_mam *c, unsigned reg, boo
 			c->reg[reg] = *data & 0x7f;			/* 15-bit registers */
 			break;
 		case 0x4:
-			if (*data == 0x10)
+			if (*data == 0x10) {
 				mam_load(c);
+				if (c->reg[8] & 1)
+					m->mam_act[ch][path] = (uint8_t)chip;
+			}
 			/* fall through */
 		case 0x1: case 0x3: case 0x8: case 0x9: case 0xf:
 			c->reg[reg] = (uint8_t)*data;
@@ -299,14 +450,24 @@ static void mam_access(struct mock9304 *m, struct mock_mam *c, unsigned reg, boo
 		}
 		return;
 	}
-	if (m->lc_run && (c->reg[8] & 1))
-		mam_advance(&now, lc_samples_now(m) / 64);
+	memcpy(now, m->mam[ch][path], sizeof(now));
+	if (m->lc_run)
+		mam_advance(m, now, &act, lc_samples_now(m) / 64);
 	switch (reg) {
-	case 0x4: *data = now.cnt >> 8; break;
-	case 0x5: *data = now.cnt & 0xff; break;
-	case 0x6: *data = now.left >> 8; break;
-	case 0x7: *data = now.left & 0xff; break;
-	case 0x8: *data = c->reg[8] | ((c->reg[8] & 1) ? 0x40 : 0); break;
+	case 0x4: *data = now[chip].cnt >> 8; break;
+	case 0x5: *data = now[chip].cnt & 0xff; break;
+	case 0x6: *data = now[chip].left >> 8; break;
+	case 0x7: *data = now[chip].left & 0xff; break;
+	case 0x8:
+		/*
+		 * the chip that finished shows as the recording one until the next has its first block: what 9.3.0's rule
+		 * for a counter on its start address (a0688) takes for granted; not seen on the instrument yet
+		 */
+		if (act < 2 && mam_be16(&now[0], 2) == 0x7fff && now[act].cnt == mam_be16(&now[act], 0) &&
+		    (m->lc_run ? lc_samples_now(m) : m->lc_samples) >= 64)
+			act ^= 1;
+		*data = c->reg[8] | (act == chip && (now[0].reg[8] & 1) ? 0x40 : 0);
+		break;
 	case 0xa: case 0xb: case 0xe: *data = 0xff; break;
 	default: *data = c->reg[reg];
 	}
@@ -325,7 +486,7 @@ static bool mam_decode(struct mock9304 *m, uint32_t r, int width, bool write, ui
 		for (ch = 0; ch < 4; ch++)
 			for (path = 0; path < 4; path++)
 				if ((m->lc_mam_absent >> (ch * 8 + path * 2 + chip) & 1) == 0)
-					mam_access(m, &m->mam[ch][path][chip], r & 0xf, true, data, a);
+					mam_access(m, ch, path, chip, r & 0xf, true, data, a);
 		return true;
 	}
 	if ((r & 0x10000u) || (chs & (chs - 1)) || (paths & (paths - 1)) || chs == 0 || paths == 0 || chip > 1) {
@@ -341,7 +502,7 @@ static bool mam_decode(struct mock9304 *m, uint32_t r, int width, bool write, ui
 		return false;
 	if (width != 1)
 		violation(m, "16-bit access to an 8-bit port", a);
-	mam_access(m, &m->mam[ch][path][chip], r & 0xf, write, data, a);
+	mam_access(m, ch, path, chip, r & 0xf, write, data, a);
 	return true;
 }
 
@@ -399,14 +560,14 @@ static void mtc_scan(struct mock9304 *m, unsigned count)
 	if (m->mtc[0] != 0x10 && m->mtc[0] != 0x30)
 		violation(m, "MTC428 transfer without a readout command", 0x23490004);
 	for (ch = 0; ch < 4; ch++) {
-		struct mock_mam *c = &m->mam[ch][0][0];
-
 		if ((m->mtc[1] & (0x80u >> ch)) == 0)
 			continue;
 		if (((m->mnx[ch][2] & 0x20) != 0) != store)
 			violation(m, "MNX427 gate does not fit the MTC428 command", 0x23490004);
 		for (i = 0; i < count; i++) {
-			int8_t code = lc_ring_code(m, (int)ch, c->cnt * 64u + m->lc_sub[ch]);
+			const unsigned act = m->mam_act[ch][0] & 1;
+			int8_t code = lc_ring_code(m, (int)ch, (act * mam_blocks(m) + m->mam[ch][0][act].cnt) * 64u +
+			    m->lc_sub[ch]);
 
 			if (store) {
 				m->lbuf[ch][(m->lc_dram + i) % MOCK_LBUF_WORDS] = (uint16_t)((uint8_t)code << 8);
@@ -419,7 +580,7 @@ static void mtc_scan(struct mock9304 *m, unsigned count)
 			if (++m->lc_sub[ch] == 64) {
 				m->lc_sub[ch] = 0;
 				for (path = 0; path < 4; path++)
-					mam_advance(&m->mam[ch][path][0], 1);
+					mam_advance(m, m->mam[ch][path], &m->mam_act[ch][path], 1);
 			}
 		}
 	}
@@ -436,8 +597,10 @@ static void mtc_command(struct mock9304 *m)
 		if ((m->mtc[1] & (0x80u >> ch)) == 0)
 			continue;
 		for (path = 1; path < 4; path++)
-			if (m->mam[ch][path][0].cnt != m->mam[ch][0][0].cnt ||
-			    m->mam[ch][path][0].left != m->mam[ch][0][0].left)
+			if (m->mam[ch][path][0].cnt != m->mam[ch][0][0].cnt || m->mam_act[ch][path] != m->mam_act[ch][0] ||
+			    m->mam[ch][path][0].left != m->mam[ch][0][0].left ||
+			    m->mam[ch][path][1].cnt != m->mam[ch][0][1].cnt ||
+			    m->mam[ch][path][1].left != m->mam[ch][0][1].left)
 				violation(m, "MAM paths of a channel loaded differently", 0x23490000);
 		m->lc_sub[ch] = 0;
 	}
@@ -529,6 +692,8 @@ static bool lc584_access(struct mock9304 *m, uint32_t a, int width, bool write, 
 		if (reg == 0 && (*data & 1) == 0 && m->lc_run)
 			lc_stop(m);
 		m->mcg[reg] = (uint8_t)*data;
+		if (m->mcg[2] == 0x01 && (m->mcg[1] & 0x30) == 0)
+			violation(m, "MCG426 undivided without the interleave: 4 GS/s on a digitizer", a);
 		break;
 	case 0x23460000u:						/* calibrator latch: nothing to read */
 		if (!write)
@@ -539,6 +704,8 @@ static bool lc584_access(struct mock9304 *m, uint32_t a, int width, bool write, 
 		if (!(m->calosc & 0x10))
 			nco_off(m);
 		break;
+	case 0x23410600u:						/* PCD8584, bus 6 */
+		return iic_access(m, reg, write, data);
 	case 0x23420000u:						/* MST429, write only */
 		if (reg > 0x1f)
 			return false;
@@ -556,6 +723,8 @@ static bool lc584_access(struct mock9304 *m, uint32_t a, int width, bool write, 
 			*data = (uint8_t)(m->lc_it >> (8 * (0x0d - reg)));
 		else if (reg >= 0x14 && reg <= 0x17)
 			*data = (uint8_t)(m->lc_rt >> (8 * (0x17 - reg)));
+		else if (reg >= 0x1a && reg <= 0x1f)
+			*data = (uint8_t)(m->lc_ts >> (8 * (0x1f - reg)));
 		else
 			*data = m->lmtb[reg];
 		break;
@@ -903,4 +1072,6 @@ void mock9304_free(struct mock9304 *m)
 		free(m->mem[ch]);
 		free(m->lbuf[ch]);
 	}
+	free(m->lc_blk);
+	free(m->lc_rec);
 }

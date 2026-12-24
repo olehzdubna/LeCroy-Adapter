@@ -20,6 +20,7 @@
 static int failures, checks;
 
 void test_math(int *checks, int *failures);
+void test_meas(int *checks, int *failures);
 void test_demod(int *checks, int *failures);
 
 #define CHECK(cond) do { \
@@ -287,7 +288,7 @@ static void test_lc584_init(void)
 	struct mock9304 m;
 	struct bus_port port;
 	struct model_info mi;
-	struct lc584_regs r;
+	struct lc584_regs r = { 0 };
 	unsigned ch, path, chip, bad, i;
 
 	lc584_setup(&m, &port);
@@ -354,7 +355,7 @@ static void test_lc584_calbnc(void)
 	struct mock9304 m;
 	struct bus_port port;
 	struct model_info mi;
-	struct lc584_regs r;
+	struct lc584_regs r = { 0 };
 
 	lc584_setup(&m, &port);
 	CHECK(lc584_init(&bus, &mi, &r, lc584_delay, &m, log_fn, NULL) == 0);
@@ -394,7 +395,7 @@ static void test_lc584_cal(void)
 	struct mock9304 m;
 	struct bus_port port;
 	struct model_info mi;
-	struct lc584_regs r;
+	struct lc584_regs r = { 0 };
 	unsigned i, bad;
 	uint64_t t0;
 
@@ -545,16 +546,17 @@ static void test_lc584_acq(void)
 	struct mock9304 m;
 	struct bus_port port;
 	struct model_info mi;
-	struct lc584_regs r;
+	struct lc584_regs r = { 0 };
 	struct lc584_acq_info ai;
 
 	lc584_setup(&m, &port);
 	memset(&ai, 0, sizeof(ai));
-	memset(&r, 0x5a, sizeof(r));				/* lc584_init sets what the acquisition needs */
+	memset(&r, 0x5a, sizeof(r));				/* lc584_init sets what the acquisition needs, */
+	memset(r.trim, 0, sizeof(r.trim));			/* besides the calibration */
 	CHECK(lc584_init(&bus, &mi, &r, lc584_delay, &m, log_fn, NULL) == 0);
 	CHECK(lc584_acq_transfer(&bus, &r, &ai) == -EINVAL);	/* nothing acquired */
 	CHECK(lc584_acq_arm(&bus, &r, LC584_ACQ_MIN - 1) == -EINVAL);
-	CHECK(lc584_acq_arm(&bus, &r, LC584_ACQ_MAX + 1) == -EINVAL);
+	CHECK(lc584_acq_arm(&bus, &r, lc584_acq_max(&r) + 1) == -EINVAL);
 	CHECK(!m.lc_run);
 
 	lc584_acq_check(&m, &r, 10000);
@@ -595,9 +597,9 @@ static void test_lc584_trig(void)
 	struct mock9304 m;
 	struct bus_port port;
 	struct model_info mi;
-	struct lc584_regs r;
+	struct lc584_regs r = { 0 };
 	struct lc584_acq_info ai;
-	unsigned i, j, bad;
+	unsigned i, j, k, bad;
 	uint64_t first;
 	uint8_t st = 0;
 
@@ -607,8 +609,16 @@ static void test_lc584_trig(void)
 	CHECK(lc584_acq_arm_trig(&bus, &r, 1072, 536) == -EINVAL);		/* no trigger set */
 	CHECK(r.trig_skew_ps == LC584_TRIG_SKEW_PS);
 	r.trig_skew_ps = 0;							/* the mock has none */
-	CHECK(lc584_trig_code(0) == 8192 && lc584_trig_code(-3) == 5192 && lc584_trig_code(9) == LDAC_CODE_MAX - 1 &&
-	    lc584_trig_code(-9) == 0);
+	CHECK(lc584_trig_code(&r, 1, 0) == 8192 && lc584_trig_code(&r, 1, -3) == 5192 &&
+	    lc584_trig_code(&r, 1, 9) == LDAC_CODE_MAX - 1 && lc584_trig_code(&r, 1, -9) == 0);
+	/* an input's own line: 1.05 x the level set + 0.13 divisions acts */
+	CHECK(lc584_level_set(&r, 1, 1.05f, 0.13f) == 0 && lc584_trig_code(&r, 1, 0.13f) == 8192);
+	CHECK(lc584_trig_code(&r, 1, 2.23f) == 10192 && lc584_trig_code(&r, 1, -1.97f) == 6192 && lc584_trig_code(&r, 0, 2) == 10192);
+	CHECK(lc584_trig_code(&r, 1, 9) == LDAC_CODE_MAX - 1 && lc584_trig_code(&r, 1, -9) == 0 && lc584_trig_code(&r, 4, 1) == 9192);
+	CHECK(lc584_level_set(&r, 1, 0, 0) == -EINVAL && lc584_level_set(&r, 1, 1, 1.1f) == -EINVAL &&
+	    lc584_level_set(&r, 4, 1, 0) == -EINVAL && lc584_level_set(&r, 1, NAN, 0) == -EINVAL && r.level[1].scale == 1.05f);
+	r.level[1].scale = 7;				/* a wrong value in a file: the nominal line */
+	CHECK(lc584_trig_code(&r, 1, 1) == 9192);
 	CHECK(lc584_trig_set(&bus, &r, 2, true, LTC_HFREJ, 0x1234, lc584_delay, &m) == 0);
 	CHECK(m.lc_fe[2] == (LFE_NORMAL(2) | LFE_TRIG) && !(m.lc_fe[0] & LFE_TRIG));
 	CHECK(memcmp(m.lc_trctl, "\x03\x02\x03\x02\x03\x38\x03\x02\x03\x02", 10) == 0 && m.lc_trtv == 0xa0);
@@ -648,6 +658,63 @@ static void test_lc584_trig(void)
 			CHECK(bad == 0);
 		}
 	}
+	/* post-trigger delay: the record starts that long after the event */
+	{
+		static const int32_t post[] = { 1, 43, 64, 1000, 5000000 };	/* the last: more blocks than 16 bits */
+
+		CHECK(lc584_rate_set(&r, 40) == 0);
+		CHECK(lc584_acq_arm_trig(&bus, &r, 1072, -LC584_POST_MAX - 1) == -EINVAL);
+		CHECK(lc584_acq_arm_trig(&bus, &r, 1072, 1073) == -EINVAL);
+		for (i = 0; i < 5; i++) {
+			m.lc_trig_ps = 54321;
+			CHECK(lc584_acq_arm_trig(&bus, &r, 1072, -post[i]) == 0);
+			lc584_delay(&m, 100);
+			CHECK(lc584_acq_poll(&bus, &st) == 0 && lc584_acq_ended(st));
+			CHECK(lc584_acq_take(&bus, &r, &ai) == 0 && lc584_acq_transfer(&bus, &r, &ai) == 0);
+			CHECK(ai.pos > r.delay && ai.pos <= r.delay + 1 && r.delay <= -post[i] + 1);
+			first = (uint64_t)(m.lc_trig_at - ai.pos + 0.5);
+			for (bad = 0, j = 0; j < 1072; j++)
+				bad += (uint8_t)(m.lbuf[2][j] >> 8) != (uint8_t)mock_lc584_code(2, first + j);
+			CHECK(bad == 0);
+		}
+	}
+	/* the longest record: one MAM424 a path, by its type */
+	r.mam_st &= (uint8_t)~MAM_ST_256K;
+	CHECK(lc584_acq_max(&r) == LC584_ACQ_MAX_32K && lc584_acq_arm(&bus, &r, LC584_ACQ_MAX) == -EINVAL);
+	r.mam_st |= MAM_ST_256K;
+	m.lc_mam_256k = true;
+	CHECK(lc584_acq_max(&r) == LC584_ACQ_MAX && LC584_ACQ_MAX >= 2048000 + 1024);
+	{
+		/* one chip to its last block, one block more, and both; stops all round the ring, on each chip and on the seam */
+		static const uint32_t len[] = { 1048256, 1048320, LC584_ACQ_MAX };
+		unsigned on_b = 0, from_b = 0, seam = 0;
+
+		for (i = 0; i < 3; i++)
+			for (k = 0; k < 6; k++) {
+				const uint32_t ring = ((len[i] + 63) / 64 + 5) * 64;
+				/* the stop block: the event's block + post + 1, here on 0, 1, chip b's 0 and 1, and two others */
+				const uint32_t want[] = { 0, 1, 0x4000, 0x4001, 20000, ring / 64 - 1 };
+				const uint32_t post = len[i] / 2 / 64 + 2, w = want[k] % (ring / 64);
+				uint64_t blk = (uint64_t)w + 3 * (ring / 64) - post;
+
+				m.lc_trig_ps = blk * 64 * 10000 - 300000;
+				CHECK(lc584_acq_arm_trig(&bus, &r, len[i], (int32_t)(len[i] / 2)) == 0);
+				CHECK((r.seglen > LC584_MAM_CHIP) == (len[i] > 1048256));
+				lc584_delay(&m, 200);
+				CHECK(lc584_acq_poll(&bus, &st) == 0 && lc584_acq_ended(st));
+				CHECK(lc584_acq_take(&bus, &r, &ai) == 0);
+				CHECK(ai.stop == m.lc_samples / 64 % r.seglen);
+				CHECK(lc584_acq_transfer(&bus, &r, &ai) == 0);
+				on_b += ai.stop >= LC584_MAM_CHIP;
+				from_b += ai.rs >= LC584_MAM_CHIP;
+				seam += ai.stop == LC584_MAM_CHIP || ai.stop == 0;
+				first = (uint64_t)(m.lc_trig_at - ai.pos + 0.5);
+				for (bad = 0, j = 0; j < len[i]; j++)
+					bad += (uint8_t)(m.lbuf[3][j] >> 8) != (uint8_t)mock_lc584_code(3, first + j);
+				CHECK(bad == 0);
+			}
+		CHECK(on_b >= 3 && from_b >= 3 && seam >= 3);
+	}
 	/* no event, or no source: it waits until it is stopped, and the record is the forced one */
 	CHECK(lc584_rate_set(&r, 40) == 0);
 	m.lc_trig_ps = 0;
@@ -676,7 +743,7 @@ static void test_lc584_var(void)
 	struct mock9304 m;
 	struct bus_port port;
 	struct model_info mi;
-	struct lc584_regs r;
+	struct lc584_regs r = { 0 };
 	struct lc584_vcal v;
 	double vd, s, worst = 0;
 	unsigned code, i;
@@ -748,6 +815,853 @@ static void test_lc584_var(void)
 	mock9304_free(&m);
 }
 
+/*
+ * Channel use: for every choice of inputs the mock follows the path word, digitizerInSel, the front-end outputs and the
+ * interleave clock to what each digitizer samples when, so a merged record is the input's own samples in order.
+ */
+static void test_lc584_use(void)
+{
+	static const uint8_t masks[] = { 0x1, 0x3, 0x2, 0x5, 0xf, 0x4, 0x9, 0x8, 0x6, 0xa, 0xc, 0xf };
+	static const uint32_t periods[] = { 125, 250, 500, 1000, 10000, 100000 };
+	static const unsigned decims[] = { 1, 2, 3, 4, 5, 6, 8, 10 };
+	static int8_t got[3100];
+	struct mock9304 m;
+	struct bus_port port;
+	struct model_info mi;
+	struct lc584_regs r = { 0 };
+	struct lc584_acq_info ai;
+	unsigned a, p, d, j, bad;
+	uint8_t st = 0, rec[4];
+	uint64_t first;
+	int k;
+
+	lc584_setup(&m, &port);
+	m.lc_mam_256k = true;
+	memset(&ai, 0, sizeof(ai));
+	CHECK(lc584_init(&bus, &mi, &r, lc584_delay, &m, log_fn, NULL) == 0);
+	r.mam_st |= MAM_ST_256K;
+	r.trig_skew_ps = 0;
+	/* digitizer 2 (ch3's own) lies 8 steps low against digitizer 1, and an ADC of digitizer 4 needs 5 more at 8 GS/s */
+	r.trim[2] = (struct lc584_trim){ .gain = { 0x210, 0x210, 0x210, 0x210 }, .offset = { 0x201, 0x202, 0x203, 0x204 },
+	    .valid = true };
+	r.ref_offset[LC584_FE_REC(2)] = -8;
+	r.ilv[LC584_ILV_1FF].offset[3][1] = 5;
+	r.trims_known = false;
+	CHECK(lc584_trig_set(&bus, &r, 3, false, LTC_DC, 8192, lc584_delay, &m) == 0);
+	CHECK(lc584_use(&bus, &r, 0, lc584_delay, &m) == -EINVAL && lc584_use(&bus, &r, 7, lc584_delay, &m) == -EINVAL);
+	for (a = 0; a < sizeof(masks); a++) {
+		CHECK(lc584_use(&bus, &r, masks[a], lc584_delay, &m) == 0);
+		CHECK(r.comb == (masks[a] == 0xf ? 1 : (masks[a] & (masks[a] - 1)) ? 2 : 4));
+		CHECK(lc584_acq_max(&r) == (r.comb == 1 ? LC584_ACQ_MAX : (LC584_ACQ_MAX - 1) * r.comb));
+		CHECK((m.lc_fe[3] & LFE_TRIG) && r.fe[3] == m.lc_fe[3]);	/* the trigger source, acquired or not */
+		for (p = 0; p < sizeof(periods) / sizeof(periods[0]); p++) {
+			const uint32_t n = 3000 + 7 * p, delay = n / 3 + p;
+
+			if (periods[p] * r.comb < 500) {
+				CHECK(lc584_period_set(&r, periods[p]) == -EINVAL);
+				continue;
+			}
+			CHECK(lc584_period_set(&r, periods[p]) == 0 && lc584_period_ps(&r) == periods[p]);
+			for (j = 0; j < 5; j++) {
+				m.lc_trig_ps = 1000 + 3310 * j;
+				m.lc_trig_per_ps = 1234560;
+				CHECK(lc584_acq_arm_trig(&bus, &r, n, (int64_t)delay) == 0);
+				CHECK(m.lc_in_ps == periods[p] && m.lc_comb == r.comb);
+				lc584_delay(&m, 50);
+				CHECK(lc584_acq_poll(&bus, &st) == 0 && lc584_acq_ended(st));
+				CHECK(lc584_acq_take(&bus, &r, &ai) == 0 && lc584_acq_transfer(&bus, &r, &ai) == 0);
+				/* the trigger within the digitizers' turn */
+				CHECK(ai.pos > (double)delay - r.comb && ai.pos <= delay + r.comb);
+				first = (uint64_t)(m.lc_trig_at - ai.pos + 0.5);
+				CHECK(fabs(m.lc_trig_at - ai.pos - (double)first) < 0.09 && first % r.comb == 0);
+				for (k = 0; k < 4; k++) {
+					const unsigned c = lc584_in_recs(&r, k, rec);
+
+					if (!(masks[a] & (1u << k))) {
+						CHECK(c == 0 && lc584_in_read(&bus, &r, k, 0, got, 10, 1, false) == -EINVAL);
+						continue;
+					}
+					CHECK(c == r.comb);
+					for (d = 0; d < sizeof(decims) / sizeof(decims[0]); d++) {
+						const unsigned at = (j * 3 + d) % 7, pts = (n - at) / decims[d];
+						unsigned i;
+
+						CHECK(lc584_in_read(&bus, &r, k, at, got, pts, decims[d], d & 1) == 0);
+						for (bad = 0, i = 0; i < pts; i++)
+							bad += got[i] != mock_lc584_code(LC584_FE_REC(k), first + at + i * decims[d]);
+						CHECK(bad == 0);
+					}
+				}
+			}
+		}
+		/* the front ends keep the switchyard's outputs when the vertical settings change */
+		for (k = 0; k < 4; k++)
+			CHECK(lc584_fe_set(&bus, &r, k, lc584_fe_word(k, M93_RANGE_MIN + 6, false, 0), lc584_delay, &m) == 0);
+		CHECK(lc584_acq(&bus, &r, 1000, 0, lc584_delay, &m, &ai) == 0);
+	}
+	/* trims: digitizer 3's own at rest, those of the set and of the input's own digitizer at 8 GS/s on ch3 */
+	{
+		const uint16_t mid[4] = { 0x200, 0x200, 0x200, 0x200 }, off3[4] = { 0x1f8, 0x1fd, 0x1f8, 0x1f8 };
+		const uint16_t off[4] = { 0x201, 0x202, 0x203, 0x204 }, g[4] = { 0x210, 0x210, 0x210, 0x210 };
+		uint8_t want[10];
+
+		memcpy(want, m.lc_di[2], 10);
+		CHECK(lc584_di_trim(&bus, 2, g, off) == 0 && memcmp(want, m.lc_di[2], 10) == 0);
+		CHECK(m.lc_delay[0][0] == 90 && m.lc_delay[1][7] == 90);
+		CHECK(lc584_use(&bus, &r, 0x4, lc584_delay, &m) == 0 && lc584_period_set(&r, 125) == 0);
+		CHECK(lc584_acq(&bus, &r, 1000, 0, lc584_delay, &m, &ai) == 0);
+		memcpy(want, m.lc_di[3], 10);
+		CHECK(lc584_di_trim(&bus, 3, mid, off3) == 0 && memcmp(want, m.lc_di[3], 10) == 0);
+		CHECK(m.lc_delay[0][0] == 62 && m.lc_delay[1][4] == 126);
+	}
+	/* from the undivided clock back to four inputs: 2 GS/s, and lc584_init from there; the mock watches the order */
+	CHECK(lc584_use(&bus, &r, 0xf, lc584_delay, &m) == 0 && lc584_period_ps(&r) == 500);
+	CHECK(lc584_acq(&bus, &r, 1000, 0, lc584_delay, &m, &ai) == 0 && m.lc_in_ps == 500);
+	CHECK(lc584_use(&bus, &r, 0x2, lc584_delay, &m) == 0 && lc584_period_set(&r, 125) == 0);
+	CHECK(lc584_acq(&bus, &r, 1000, 0, lc584_delay, &m, &ai) == 0 && m.lc_in_ps == 125);
+	/* the longest record on one input: 8 M, over both MAM chips */
+	CHECK(lc584_period_set(&r, 250) == 0);
+	m.lc_trig_ps = 1500000000;
+	CHECK(lc584_acq_arm_trig(&bus, &r, lc584_acq_max(&r), 4000000) == 0);
+	lc584_delay(&m, 10);
+	CHECK(lc584_acq_poll(&bus, &st) == 0 && lc584_acq_ended(st));
+	CHECK(lc584_acq_take(&bus, &r, &ai) == 0 && lc584_acq_transfer(&bus, &r, &ai) == 0);
+	first = (uint64_t)(m.lc_trig_at - ai.pos + 0.5);
+	for (bad = 0, j = 0; j < 8380000; j += 419000) {
+		CHECK(lc584_in_read(&bus, &r, 1, j, got, 3000, 1, false) == 0);
+		for (d = 0; d < 3000; d++)
+			bad += got[d] != mock_lc584_code(LC584_FE_REC(1), first + j + d);
+	}
+	CHECK(bad == 0);
+	CHECK(lc584_acq_arm(&bus, &r, lc584_acq_max(&r) + 1) == -EINVAL);
+	CHECK(lc584_period_set(&r, 125) == 0 && lc584_acq(&bus, &r, 1000, 0, lc584_delay, &m, &ai) == 0);
+	CHECK(lc584_init(&bus, &mi, &r, lc584_delay, &m, log_fn, NULL) == 0 && r.comb == 1);
+	m.lc_trig_ps = 0;
+	lc584_acq_check(&m, &r, 1000);
+	CHECK(m.violations == 0);
+	mock9304_free(&m);
+}
+
+/* the board's EEPROM: the records up to STd2, delays of code / 1000 ns + unit for up to 10 ns, ten times that up to 100 */
+static void std_eeprom(uint8_t *ee)
+{
+	static const struct { const char *tag; unsigned size; } recs[] = {
+		{ "9615-3 S23D", 16 }, { "9614-3 E", 88 }, { "9614-3 D", 192 }, { "9614-3 C", 192 }, { "9614-3 A", 192 },
+		{ "9614-3 STd1", 204 }, { "9614-3 STd2", 204 },
+	};
+	unsigned i, k, j, off = 0x14;		/* the order is not fixed */
+
+	memset(ee, 0xff, 2048);
+	memcpy(ee, "9614", 4);
+	for (i = 0; i < 7; off += recs[i++].size) {
+		memset(ee + off, 0, recs[i].size);
+		memcpy(ee + off, recs[i].tag, strlen(recs[i].tag));
+		for (k = 0; i >= 5 && k < 24; k++) {
+			const uint32_t code = 0x200 + 0x800 * (k % 6);
+			union { float f; uint32_t u; } v = {
+				.f = (float)((code / 1000.0 + (i - 5) + k / 12 * 0.5) * (k / 6 % 2 ? 10 : 1) * 1e-9) };
+
+			for (j = 0; j < 4; j++) {
+				ee[off + 12 + 8 * k + j] = (uint8_t)(code >> 8 * j);
+				ee[off + 16 + 8 * k + j] = (uint8_t)(v.u >> 8 * j);
+			}
+		}
+	}
+}
+
+/* the SMART triggers: 9.3.0's programs, the limits' coding, the delay lines' curves from the EEPROM */
+static void test_lc584_smart(void)
+{
+	static const struct {
+		int type;
+		uint64_t lt, gt;
+		uint8_t u3[5], u2[5], valcasc, sync;	/* pattern, lat, time, cond */
+	} t[] = {
+		{ LSM_WIDTH, 0, 100000, { 0x80, 1, 0x29, 0x4a, 0x02 }, { 0, 0, 0x29, 0x20, 0xa7 }, 0x41, 0xc4 },
+		{ LSM_WIDTH, 100000, 0, { 0x80, 1, 0x29, 0x4a, 0x03 }, { 0, 0, 0x29, 0x20, 0xa7 }, 0x41, 0xc4 },
+		{ LSM_WIDTH, 1000000, 100000, { 0x80, 1, 0x29, 0x4a, 0x00 }, { 0, 0, 0x29, 0x4c, 0x9f }, 0x51, 0xc4 },
+		{ LSM_WIDTH, 100000, 1000000, { 0x80, 1, 0x29, 0x4a, 0x01 }, { 0, 0, 0x29, 0x4c, 0x9f }, 0x51, 0xc4 },
+		{ LSM_INTERVAL, 0, 100000, { 0, 1, 0x27, 0x4a, 0x0a }, { 0, 0, 0x29, 0x20, 0xa7 }, 0x41, 0xc0 },
+		{ LSM_INTERVAL, 100000, 0, { 0, 1, 0x27, 0x4a, 0x0b }, { 0, 0, 0x29, 0x20, 0xa7 }, 0x41, 0xc0 },
+		{ LSM_INTERVAL, 1000000, 100000, { 0, 1, 0x27, 0x4a, 0x08 }, { 0, 0, 0x27, 0x4c, 0x9f }, 0x51, 0xc0 },
+		{ LSM_INTERVAL, 100000, 1000000, { 0, 1, 0x27, 0x4a, 0x09 }, { 0, 0, 0x27, 0x4c, 0x9f }, 0x51, 0xc0 },
+	};
+	static uint8_t ee[LC584_EE_SIZE];
+	static struct mock9304 m;
+	struct bus_port port;
+	struct lc584_regs r;
+	struct model_info mi;
+	uint64_t ps;
+	uint32_t tm;
+	unsigned i, bad = 0;
+
+	/* the coding, back to a time: 13 ns and (units + 1) x 2 ns, within one count */
+	for (ps = LC584_LINE_PS; ps <= LC584_SMART_MAX_PS; ps += 1 + ps / 97) {
+		const uint8_t v = lc584_smart_time(ps, &tm);
+		const uint64_t n = ((uint64_t)tm + 1) / 2 * 16 + (v & 15), back = (n + 1) * 2000 + 13000;
+
+		bad += (v & 0xf0) != 0x40 || (tm & 1) == 0 || back > ps || ps - back >= 2000;
+	}
+	CHECK(bad == 0);
+	lc584_setup(&m, &port);
+	std_eeprom(m.lc_ee);
+	CHECK(lc584_init(&bus, &mi, &r, lc584_delay, &m, log_fn, NULL) == 0);
+	CHECK(lc584_smart_set(&r, LSM_WIDTH, 99999, 0) == -ENOENT && lc584_smart_set(&r, LSM_SLEW + 1, 200000, 0) == -EINVAL);
+	CHECK(lc584_smart_set(&r, LSM_INTERVAL, 0, LC584_SMART_MAX_PS + 1) == -EINVAL && r.smart.type == LSM_EDGE);
+	CHECK(!r.std_valid && lc584_ee_read(&bus, ee, NULL, log_fn, NULL) == 0 && memcmp(ee, m.lc_ee, sizeof(ee)) == 0 &&
+	    lc584_std_parse(&r, ee, log_fn, NULL) == 0 && r.std_valid);
+	CHECK(r.std[1][1][1][5].code == 0x2a00 && fabsf(r.std[1][1][1][5].s - 122.52e-9f) < 1e-12f);
+	for (i = 0; i < sizeof(t) / sizeof(t[0]); i++) {
+		const bool two = t[i].lt != 0 && t[i].gt != 0, iv = t[i].type == LSM_INTERVAL;
+
+		memset(m.lmst, 0xee, sizeof(m.lmst));
+		m.lc_dac[2][8] = m.lc_dac[2][7] = 0x1111;
+		CHECK(lc584_smart_set(&r, t[i].type, t[i].lt, t[i].gt) == 0);
+		CHECK(lc584_trig_set(&bus, &r, 0, false, LTC_DC, 8192, lc584_delay, &m) == 0);
+		CHECK(memcmp(&m.lmst[0x18], t[i].u3, 5) == 0 && memcmp(&m.lmst[0x10], t[i].u2, 5) == 0);
+		/* the chip measures low pulses: positive ones are inverted */
+		CHECK(m.lc_trctl[1] == (iv ? 0x02 : 0x32));
+		CHECK(lc584_trig_set(&bus, &r, 0, true, LTC_DC, 8192, lc584_delay, &m) == 0 && m.lc_trctl[1] == (iv ? 0x32 : 0x02));
+		CHECK(memcmp(&m.lmst[0x08], "\x00\x00\x29\x20\xa7", 5) == 0 && memcmp(&m.lmst[0], "\x00\x00\x29\x20\xa7", 5) == 0);
+		CHECK(m.lmst[7] == t[i].valcasc && m.lmst[0xf] == 0x20 && m.lmst[0x17] == t[i].sync && m.lmst[0x1f] == 0xff);
+		/* 100 ns: 42 counts, 1 us: 492 */
+		CHECK(memcmp(&m.lmtb[0x20], "\x00\x00\x00\x03", 4) == 0);
+		CHECK(memcmp(&m.lmtb[0x24], two ? "\x00\x00\x00\x3b" : "\x00\x00\x00\x00", 4) == 0);
+		/* 10 ns on the first unit's line is code 10000 (9500 for intervals), 1000 less on the second */
+		CHECK(abs((int)m.lc_dac[2][8] - (iv ? 9500 : 10000)) <= 1);
+		CHECK(two ? abs((int)m.lc_dac[2][7] - (iv ? 8500 : 9000)) <= 1 : m.lc_dac[2][7] == 0x1111);
+	}
+	/* below 100 ns: the lines alone, less 0.9 or 0.12 ns for "not longer"; 1000 a ns, 100 on the long range */
+	{
+		static const struct { int type; uint64_t lt, gt; uint8_t t3, t2; int c3, c2; } s[] = {
+			{ LSM_WIDTH, 0, 50000, 0xa0, 0x20, 5000, 0 }, { LSM_WIDTH, 50000, 0, 0xa0, 0x20, 4910, 0 },
+			{ LSM_WIDTH, 0, 5000, 0xe0, 0x20, 5000, 0 }, { LSM_WIDTH, 5000, 0, 0xe0, 0x20, 4880, 0 },
+			{ LSM_WIDTH, 0, 99999, 0xa0, 0x20, 10000, 0 }, { LSM_WIDTH, 0, 10000, 0xa0, 0x20, 1000, 0 },
+			{ LSM_WIDTH, 0, 9999, 0xe0, 0x20, 9999, 0 }, { LSM_WIDTH, 0, 600, 0xe0, 0x20, 600, 0 },
+			{ LSM_WIDTH, 60000, 20000, 0xa0, 0xa0, 2000, 4910 }, { LSM_WIDTH, 20000, 60000, 0xa0, 0xa0, 1910, 5000 },
+			{ LSM_WIDTH, 1000000, 5000, 0xe0, 0x4c, 5000, 9000 }, { LSM_INTERVAL, 0, 5000, 0xe0, 0x20, 4500, 0 },
+			{ LSM_INTERVAL, 50000, 0, 0xa0, 0x20, 4410, 0 }, { LSM_DROPOUT, 0, 2000, 0xe0, 0x20, 1500, 0 },
+			{ LSM_DROPOUT, 0, 50000, 0xa0, 0x20, 4500, 0 },
+		};
+
+		for (i = 0; i < sizeof(s) / sizeof(s[0]); i++) {
+			m.lc_dac[2][8] = m.lc_dac[2][7] = 0;
+			CHECK(lc584_smart_set(&r, s[i].type, s[i].lt, s[i].gt) == 0);
+			CHECK(lc584_trig_set(&bus, &r, 0, false, LTC_DC, 8192, lc584_delay, &m) == 0);
+			CHECK(m.lmst[0x1b] == s[i].t3 && m.lmst[0x13] == s[i].t2);
+			CHECK(abs((int)m.lc_dac[2][8] - s[i].c3) <= 1 && abs((int)m.lc_dac[2][7] - s[i].c2) <= 1);
+			CHECK(memcmp(&m.lmtb[0x20], "\x00\x00\x00\x00", 4) == 0 && m.lmtb[0x27] == (s[i].t2 == 0x4c ? 0x3b : 0));
+		}
+		CHECK(lc584_smart_set(&r, LSM_WIDTH, 599, 0) == -EINVAL && lc584_smart_set(&r, LSM_INTERVAL, 0, 1999) == -EINVAL);
+		CHECK(lc584_smart_set(&r, LSM_DROPOUT, 0, 1999) == -EINVAL);
+	}
+	/* a dropout: one time, no "shorter than" */
+	CHECK(lc584_smart_set(&r, LSM_DROPOUT, 200000, 0) == -EINVAL && lc584_smart_set(&r, LSM_DROPOUT, 0, 0) == -EINVAL);
+	CHECK(lc584_smart_set(&r, LSM_DROPOUT, 200000, 300000) == -EINVAL && lc584_smart_set(&r, LSM_DROPOUT, 0, 100000) == 0);
+	CHECK(lc584_trig_set(&bus, &r, 0, false, LTC_DC, 8192, lc584_delay, &m) == 0 && m.lc_trctl[1] == 0x02);
+	CHECK(memcmp(&m.lmst[0x18], "\x00\x01\x27\x4a\x0e", 5) == 0 && memcmp(&m.lmst[0x10], "\x00\x00\x29\x20\xa7", 5) == 0);
+	CHECK(m.lmst[7] == 0x41 && m.lmst[0xf] == 0x20 && m.lmst[0x17] == 0xc2 && m.lmst[0x1f] == 0xff);
+	CHECK(memcmp(&m.lmtb[0x20], "\x00\x00\x00\x03\x00\x00\x00\x00", 8) == 0 && abs((int)m.lc_dac[2][8] - 9500) <= 1);
+	/* a runt: both units on the source whatever the limits, the second level on the validate DAC, off again afterwards */
+	{
+		static const struct { uint64_t lt, gt; uint8_t t3, c3, t2; } s[] = {
+			{ 0, 0, 0x20, 0x06, 0x20 }, { 0, 100000, 0x4a, 0x02, 0x20 }, { 100000, 0, 0x4a, 0x03, 0x20 },
+			{ 1000000, 100000, 0x4a, 0x00, 0x4c }, { 100000, 1000000, 0x4a, 0x01, 0x4c }, { 0, 600, 0xe0, 0x02, 0x20 },
+		};
+
+		r.level[0].scale = 1.05f;
+		r.level[0].centre = 0.1f;
+		CHECK(abs((int)lc584_second_code(&r, 0, 2) - (int)lc584_trig_code(&r, 0, 2.1f)) <= 1);
+		r.second = lc584_second_code(&r, 0, 2);
+		CHECK(r.second > 8192);
+		for (i = 0; i < sizeof(s) / sizeof(s[0]); i++) {
+			const uint8_t u3[] = { 0x80, 1, 0x39, s[i].t3, s[i].c3 }, u2[] = { 0x80, 1, 0x39, s[i].t2, 0x9f };
+
+			CHECK(lc584_smart_set(&r, LSM_RUNT, s[i].lt, s[i].gt) == 0 && r.smart.type == LSM_RUNT);
+			CHECK(lc584_trig_set(&bus, &r, 0, false, LTC_DC, 8192, lc584_delay, &m) == 0 && m.lc_trctl[1] == 0x32);
+			CHECK(memcmp(&m.lmst[0x18], u3, 5) == 0 && memcmp(&m.lmst[0x10], u2, 5) == 0);
+			CHECK(m.lmst[7] == 0x51 && m.lmst[0xf] == 0xa0 && m.lmst[0x17] == 0xc4 && m.lmst[0x1f] == 0xff);
+			CHECK(m.lc_dac[0][LDAC_VALI(0)] == r.second);
+			CHECK(m.lmtb[0x23] == (s[i].t3 == 0x4a ? 3 : 0) && m.lmtb[0x27] == (s[i].t2 == 0x4c ? 0x3b : 0));
+		}
+		CHECK(lc584_trig_set(&bus, &r, 0, true, LTC_DC, 8192, lc584_delay, &m) == 0 && m.lc_trctl[1] == 0x02);
+		CHECK(lc584_smart_set(&r, LSM_RUNT, 0, 599) == -EINVAL);
+		/* a slew rate: the same units and times, not inverted for rising edges, another path */
+		for (i = 0; i < sizeof(s) / sizeof(s[0]); i++) {
+			const uint8_t u3[] = { 0, 1, 0x38, s[i].t3, s[i].c3 }, u2[] = { 0, 1, 0x38, s[i].t2, 0x9f };
+
+			m.lc_dac[2][8] = 0;
+			CHECK(lc584_smart_set(&r, LSM_SLEW, s[i].lt, s[i].gt) == 0 && r.smart.type == LSM_SLEW);
+			CHECK(lc584_trig_set(&bus, &r, 0, false, LTC_DC, 8192, lc584_delay, &m) == 0 && m.lc_trctl[1] == 0x02);
+			CHECK(memcmp(&m.lmst[0x18], u3, 5) == 0 && memcmp(&m.lmst[0x10], u2, 5) == 0);
+			CHECK(m.lmst[7] == 0x51 && m.lmst[0xf] == 0x48 && m.lmst[0x17] == 0xc1 && m.lmst[0x1f] == 0xff);
+			CHECK(m.lc_dac[0][LDAC_VALI(0)] == r.second);
+			CHECK(m.lmtb[0x23] == (s[i].t3 == 0x4a ? 3 : 0) && m.lmtb[0x27] == (s[i].t2 == 0x4c ? 0x3b : 0));
+			/* the widths' curve: 10 ns is 10000, 600 ps 600 */
+			CHECK(abs((int)m.lc_dac[2][8] - (s[i].t3 == 0x4a ? 10000 : s[i].t3 == 0xe0 ? 600 : 0)) <= 1);
+		}
+		CHECK(lc584_trig_set(&bus, &r, 0, true, LTC_DC, 8192, lc584_delay, &m) == 0 && m.lc_trctl[1] == 0x32);
+		CHECK(lc584_smart_set(&r, LSM_SLEW, 599, 0) == -EINVAL);
+		/* the trigger comparator: a runt's first level, a slew's last one; the lower one of the others */
+		for (i = 0; i < 6; i++) {
+			const int type = i < 2 ? LSM_RUNT : i < 4 ? LSM_SLEW : LSM_WIDTH;
+			const bool neg = i & 1, upper = i == 1 || i == 2;
+			uint16_t code;
+
+			CHECK(lc584_smart_set(&r, type, 0, 100000) == 0);
+			code = lc584_two_levels(&r, 0, neg, -1, 2);
+			CHECK(code == lc584_trig_code(&r, 0, upper ? 2 : -1) && r.second == lc584_second_code(&r, 0, upper ? -1 : 2));
+		}
+		{
+			const struct lc584_acq_info ai = { .it = 1000 };
+			double p;
+
+			r.smart.type = LSM_RUNT;
+			p = lc584_trig_pos(&r, &ai);
+			r.smart.type = LSM_SLEW;	/* 2 ns earlier; whole samples are the record's start */
+			p = (p - lc584_trig_pos(&r, &ai)) * lc584_period_ps(&r) / 1000 + 4;
+			CHECK(fabs(p - floor(p + 0.5)) < 1e-6);
+		}
+		CHECK(lc584_smart_set(&r, LSM_DROPOUT, 0, 100000) == 0);
+		CHECK(lc584_trig_set(&bus, &r, 0, false, LTC_DC, 8192, lc584_delay, &m) == 0);
+		CHECK(m.lc_dac[0][LDAC_VALI(0)] == LDAC_CODE_MAX && m.lmst[0xf] == 0x20 && m.lmst[7] == 0x41);
+		r.level[0].scale = 1;
+		r.level[0].centre = 0;
+	}
+	/* falling edges of an interval: the comparator inverted; no limit: the edge again, its timers 0 */
+	CHECK(lc584_trig_set(&bus, &r, 0, true, LTC_DC, 8192, lc584_delay, &m) == 0 && m.lc_trctl[1] == 0x32);
+	CHECK(lc584_smart_set(&r, LSM_WIDTH, 0, 0) == 0 && r.smart.type == LSM_EDGE);
+	CHECK(lc584_trig_set(&bus, &r, 0, false, LTC_DC, 8192, lc584_delay, &m) == 0);
+	CHECK(memcmp(&m.lmst[0x18], "\x00\x01\x2f\x20\x1e", 5) == 0 && m.lmst[7] == 0x41 && m.lmst[0x17] == 0xc0);
+	CHECK(memcmp(&m.lmtb[0x20], "\x00\x00\x00\x00\x00\x00\x00\x00", 8) == 0);
+	/* as the scope's answers: from anywhere, the slave's address first */
+	m.iic_quirk = true;
+	for (i = 0; i < LC584_EE_SIZE; i += 255) {
+		m.iic_off = i;
+		memset(ee, 0, sizeof(ee));
+		CHECK(lc584_ee_read(&bus, ee, NULL, log_fn, NULL) == 0 && memcmp(ee, m.lc_ee, sizeof(ee)) == 0);
+	}
+	m.iic_quirk = false;
+	/* a wrong record: refused, the lines at the default */
+	m.lc_ee[0x1f] ^= 1;
+	CHECK(lc584_ee_read(&bus, ee, NULL, log_fn, NULL) == 0 && lc584_std_parse(&r, ee, log_fn, NULL) == -ENOENT && !r.std_valid);
+	CHECK(lc584_smart_set(&r, LSM_WIDTH, 0, 50000) == -ENOENT && lc584_smart_set(&r, LSM_WIDTH, 100000, 0) == 0);
+	CHECK(lc584_trig_set(&bus, &r, 0, false, LTC_DC, 8192, lc584_delay, &m) == 0 && m.lc_dac[2][8] == 0x1000);
+	CHECK(m.violations == 0);
+}
+
+struct smart_sent { int type, n; double lt, gt; };
+static void smart_host(void *ctx, int type, double lt, double gt)
+{
+	struct smart_sent *q = ctx;
+
+	*q = (struct smart_sent){ type, q->n + 1, lt, gt };
+}
+
+/* the screen's SMART settings, and the simulator's pulses against the limits */
+static void test_ui_smart(void)
+{
+	static struct ui u;
+	static struct wave_sim w;
+	static uint8_t buf[sizeof(struct wave_hdr) + 4 * 1024];
+	struct smart_sent sent = { 0, 0, 0, 0 };
+	struct ui_host host = { &sent, NULL, NULL, NULL, NULL, smart_host };
+	const struct wave_req req = { .points = 512, .ch_mask = 1, .trig_pct = 50, .timeout_ms = 1 };
+	const struct wave_hdr *h = (const struct wave_hdr *)buf;
+	struct ui_limits *q;
+	double v, last;
+	int i;
+
+	ui_init(&u, &host);
+	ui_trig_type_set(&u, UI_TRIG_WIDTH);
+	CHECK(u.s.trig_type == UI_TRIG_EDGE && ui_limits(&u) == NULL);	/* not without smart_ok */
+	u.smart_ok = true;
+	ui_trig_type_set(&u, UI_TRIG_WIDTH);
+	q = ui_limits(&u);
+	CHECK(q == &u.s.lim[0] && sent.type == UI_TRIG_WIDTH && sent.lt == 1e-6 && sent.gt == 0);
+	ui_limit_turn(&u, false, -1);
+	CHECK(fabs(sent.lt - 999e-9) < 1e-15);
+	ui_limit_turn(&u, false, 1);
+	CHECK(fabs(sent.lt - 1e-6) < 1e-15);
+	ui_limit_turn(&u, false, 1);
+	CHECK(fabs(sent.lt - 1.01e-6) < 1e-15);
+	ui_limit_turn(&u, false, 3);
+	CHECK(fabs(sent.lt - 1.31e-6) < 1e-15);
+	i = sent.n;
+	ui_limit_turn(&u, true, 5);			/* off: nothing to send */
+	CHECK(sent.n == i && fabs(q->gt_s - 1.5e-6) < 1e-15);
+	ui_limit_press(&u, true);
+	CHECK(sent.n == i + 1 && fabs(sent.gt - 1.5e-6) < 1e-15 && sent.lt > 0);
+	for (i = 0, last = q->lt_s; i < 9000 && q->lt_s < 20; i++, last = v) {
+		ui_limit_turn(&u, false, 1);
+		v = q->lt_s;
+		CHECK(v > last && v < last * 1.0101);
+	}
+	CHECK(q->lt_s == 20);
+	for (i = 0, last = q->lt_s; i < 12000 && q->lt_s > 600.1e-12; i++, last = v) {
+		ui_limit_turn(&u, false, -1);
+		v = q->lt_s;
+		CHECK(v < last && last - v < fmax(last * 0.0101, 10.1e-12));
+	}
+	CHECK(fabs(q->lt_s - 600e-12) < 1e-16);
+	ui_limit_turn(&u, false, 1);
+	CHECK(fabs(q->lt_s - 610e-12) < 1e-16);
+	ui_trig_type_set(&u, UI_TRIG_INTERVAL);
+	CHECK(sent.type == UI_TRIG_INTERVAL && sent.lt == 1e-6 && sent.gt == 0);	/* its own limits */
+	ui_trig_type_set(&u, UI_TRIG_DROPOUT);
+	CHECK(sent.type == UI_TRIG_DROPOUT && sent.lt == 0 && sent.gt == 1e-6);
+	for (i = 0; i < 200; i++)
+		ui_limit_turn(&u, true, -50);
+	CHECK(fabs(sent.gt - 2e-9) < 1e-15);		/* 2 ns; a width 600 ps */
+	ui_limits(&u)->gt_s = 1e-6;
+	i = sent.n;
+	ui_limit_press(&u, true);			/* its time is never off */
+	CHECK(sent.n == i && ui_limits(&u)->gt_on);
+	ui_limit_turn(&u, true, 1);
+	CHECK(sent.n == i + 1 && fabs(sent.gt - 1.01e-6) < 1e-15);
+	/* a runt: any width at first, the upper level stays above the lower one */
+	ui_trig_type_set(&u, UI_TRIG_RUNT);
+	CHECK(sent.type == UI_TRIG_RUNT && sent.lt == 0 && sent.gt == 0 && u.s.trig_upper_div == 1.5f);
+	ui_limit_press(&u, true);
+	CHECK(sent.gt == 1e-6 && sent.lt == 0);
+	ui_limit_press(&u, true);
+	ui_upper_turn(&u, 5);
+	CHECK(fabsf(u.s.trig_upper_div - 1.7f) < 1e-4f);
+	ui_upper_turn(&u, -500);
+	CHECK(fabsf(u.s.trig_upper_div - u.s.trig_level_div - UI_RUNT_GAP) < 1e-4f);
+	ui_knob(&u, "LEVEL", 10);
+	CHECK(fabsf(u.s.trig_level_div - 0.9f) < 1e-4f && fabsf(u.s.trig_upper_div - 0.9f - UI_RUNT_GAP) < 1e-4f);
+	ui_knob(&u, "LEVEL", 1000);
+	CHECK(u.s.trig_upper_div <= 4.801f && u.s.trig_upper_div - u.s.trig_level_div > UI_RUNT_GAP - 1e-4f);
+	ui_trig_type_set(&u, UI_TRIG_SLEW);
+	CHECK(sent.type == UI_TRIG_SLEW && sent.lt == 0 && sent.gt == 0 && ui_two_levels(&u));
+	ui_limit_press(&u, false);
+	CHECK(fabs(sent.lt - 100e-9) < 1e-15);
+	for (i = 0; i < 300; i++)
+		ui_limit_turn(&u, false, -50);
+	CHECK(fabs(sent.lt - 600e-12) < 1e-15);
+	ui_trig_type_set(&u, UI_TRIG_TYPES);
+	CHECK(u.s.trig_type == UI_TRIG_SLEW);
+	ui_trig_type_set(&u, UI_TRIG_EDGE);
+	CHECK(sent.type == UI_TRIG_EDGE && sent.lt == 0 && sent.gt == 0);
+
+	/* the simulator's 1 MHz sine: pulses of 460 ns at 0.1 division, 1 us periods */
+	{
+		static const struct { int type; double lt, gt; bool trig; } t[] = {
+			{ UI_TRIG_WIDTH, 0, 300e-9, true }, { UI_TRIG_WIDTH, 0, 700e-9, false }, { UI_TRIG_WIDTH, 300e-9, 0, false },
+			{ UI_TRIG_WIDTH, 700e-9, 0, true }, { UI_TRIG_WIDTH, 700e-9, 300e-9, true },
+			{ UI_TRIG_WIDTH, 300e-9, 700e-9, false }, { UI_TRIG_INTERVAL, 0, 900e-9, true },
+			{ UI_TRIG_INTERVAL, 900e-9, 0, false }, { UI_TRIG_INTERVAL, 1100e-9, 900e-9, true },
+			{ UI_TRIG_DROPOUT, 0, 900e-9, true }, { UI_TRIG_DROPOUT, 0, 1100e-9, false },
+		};
+
+		wave_sim_init(&w);
+		for (i = 0; i < (int)(sizeof(t) / sizeof(t[0])); i++) {
+			wave_sim_trigger(&w, 0, 0, 0, 0.1f);
+			wave_sim_smart(&w, t[i].type, t[i].lt, t[i].gt);
+			wave_sim_frame(&w, &req, 1, buf, sizeof(buf));
+			CHECK(((h->status & WAVE_ST_TRIGGERED) != 0) == t[i].trig);
+		}
+		/* its edges from -0.2 to 0.5 division: some 10 to 300 ns; none to a level it does not reach */
+		for (i = 0; i < 8; i++) {
+			const bool neg = i & 1;
+
+			wave_sim_trigger(&w, 0, neg, 0, -0.2f);
+			wave_sim_upper(&w, i >= 6 ? 7.f : 0.5f);
+			wave_sim_smart(&w, UI_TRIG_SLEW, i / 2 == 1 ? 10e-9 : 0, i / 2 == 0 ? 10e-9 : i / 2 == 2 ? 300e-9 : 0);
+			wave_sim_frame(&w, &req, 1, buf, sizeof(buf));
+			CHECK(((h->status & WAVE_ST_TRIGGERED) != 0) == (i < 2));
+		}
+		/* its pulses are runts to a level they do not reach, from below and from above */
+		for (i = 0; i < 6; i++) {
+			const bool neg = i & 1;
+
+			wave_sim_trigger(&w, 0, neg, 0, neg ? (i < 2 ? -7.f : -0.5f) : 0.1f);
+			wave_sim_upper(&w, neg ? 0.1f : i < 2 ? 7.f : 0.5f);
+			wave_sim_smart(&w, UI_TRIG_RUNT, 0, i >= 4 ? 700e-9 : 0);
+			wave_sim_frame(&w, &req, 1, buf, sizeof(buf));
+			CHECK(((h->status & WAVE_ST_TRIGGERED) != 0) == (i < 2));
+		}
+	}
+}
+
+static double ris_signal(double t)			/* t in samples of 500 ps after the trigger */
+{
+	return 100 * sin(t * 0.83 + 0.4) + 20 * sin(t * 2.1);
+}
+
+/* RIS: every point of the grid from a sample next to it, for any grid; and the driver's trigger place */
+static void test_lc584_ris(void)
+{
+	static const struct { unsigned bins, points, decim; int64_t q0; } t[] = {
+		{ 25, 134, 1, -50 }, { 25, 542, 1, -271 }, { 25, 1024, 5, -2500 }, { 25, 1024, 10, 7777 }, { 10, 1024, 10, -10 },
+		{ 10, 4096, 3, -999 }, { 5, 1024, 7, -7168 }, { 2, 1024, 40, 123456789 }, { 25, 16, 1, 0 }, { 25, 1024, 25, -3 },
+	};
+	static double out[4096];
+	struct lc584_ris q;
+	unsigned i, k, m, n, c, j, js, is, bad, trig;
+	uint32_t rec, i0;
+	int64_t delay;
+	float err;
+
+	CHECK(lc584_ris_init(&q, 26, 100, 1, 0) == -EINVAL && lc584_ris_init(&q, 25, 0, 1, 0) == -EINVAL);
+	for (i = 0; i < sizeof(t) / sizeof(t[0]); i++) {
+		static uint8_t from[4096];
+
+		CHECK(lc584_ris_init(&q, t[i].bins, t[i].points, t[i].decim, t[i].q0) == 0);
+		rec = lc584_ris_rec(&q, &delay);
+		CHECK(q.need >= 1 && q.need <= t[i].bins && rec >= LC584_ACQ_MIN);
+		memset(from, 0, sizeof(from));
+		srand(i + 1);
+		for (trig = bad = 0; trig < 3000 && q.have < q.need; trig++) {
+			/* the trigger within a sample of its place, either side */
+			const double pos = (double)delay - 1 + 2.0 * rand() / RAND_MAX;
+
+			c = lc584_ris_class(&q, pos, &err);
+			bad += c >= t[i].bins || err > 0.5001f;
+			n = lc584_ris_points(&q, pos, &j, &js, &i0, &is);
+			bad += (n != 0) != (q.err[c] >= 0);
+			if (n == 0 || q.err[c] < 0.9f)
+				continue;
+			q.err[c] = err;
+			q.have++;
+			for (k = 0; k < n; k++) {
+				m = j + k * js;
+				bad += m >= t[i].points || i0 + k * is >= rec || from[m]++ != 0;
+				out[m] = ris_signal(i0 + k * is - pos);
+			}
+		}
+		CHECK(bad == 0 && q.have == q.need && trig >= q.need);
+		for (m = bad = 0; m < t[i].points; m++) {
+			const double x = (double)(t[i].q0 + (int64_t)m * t[i].decim) / t[i].bins;
+
+			bad += from[m] != 1 || fabs(out[m] - ris_signal(x)) > 126 * 0.51 / t[i].bins;
+		}
+		CHECK(bad == 0);
+	}
+}
+
+static void ris_tb(void *ctx, double ns, uint32_t n)
+{
+	((double *)ctx)[0] = ns;
+	((double *)ctx)[1] = n;
+}
+
+/* RIS on the screen: the periods, the time/div it has, what it excludes, progress and SINGLE */
+static void test_ui_ris(void)
+{
+	static struct ui u;
+	static int8_t data[4096];
+	double tb[2] = { 0, 0 };
+	struct ui_host host = { tb, NULL, ris_tb, NULL, NULL, NULL };
+	struct wave_req req;
+	struct wave_hdr h;
+	int i;
+
+	ui_init(&u, &host);
+	u.sample_min_ns = 0.5;
+	u.tdiv_min = 0;
+	u.rec_max = 2000000;
+	u.comb_ok = u.seq_ok = true;
+	u.roll_from_s = 0.1;
+	u.s.chan_use = UI_USE_1;
+	ui_ris_set(&u, true);
+	CHECK(!u.s.ris);				/* not without ris_ok */
+	u.ris_ok = true;
+	u.s.tdiv = 0;
+	ui_knob(&u, "TIME/DIV", 1);
+	CHECK(u.s.tdiv == 0);
+	ui_ris_set(&u, true);
+	CHECK(u.s.ris && ui_ris_bins(&u) == 25 && ui_inputs(&u) == 0xf && fabs(tb[0] - 0.02) < 1e-12);
+	ui_knob(&u, "TIME/DIV", 5);
+	CHECK(u.s.tdiv == UI_TDIV_RIS && fabs(ui_tdiv_s(&u) - 200e-12) < 1e-20 && fabs(ui_samples(&u) - 100) < 1e-6);
+	CHECK(tb[1] >= 100 && tb[1] < 200);
+	for (i = -2; i < 25; i++) {
+		u.s.tdiv = i;
+		ui_changed(&u, UI_CHG_TIMEBASE, 0);
+		if (ui_ris_bins(&u) != 0) {
+			CHECK(ui_tdiv_s(&u) < 1.01e-6 && fabs(tb[0] * ui_ris_bins(&u) - 0.5) < 1e-9 && ui_samples(&u) < 10001);
+			CHECK(tb[1] * tb[0] >= 10 * ui_tdiv_s(&u) * 1e9 && ui_points(&u) <= 4096);
+		} else {
+			CHECK(ui_tdiv_s(&u) > 499e-9 && tb[0] >= 0.124);	/* 10 k: 250 ps up to 200 ns/div */
+		}
+	}
+	u.s.tdiv = -1;
+	/* AUTO within a second, SINGLE until all is there */
+	CHECK(ui_next_request(&u, &req) && req.flags == WAVE_REQ_AUTO && req.timeout_ms == 1000);
+	ui_key(&u, "SNGL");
+	CHECK(ui_next_request(&u, &req) && req.flags == 0);
+	wave_hdr_init(&h, 0, 0);
+	h.status = WAVE_ST_RIS | WAVE_ST_TIMEOUT;
+	h.seg_done = 7;
+	h.seg = 25;
+	ui_frame(&u, &h, data);
+	CHECK(u.ris_have == 7 && u.ris_need == 25 && !u.single_done && !u.have_frame);
+	h.status = WAVE_ST_RIS | WAVE_ST_TRIGGERED;
+	h.seg_done = 25;
+	h.points = 300;
+	h.ch_mask = 1;
+	h.decim = 1;
+	h.sample_ns = 0.02;
+	ui_frame(&u, &h, data);
+	CHECK(u.ris_have == 25 && u.single_done && u.have_frame && !ui_next_request(&u, &req));
+	/* Sequence is single shot; and off again: no faster than 1 ns/div */
+	ui_seq_set(&u, true, 10);
+	CHECK(!u.s.ris && u.s.seq && u.s.tdiv == 0 && ui_ris_bins(&u) == 0);
+	ui_ris_set(&u, true);
+	CHECK(!u.s.ris);
+}
+
+static void seq_host(void *ctx, int count, double auto_s)
+{
+	((int *)ctx)[0] = count;
+	((int *)ctx)[1] = (int)lround(auto_s * 1000);
+}
+
+/* one request and its frame; false when the screen asks for nothing */
+static bool seq_turn(struct ui *u, struct wave_sim *w, struct wave_req *req, uint8_t *frame, size_t max)
+{
+	size_t n;
+
+	if (!ui_next_request(u, req))
+		return false;
+	n = wave_sim_frame(w, req, 0, frame, max);
+	CHECK(n >= sizeof(struct wave_hdr));
+	ui_frame(u, (const struct wave_hdr *)frame, (const int8_t *)frame + sizeof(struct wave_hdr));
+	return true;
+}
+
+/* Sequence on the screen: what the memory leaves, the modes, a segment or all of them */
+static void test_ui_seq(void)
+{
+	static uint8_t frame[WAVE_FRAME_MAX];
+	static const int counts[] = { 2, 3, 7, 10, 20, 100, 333, 1000, 2000, 3000, 4096 };
+	static struct wave_sim w;
+	static struct ui u;
+	const struct wave_hdr *h = (const struct wave_hdr *)frame;
+	int sent[2] = { -1, -1 }, i, k, t, use, n, bad = 0, c0;
+	struct ui_host host = { sent, NULL, NULL, NULL, seq_host, NULL };
+	struct lc584_regs r = { 0 };
+	struct wave_req req;
+	uint32_t rec;
+	double s;
+
+	wave_sim_init(&w);
+	ui_init(&u, &host);
+	u.sample_min_ns = 0.5;
+	u.tdiv_min = 0;
+	u.rec_max = 2000000;
+	u.comb_ok = true;
+	u.roll_from_s = 0.1;
+	ui_seq_set(&u, true, 10);
+	CHECK(!u.s.seq && sent[0] == -1);		/* not without seq_ok */
+	u.seq_ok = true;
+	r.mam_st = MAM_ST_256K;
+	for (use = 0; use < 3; use++) {
+		u.s.chan_use = use;
+		r.comb = (uint8_t)(1u << use);
+		for (i = 0; i < 11; i++) {
+			ui_seq_set(&u, true, counts[i]);
+			CHECK(u.s.seq_count == counts[i] && sent[0] == counts[i] && sent[1] == 1000);
+			for (k = 0; k < UI_RECORDS; k++)
+				for (t = 0; t < 31; t++) {
+					u.s.rec = k;
+					u.s.tdiv = t;
+					ui_timebase(&u, &s, &rec);
+					bad += rec > lc584_seq_max(&r, (unsigned)counts[i]);
+					bad += ui_rolling(&u);
+				}
+		}
+		ui_seq_set(&u, true, 100000);
+		CHECK(u.s.seq_count == ui_seq_max(&u) && u.s.seq_count >= 4096 && lc584_seq_max(&r, (unsigned)u.s.seq_count) > 130);
+	}
+	CHECK(bad == 0);
+	u.s.chan_use = 0;
+	ui_seq_set(&u, true, 2);
+	CHECK(ui_record_max(&u) == 1000000);
+	/* the knob: up and down again over the same numbers */
+	for (i = 0; i < 200; i++) {
+		c0 = u.s.seq_count;
+		ui_seq_step(&u, 1);
+		if (u.s.seq_count == c0)
+			break;
+		n = u.s.seq_count;
+		ui_seq_step(&u, -1);
+		bad += u.s.seq_count != c0 && n != ui_seq_max(&u);
+		ui_seq_set(&u, true, n);
+	}
+	CHECK(bad == 0 && i > 60 && i < 150 && u.s.seq_count == ui_seq_max(&u));
+
+	/* SINGLE: one sequence, then nothing more; a segment and all of them again while stopped */
+	ui_init(&u, NULL);
+	u.host.ctx = &w;
+	u.host.vert = wave_sim_vert;
+	u.host.timebase = wave_sim_timebase;
+	u.host.trigger = wave_sim_trigger;
+	u.host.sequence = wave_sim_sequence;
+	u.seq_ok = true;
+	u.rec_max = 2000000;
+	u.sample_min_ns = 0.5;
+	ui_apply_all(&u);
+	ui_seq_set(&u, true, 20);
+	ui_key(&u, "SNGL");
+	CHECK(seq_turn(&u, &w, &req, frame, sizeof(frame)));
+	CHECK((req.flags & (WAVE_REQ_SEQ | WAVE_REQ_AUTO)) == WAVE_REQ_SEQ && req.roll_pos == 0);
+	CHECK(u.seq_running && u.seq_done > 0 && u.seq_done < 20 && !u.have_frame);
+	for (i = 0; i < 20 && seq_turn(&u, &w, &req, frame, sizeof(frame)); i++)
+		;
+	CHECK(i < 10 && u.single_done && u.seq_have && u.seq_done == 20 && u.hdr.seg == 0 && u.hdr.points == 20 * 204);
+	/* all over the 10 divisions, from the left edge */
+	CHECK(fabs(u.hdr.roll_first * ui_point_ns(&u) * 1e-9 - 10 * ui_tdiv_s(&u)) < 1e-15);
+	CHECK(fabs(ui_trace_tp(&u) * ui_point_ns(&u) * 1e-9 / ui_tdiv_s(&u) - ui_trig_div(&u)) < 1e-9);
+	ui_seq_show(&u, 7);
+	CHECK(seq_turn(&u, &w, &req, frame, sizeof(frame)) && req.roll_pos == 7 && u.hdr.seg == 7);
+	CHECK(u.hdr.seg_time > 0.005f && fabs(ui_trace_tp(&u) - u.hdr.trig_pos) < 1e-6);
+	CHECK(!seq_turn(&u, &w, &req, frame, sizeof(frame)));
+	ui_seq_show(&u, 0);
+	CHECK(seq_turn(&u, &w, &req, frame, sizeof(frame)) && req.roll_pos == WAVE_SEQ_ALL && u.hdr.seg == 0);
+	ui_seq_show(&u, 99);
+	CHECK(u.seq_view == 20);
+	CHECK(seq_turn(&u, &w, &req, frame, sizeof(frame)) && u.hdr.seg == 20 && !seq_turn(&u, &w, &req, frame, sizeof(frame)));
+	/* NORMAL: one after the other, each time that segment */
+	ui_key(&u, "NORM");
+	CHECK(u.s.trig_mode == UI_TRIG_NORM);
+	for (i = k = n = 0; i < 60; i++) {
+		CHECK(seq_turn(&u, &w, &req, frame, sizeof(frame)));
+		k += req.roll_pos == 0 && (h->status & WAVE_ST_TRIGGERED);
+		n += req.roll_pos == 20;
+		bad += u.hdr.seg != 20;
+	}
+	CHECK(bad == 0 && k >= 5 && (n == k || n == k - 1));
+	/* STOP in the middle: the segments so far */
+	ui_seq_show(&u, 0);
+	while (!(u.seq_running && u.seq_done > 0 && u.seq_done < 20))
+		CHECK(seq_turn(&u, &w, &req, frame, sizeof(frame)));
+	n = u.seq_done;
+	ui_key(&u, "STOP");
+	CHECK(seq_turn(&u, &w, &req, frame, sizeof(frame)) && (req.flags & WAVE_REQ_FORCE));
+	CHECK(u.hdr.seg == 0 && u.hdr.seg_done == n && u.hdr.points == n * 204 && u.hdr.roll_first == 20 * 204);
+	CHECK(!seq_turn(&u, &w, &req, frame, sizeof(frame)));
+	/* a new time base: the old one is gone */
+	ui_knob(&u, "TIME/DIV", 1);
+	ui_seq_show(&u, 3);
+	CHECK(!u.seq_have && !seq_turn(&u, &w, &req, frame, sizeof(frame)));
+	/* thousands: minimum and maximum; and off again */
+	ui_seq_set(&u, true, 3000);
+	ui_key(&u, "SNGL");
+	for (i = 0; i < 20 && seq_turn(&u, &w, &req, frame, sizeof(frame)); i++)
+		;
+	CHECK(u.single_done && u.hdr.points == 3000 && u.hdr.roll_first == 3000);
+	for (i = 0, k = 0; i < 3000; i += 2)
+		k += u.data[1][i] < u.data[1][i + 1];
+	CHECK(k == 1500);
+	ui_seq_set(&u, false, u.s.seq_count);
+	CHECK(seq_turn(&u, &w, &req, frame, sizeof(frame)) && !(req.flags & WAVE_REQ_SEQ) && !(u.hdr.status & WAVE_ST_SEQ));
+}
+
+/* Sequence: the segments' places, each with its own trigger, time stamp and samples; read in any order, more than once */
+static void test_lc584_seq(void)
+{
+	static const struct { unsigned count; uint8_t inputs; uint32_t ps, n; } t[] = {	/* n 0: the longest there is */
+		{ 2, 0xf, 1000, 0 }, { 3, 0xf, 10000, 0 }, { 7, 0x6, 250, 1000 }, { 50, 0x2, 125, 5000 }, { 1000, 0xf, 500, 0 },
+		{ 999, 0x3, 500, 0 }, { LC584_SEQ_MAX, 0xf, 2000, 0 }, { LC584_SEQ_MAX, 0x2, 250, 0 }, { 20, 0x9, 100000, 1000 },
+		{ 10, 0xf, 1000000, 1000 },
+	};
+	static struct lc584_acq_info info[LC584_SEQ_MAX];
+	static double at[LC584_SEQ_MAX];
+	static uint64_t ts[LC584_SEQ_MAX], ev[LC584_SEQ_MAX];
+	static int8_t got[4096];
+	struct mock9304 m;
+	struct bus_port port;
+	struct model_info mi;
+	struct lc584_regs r = { 0 };
+	unsigned i, k, q, j, bad, on_b, ends, stale = 0;
+	uint8_t st = 0;
+	uint64_t t0, end;
+
+	lc584_setup(&m, &port);
+	m.lc_mam_256k = true;
+	CHECK(lc584_init(&bus, &mi, &r, lc584_delay, &m, log_fn, NULL) == 0);
+	r.mam_st |= MAM_ST_256K;
+	r.trig_skew_ps = 0;
+	CHECK(lc584_trig_set(&bus, &r, 0, false, LTC_DC, 8192, lc584_delay, &m) == 0);
+	CHECK(lc584_seq_max(&r, 0) == 0 && lc584_seq_max(&r, LC584_SEQ_MAX + 1) == 0);
+	CHECK(lc584_seq_max(&r, 2) == (0x4000 - 5) * 64 && lc584_seq_max(&r, LC584_SEQ_MAX) == 64);
+	CHECK(lc584_seq_max(&r, 1000) == (32 - 5) * 64);
+	r.mam_st &= (uint8_t)~MAM_ST_256K;
+	CHECK(lc584_seq_max(&r, 1) == LC584_ACQ_MAX_32K && lc584_seq_max(&r, 4) == (512 - 5) * 64);
+	r.mam_st |= MAM_ST_256K;
+	CHECK(lc584_seq_arm(&bus, &r, lc584_seq_max(&r, 20) + 1, 0, 20) == -EINVAL);
+	for (i = 0; i < sizeof(t) / sizeof(t[0]); i++) {
+		uint32_t n;
+
+		CHECK(lc584_use(&bus, &r, t[i].inputs, lc584_delay, &m) == 0 && lc584_period_set(&r, t[i].ps) == 0);
+		n = t[i].n != 0 ? t[i].n : lc584_seq_max(&r, t[i].count);
+		m.lc_nrec = 0;
+		m.lc_step = 100003;
+		m.lc_trig_ps = 3000000;
+		m.lc_trig_per_ps = 7654320;
+		CHECK(lc584_seq_arm(&bus, &r, n, n / 4, t[i].count) == 0);
+		for (k = bad = ends = 0; k < t[i].count; k++) {
+			t0 = m.t_ns;
+			bad += lc584_acq_poll(&bus, &st) != 0;
+			for (j = 0, end = 0; j < 9000 && !lc584_acq_complete(&r, st, m.lc_done && k % 3 != 0, m.t_ns - t0, &end); j++) {
+				stale += lc584_acq_ended(st);	/* the last segment's, or a block early */
+				m.t_ns += 1000;
+				bad += lc584_acq_poll(&bus, &st) != 0;
+			}
+			ends += lc584_acq_ended(st);
+			ev[k] = m.lc_t0 * 1000u + (uint64_t)(m.lc_trig_at * (double)m.lc_in_ps + 0.5);
+			at[k] = m.lc_trig_at;
+			ts[k] = m.lc_ts;
+			t0 = m.t_ns;
+			bad += lc584_seq_next(&bus, &r, k, t[i].count, &info[k]) != 0 || info[k].ts != ts[k];
+			bad += m.t_ns - t0 > 30000;			/* the dead time's bus cycles */
+			st = 0;
+		}
+		CHECK(bad == 0 && ends == t[i].count && !m.lc_run);
+		/* the triggers' distances by the stamps, to the interpolator's step */
+		for (k = 1; k < t[i].count; k++) {
+			const int64_t d = lc584_trig_time(&r, &info[k]) - lc584_trig_time(&r, &info[0]) - (int64_t)(ev[k] - ev[0]);
+
+			bad += d > 20 || d < -20;
+		}
+		CHECK(bad == 0);
+		/* every one, or a few hundred, backwards and the first of them twice */
+		for (q = bad = on_b = 0; q < t[i].count + 1; q += t[i].count > 300 ? 17 : 1) {
+			const uint32_t pts = n < sizeof(got) ? n : sizeof(got);
+			const int in = __builtin_ctz(t[i].inputs);
+			uint64_t first;
+
+			k = (t[i].count * 2 - 1 - q) % t[i].count;
+			lc584_seq_select(&r, k);
+			on_b += r.base >= LC584_MAM_CHIP;
+			bad += (r.base % LC584_MAM_CHIP) + r.seglen > LC584_MAM_CHIP;
+			{
+				const double pos = lc584_trig_pos(&r, &info[k]);
+
+				bad += lc584_acq_transfer(&bus, &r, &info[k]) != 0 || fabs(pos - info[k].pos) > 1e-9;
+			}
+			first = (uint64_t)(at[k] - info[k].pos + 0.5);
+			bad += fabs(at[k] - info[k].pos - (double)first) > 0.09;
+			bad += fabs(info[k].pos - n / 4) > r.comb;
+			bad += lc584_in_read(&bus, &r, in, n - pts, got, pts, 1, false) != 0;
+			for (j = 0; j < pts; j++)
+				bad += got[j] != mock_lc584_code(LC584_FE_REC(in), first + n - pts + j + m.lc_step * k);
+		}
+		CHECK(bad == 0 && (on_b > 0 || t[i].n != 0));
+	}
+	CHECK(stale > 10);
+	/* and a plain record after it, from the memory's start */
+	CHECK(lc584_use(&bus, &r, 0xf, lc584_delay, &m) == 0 && lc584_rate_set(&r, 40) == 0);
+	CHECK(lc584_trig_off(&bus, &r, lc584_delay, &m) == 0);
+	m.lc_trig_ps = 0;
+	m.lc_step = 0;
+	lc584_acq_check(&m, &r, 10000);
+	CHECK(m.violations == 0);
+	mock9304_free(&m);
+}
+
 /* the time base: the dividers, the best one for a period, the FD code at the start */
 static void test_lc584_rate(void)
 {
@@ -755,7 +1669,7 @@ static void test_lc584_rate(void)
 	struct mock9304 m;
 	struct bus_port port;
 	struct model_info mi;
-	struct lc584_regs r;
+	struct lc584_regs r = { 0 };
 	unsigned i;
 
 	lc584_setup(&m, &port);
@@ -796,7 +1710,7 @@ static void test_lc584_rec_read(void)
 	struct mock9304 m;
 	struct bus_port port;
 	struct model_info mi;
-	struct lc584_regs r;
+	struct lc584_regs r = { 0 };
 	struct lc584_acq_info ai;
 	uint64_t t0;
 	unsigned i, bad;
@@ -905,6 +1819,7 @@ static void test_lc584_vert(void)
 	CHECK(r.range[1] == 0 && r.vcal[1][6].valid);
 
 	/* the ADC trims go with the table, and to the digitizer */
+	r.trims_known = false;
 	r.trim[2] = (struct lc584_trim){ .gain = { 0x1ff, 0x20a, 0x1fb, 0x1ec },
 		.offset = { 0x211, 0x1ec, 0x201, 0x201 }, .valid = true };
 	CHECK(lc584_trims_apply(&bus, &r) == 0);
@@ -912,17 +1827,49 @@ static void test_lc584_vert(void)
 	CHECK(lc584_di_trim(&bus, 2, mid, mid) == 0 && memcmp(frame, m.lc_di[2], sizeof(frame)) != 0);
 	CHECK(lc584_di_trim(&bus, 2, r.trim[2].gain, r.trim[2].offset) == 0 &&
 	    memcmp(frame, m.lc_di[2], sizeof(frame)) == 0);
+	CHECK(lc584_trims_apply(&bus, &r) == 0 && memcmp(frame, m.lc_di[2], sizeof(frame)) == 0);	/* known: not again */
 	r.trim[1] = (struct lc584_trim){ .gain = { 0x400 }, .valid = true };
+	r.trims_known = false;
 	CHECK(lc584_trims_apply(&bus, &r) == -EINVAL);
 	r.trim[1].valid = false;
 
 	CHECK(lc584_var_att(&r, 3, 9.85, 97.0) == 0 && lc584_var_add(&r, 3, 1, 4000, 310, 9100, -6e-5) == 0);
+	CHECK(lc584_level_set(&r, 0, 1.06f, -0.04f) == 0 && lc584_level_set(&r, 3, 1.053f, -0.01f) == 0);
+	{	/* init keeps the levels as it does the table */
+		struct lc584_regs r3 = r;
+
+		CHECK(lc584_init(&bus, &mi, &r3, lc584_delay, &m, log_fn, NULL) == 0 && r3.level[3].scale == 1.053f);
+		CHECK(lc584_init(&bus, &mi, &r3, lc584_delay, &m, log_fn, NULL) == 0);
+		for (k = 0; k < 4; k++)
+			r.fe[k] = r3.fe[k];
+	}
 	n = lc584_cal_pack(&r, img, sizeof(img));
 	CHECK(n > 0 && lc584_cal_pack(&r, img, (unsigned)n - 1) == -ENOSPC);
 	memset(&r2, 0, sizeof(r2));
 	CHECK(lc584_cal_unpack(&r2, img, (unsigned)n) == 0);
+	CHECK(memcmp(r2.ilv, r.ilv, sizeof(r.ilv)) == 0 && r2.ilv[LC584_ILV_1FF].delay[3][0] == 126);
 	CHECK(memcmp(r2.vcal, r.vcal, sizeof(r.vcal)) == 0 && memcmp(r2.trim, r.trim, sizeof(r.trim)) == 0);
 	CHECK(memcmp(r2.var, r.var, sizeof(r.var)) == 0 && r2.var[3].n[0] == 1);
+	CHECK(memcmp(r2.level, r.level, sizeof(r.level)) == 0 && r2.level[3].scale == 1.053f && r2.level[1].scale == 0);
+	{	/* a version-4 file, as on the card now: all but the levels, which go back to nominal */
+		static uint8_t v4[M93_CAL_IMAGE_MAX];
+		unsigned t = (unsigned)n - 4 - (unsigned)sizeof(r.level), j;
+		uint32_t sum = 0;
+
+		memcpy(v4, img, t);
+		v4[4] = 4;
+		v4[6] = (uint8_t)((t - 8) >> 8);
+		v4[7] = (uint8_t)(t - 8);
+		for (j = 0; j < t; j++)
+			sum += v4[j];
+		for (j = 0; j < 4; j++)
+			v4[t + j] = (uint8_t)(sum >> (24 - 8 * j));
+		memset(&r2, 0x5a, sizeof(r2));
+		CHECK(lc584_cal_unpack(&r2, v4, t + 4) == 0 && memcmp(r2.ilv, r.ilv, sizeof(r.ilv)) == 0 &&
+		    memcmp(r2.ref_offset, r.ref_offset, sizeof(r.ref_offset)) == 0 && r2.level[0].scale == 0 && r2.level[3].centre == 0);
+		v4[4] = 5;
+		CHECK(lc584_cal_unpack(&r2, v4, t + 4) == -EINVAL);
+	}
 	{	/* a version-2 file (the table and the trims) from before VAR */
 		static uint8_t v2[M93_CAL_IMAGE_MAX];
 		unsigned t = 8 + (unsigned)(sizeof(r.vcal) + sizeof(r.trim)), j;
@@ -940,7 +1887,8 @@ static void test_lc584_vert(void)
 		v2[t + 3] = (uint8_t)sum;
 		memset(&r2, 0x5a, sizeof(r2));
 		CHECK(lc584_cal_unpack(&r2, v2, t + 4) == 0 && memcmp(r2.trim, r.trim, sizeof(r.trim)) == 0 &&
-		    r2.var[3].n[0] == 0 && r2.var[0].att[0] == 0);
+		    r2.var[3].n[0] == 0 && r2.var[0].att[0] == 0 && r2.ilv[LC584_ILV_1F].delay[0][0] == 93 &&
+		    r2.ref_offset[1] == 0);
 		v2[4] = 4;
 		CHECK(lc584_cal_unpack(&r2, v2, t + 4) == -EINVAL);
 	}
@@ -1812,7 +2760,7 @@ static void test_ui_roll(void)
 	static struct wave_sim w;
 	static uint8_t frame[sizeof(struct wave_hdr) + 4 * WAVE_POINTS_MAX];
 	static int8_t before[20];
-	struct ui_host host = { &w, wave_sim_vert, wave_sim_timebase, wave_sim_trigger };
+	struct ui_host host = { &w, wave_sim_vert, wave_sim_timebase, wave_sim_trigger, NULL, NULL };
 	const struct wave_hdr *h = (const struct wave_hdr *)frame;
 	struct wave_req req;
 	size_t len;
@@ -1874,7 +2822,7 @@ static void test_ui_var(void)
 {
 	static struct ui u;
 	static struct wave_sim w;
-	struct ui_host host = { &w, wave_sim_vert, wave_sim_timebase, wave_sim_trigger };
+	struct ui_host host = { &w, wave_sim_vert, wave_sim_timebase, wave_sim_trigger, NULL, NULL };
 	struct ui_channel *c;
 	float v;
 	int i;
@@ -1926,7 +2874,7 @@ static void test_ui(void)
 	static struct wave_sim w;
 	static uint8_t frame[sizeof(struct wave_hdr) + 4 * WAVE_POINTS_MAX];
 	static ui_color px[1024 * 768];
-	struct ui_host host = { &w, wave_sim_vert, wave_sim_timebase, wave_sim_trigger };
+	struct ui_host host = { &w, wave_sim_vert, wave_sim_timebase, wave_sim_trigger, NULL, NULL };
 	const struct wave_hdr *h = (const struct wave_hdr *)frame;
 	struct ui_canvas c;
 	struct wave_req req;
@@ -2013,44 +2961,199 @@ static void test_ui(void)
 	ui_line(&c, -100, -100, 200, 200, UI_RGB(255, 255, 255));
 }
 
+/* "record up to" and the delay (the LC584's screen) */
+static void test_ui_record(void)
+{
+	static struct ui u;
+	static struct wave_sim w;
+	static uint8_t frame[sizeof(struct wave_hdr) + 4 * WAVE_POINTS_MAX];
+	struct ui_host host = { &w, wave_sim_vert, wave_sim_timebase, wave_sim_trigger, NULL, NULL };
+	const struct wave_hdr *h = (const struct wave_hdr *)frame;
+	struct lc584_regs r = { 0 };
+	struct wave_req req;
+	uint32_t rec;
+	double s, div;
+	int t, k, i;
+
+	memset(&r, 0, sizeof(r));
+	r.s2edge = true;
+	wave_sim_init(&w);
+	ui_init(&u, &host);
+	ui_record_step(&u, 3);
+	CHECK(u.s.rec == 4);				/* not without rec_max */
+	ui_knob(&u, "DELAY", -60);
+	CHECK(u.s.trig_pct == 0 && u.s.delay_div == 0);	/* nor a post-trigger delay without delay_ok */
+	u.rec_max = 2000000;
+	u.sample_min_ns = 0.5;
+	u.tdiv_min = 0;
+	u.roll_from_s = 0.1;
+	u.delay_ok = true;
+	for (t = 0; t < 2 * 31; t++) {
+		u.s.tdiv = t / 2;
+		u.fine = t & 1;				/* parameters are measured: more points */
+		for (k = 0; k < UI_RECORDS; k++) {
+			const uint32_t own = ui_records[k] < u.rec_max ? ui_records[k] : u.rec_max;
+			const uint32_t max = own < UI_ROLL_REC || !ui_rolling(&u) ? own : UI_ROLL_REC;
+			const uint64_t ps = (u.s.rec = k, ui_timebase(&u, &s, &rec), (uint64_t)(s * 1000 + 0.5));
+			const int p = ui_points(&u);
+
+			/* a period the instrument has, no more samples than chosen, and no needlessly slow rate */
+			CHECK(lc584_rate_best(&r, ps, ps) * 250ull == ps);
+			CHECK(ui_samples(&u) <= max * 1.000001 && (s == 0.5 || ui_samples(&u) > max * 0.39));
+			CHECK(p >= 16 && p <= WAVE_POINTS_MAX && rec % (uint32_t)p == 0 && rec <= LC584_ACQ_MAX - 1024);
+			/* the frame covers the screen with its margin, at 50 to 200 points a division or every sample */
+			CHECK(rec >= ui_samples(&u) * 1.019 && (rec == (uint32_t)p || p >= (u.fine ? 2000 : 1000)));
+		}
+	}
+	u.fine = false;
+	/* 10 us/div: 10 k = 100 MS/s as before, 100 k = 1 GS/s, 1 M = 2 GS/s; 5 ms/div 1 M = 20 MS/s */
+	for (u.s.tdiv = 0; ui_tdiv_s(&u) < 9.9e-6; u.s.tdiv++)
+		;
+	u.s.rec = 4;
+	ui_timebase(&u, &s, &rec);
+	CHECK(s == 10 && fabs(ui_samples(&u) - 10000) < 1e-6 && rec == 10240 && ui_points(&u) == 1024);
+	ui_record_step(&u, 3);
+	CHECK(w.sample_ns == 1 && w.rec == 102400);
+	ui_record_step(&u, 9);
+	CHECK(ui_records[u.s.rec] == 2000000 && w.sample_ns == 0.5);	/* not the 4 and 8 M of fewer inputs */
+	u.rec_max = 100000;				/* a plain A: no further than its memory */
+	ui_record_step(&u, 1);
+	CHECK(ui_records[u.s.rec] == 100000 && w.sample_ns == 1);
+	/* Channel Use: 2 = channels 2 and 3, 1 = channel 2, Automatic by what is shown or needed; twice, four times as much */
+	{
+		static const struct { uint8_t on, need, in; } a[] = {
+			{ 0xf, 0, 0xf }, { 0x7, 0, 0xf }, { 0x3, 0, 0x3 }, { 0x1, 0, 0x1 }, { 0x1, 0x8, 0x9 }, { 0x3, 0x4, 0xf },
+			{ 0, 0, 0xf }, { 0, 0x4, 0x4 }, { 0x8, 0x8, 0x8 },
+		};
+		const int td = u.s.tdiv, rc = u.s.rec;
+		unsigned j;
+
+		u.rec_max = 2000000;
+		u.s.chan_use = UI_USE_1;
+		CHECK(ui_inputs(&u) == 0xf);			/* not without comb_ok */
+		u.comb_ok = true;
+		CHECK(ui_inputs(&u) == 0x2 && ui_record_max(&u) == 8000000);
+		u.s.chan_use = UI_USE_2;
+		CHECK(ui_inputs(&u) == 0x6 && ui_record_max(&u) == 4000000);
+		u.s.chan_use = UI_USE_4;
+		CHECK(ui_inputs(&u) == 0xf);
+		u.s.chan_use = UI_USE_AUTO;
+		for (j = 0; j < sizeof(a) / sizeof(a[0]); j++) {
+			for (i = 0; i < 4; i++)
+				u.s.ch[i].on = a[j].on >> i & 1;
+			u.need_mask = a[j].need;
+			u.s.tdiv = 0;				/* roll has all four */
+			CHECK(ui_inputs(&u) == a[j].in);
+			r.inputs = a[j].in;
+			r.comb = a[j].in == 0xf ? 1 : (a[j].in & (a[j].in - 1)) ? 2 : 4;
+			for (t = 0; t < 31; t++) {
+				u.s.tdiv = t;
+				for (k = 0; k < UI_RECORDS; k++) {
+					const unsigned c = ui_rolling(&u) ? 1 : r.comb;
+					uint32_t max = ui_records[k] < 2000000 * c ? ui_records[k] : 2000000 * c;
+
+					max = ui_rolling(&u) && max > UI_ROLL_REC ? UI_ROLL_REC : max;
+					u.s.rec = k;
+					ui_timebase(&u, &s, &rec);
+					r.div_n = 0;
+					r.comb = (uint8_t)c;
+					CHECK(lc584_period_set(&r, (uint64_t)(s * 1000 + 0.5)) == 0);
+					CHECK(ui_samples(&u) <= max * 1.000001 && (s == 0.5 / c || ui_samples(&u) > max * 0.39));
+					CHECK(rec % (uint32_t)ui_points(&u) == 0 && rec >= ui_samples(&u) * 1.019);
+					r.mam_st = MAM_ST_256K;
+					CHECK(rec <= lc584_acq_max(&r) - 1024 - 4);
+					CHECK(ui_points(&u) >= 16 && ui_points(&u) <= WAVE_POINTS_MAX);
+				}
+				r.comb = a[j].in == 0xf ? 1 : (a[j].in & (a[j].in - 1)) ? 2 : 4;
+			}
+		}
+		/* a channel switched on goes to the host with the next request, once */
+		u.s.tdiv = 0;
+		u.need_mask = 0;
+		CHECK(ui_next_request(&u, &req) && w.sample_ns == 0.125);
+		u.s.ch[0].on = true;
+		CHECK(ui_next_request(&u, &req) && w.sample_ns == 0.25 && u.inputs_set == 0x9);
+		for (i = 0; i < 4; i++)
+			u.s.ch[i].on = true;
+		u.comb_ok = false;
+		u.s.chan_use = UI_USE_4;
+		u.s.tdiv = td;
+		u.s.rec = rc;
+		ui_apply_all(&u);
+	}
+	/* DELAY: 1 % steps to the left edge, then post-trigger, slowly first; back the same way; the ends */
+	u.s.trig_pct = 2;
+	ui_knob(&u, "DELAY", -5);
+	CHECK(u.s.trig_pct == 0 && fabs(u.s.delay_div - 0.3) < 1e-9 && fabs(ui_trig_div(&u) + 0.3) < 1e-9);
+	ui_knob(&u, "DELAY", -97);
+	CHECK(fabs(u.s.delay_div - 10) < 1e-9);
+	ui_knob(&u, "DELAY", -5);
+	CHECK(fabs(u.s.delay_div - 15) < 1e-9);
+	ui_knob(&u, "DELAY", 5 + 100 + 7);
+	CHECK(u.s.delay_div == 0 && u.s.trig_pct == 7);
+	ui_knob(&u, "DELAY", -1000);
+	CHECK(u.s.delay_div == UI_DELAY_MAX && u.s.trig_pct == 0);
+	ui_key(&u, "ZERO DELAY");
+	CHECK(u.s.delay_div == 0 && ui_trig_div(&u) == 0);
+	/* a delayed frame: the trigger lies delay_div before the left edge, and the trace fills the screen */
+	ui_apply_all(&u);
+	ui_knob(&u, "DELAY", -25);
+	w.delay_s = u.s.delay_div * ui_tdiv_s(&u);
+	CHECK(ui_next_request(&u, &req));
+	wave_sim_frame(&w, &req, 0, frame, sizeof(frame));
+	CHECK(h->status & WAVE_ST_TRIGGERED);
+	ui_frame(&u, h, (const int8_t *)(frame + sizeof(struct wave_hdr)));
+	div = ui_tdiv_s(&u) * 1e9 / (h->sample_ns * h->decim);	/* points a division */
+	CHECK(fabs(ui_trace_tp(&u) + 2.5 * div) <= 1.01);
+	i = h->points;
+	CHECK((i - 1 - ui_trace_tp(&u)) / div + ui_trig_div(&u) >= 10);
+}
+
+static void all_math(void)
+{
+	test_math(&checks, &failures);
+}
+
+static void all_meas(void)
+{
+	test_meas(&checks, &failures);
+}
+
+static void all_demod(void)
+{
+	test_demod(&checks, &failures);
+}
+
+static void (*const tests[])(void) = {
+	test_bus_basics, test_block_and_trace, test_serial, test_identify, test_identify_lc584,
+	test_lc584_buffer, test_lc584_init, test_lc584_calbnc, test_lc584_cal, test_lc584_acq, test_lc584_trig,
+	test_lc584_var, test_lc584_rate, test_lc584_use, test_lc584_seq, test_ui_seq, test_lc584_ris, test_ui_ris, test_lc584_smart, test_ui_smart, test_lc584_rec_read, test_lc584_edge, test_lc584_vert, test_init,
+	test_mtb_read, test_overload, test_fe, test_acq, test_acq_read, test_trig, test_tcal, test_vcal,
+	test_cal937, test_panel, test_panel_ready, test_panel_init_after_reset, test_panel_map, test_ui,
+	test_ui_var, test_ui_record, test_ui_roll,
+	all_math, all_meas, all_demod,
+};
+
+/* tests [-v] [part parts]: all tests, or every parts-th one from `part` on, so that parts can run side by side */
 int main(int argc, char **argv)
 {
-	verbose = argc > 1 && strcmp(argv[1], "-v") == 0;
-	test_bus_basics();
-	test_block_and_trace();
-	test_serial();
-	test_identify();
-	test_identify_lc584();
-	test_lc584_buffer();
-	test_lc584_init();
-	test_lc584_calbnc();
-	test_lc584_cal();
-	test_lc584_acq();
-	test_lc584_trig();
-	test_lc584_var();
-	test_lc584_rate();
-	test_lc584_rec_read();
-	test_lc584_edge();
-	test_lc584_vert();
-	test_init();
-	test_mtb_read();
-	test_overload();
-	test_fe();
-	test_acq();
-	test_acq_read();
-	test_trig();
-	test_tcal();
-	test_vcal();
-	test_cal937();
-	test_panel();
-	test_panel_ready();
-	test_panel_init_after_reset();
-	test_panel_map();
-	test_ui();
-	test_ui_var();
-	test_ui_roll();
-	test_math(&checks, &failures);
-	test_demod(&checks, &failures);
+	unsigned i, part = 0, parts = 1;
+
+	if (argc > 1 && strcmp(argv[1], "-v") == 0) {
+		verbose = true;
+		argc--;
+		argv++;
+	}
+	if (argc == 3) {
+		part = (unsigned)atoi(argv[1]);
+		parts = (unsigned)atoi(argv[2]);
+	}
+	if ((argc != 1 && argc != 3) || part >= parts) {
+		fprintf(stderr, "tests [-v] [part parts]\n");
+		return 2;
+	}
+	for (i = part; i < sizeof(tests) / sizeof(tests[0]); i += parts)
+		tests[i]();
 	printf("%d checks, %d failed\n", checks, failures);
 	return failures != 0;
 }

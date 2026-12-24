@@ -12,7 +12,7 @@
 
 /* GPMC fixed read time from which the MTB411's data is there (BBB 2026-11-15: stable from 320 ns) */
 #define MOCK_MTB_DATA_NS	320
-#define MOCK_LBUF_WORDS		0x10000u
+#define MOCK_LBUF_WORDS		0x200000u
 
 struct mock9304 {
 	/* configuration */
@@ -45,6 +45,8 @@ struct mock9304 {
 		uint8_t reg[16];	/* as written */
 		uint16_t cnt, left;	/* block counter (EA) and blocks to go before it reloads from SA, MD */
 	} mam[4][4][2];
+	uint8_t mam_act[4][4];		/* the chip of a path that records or reads: SR bit 0 at its CS 0x10 */
+	bool lc_mam_256k;		/* the part: LC584_MAM_CHIP blocks a chip, else 0x800 */
 	uint8_t mnx[4][8];		/* MNX427 Mode +0, Compute +2, Format +4, MnMx +6 */
 	bool mnx_any[4];		/* a sample passed since MnMx was written */
 	int8_t mnx_min[4], mnx_max[4];
@@ -77,15 +79,38 @@ struct mock9304 {
 	 * acquisition then ends PO + 2 blocks after the block it fell in.
 	 */
 	uint64_t lc_trig_ps, lc_trig_per_ps;
-	double lc_trig_at;		/* the event taken, in samples from the start */
+	double lc_trig_at;		/* the event taken, in samples of the input from the start */
 	bool lc_done;
 	uint16_t lc_it;			/* the trigger time it left */
 	uint32_t lc_rt;
 	uint8_t lc_mrt;
+	uint64_t lc_ts;			/* its time stamp, in 64 periods of the divided clock before ENPP, */
+	uint32_t lc_tick_ps;		/* this long (measured, docs/12 §11.25) */
+	/*
+	 * What the MAMs hold: each acquisition's ring and which one wrote a block last (index + 1). With lc_step set, the
+	 * samples of acquisition i are those of the first one lc_step x i later on, so that they differ, the block
+	 * clock runs on from one to the next, and an arm shows the last one's status for its first block, and the status
+	 * the end a block before it (lc_done, _ITMB low).
+	 */
+	struct mock_lcrec { uint32_t base, ring; uint64_t samples, off; } *lc_rec;
+	uint16_t *lc_blk;		/* by block, 0x8000 */
+	unsigned lc_nrec;
+	uint64_t lc_step;
 	uint8_t lmst[0x20];		/* MST429 as written */
+	uint8_t lc_ee[2048];		/* the board's EEPROM behind the PCD8584 at 0x23410600 */
+	uint8_t iic_ctl, iic_own, iic_clk, iic_out;
+	unsigned iic_state, iic_off;	/* 0 idle, 1 address sent, 2 offset sent, 3 reading (4 = first, dummy read) */
+	bool iic_quirk;		/* the word address ignored, the slave address read first, as on the scope */
 	uint8_t lc_trctl[10], lc_trtv;	/* comparator chain and TV/EXT register */
 	uint64_t lc_t0;			/* t_ns at the start */
-	uint64_t lc_period_ps;		/* from the FD code (and the MTB411's FD) at the start */
+	/*
+	 * The digitizers' channel and place in turn by the path word and ENPP, taken at the start: sample i of record ch is
+	 * mock_lc584_code(lc_sig[ch], i * lc_comb + lc_turn[ch]), taken at that number x lc_in_ps.
+	 */
+	unsigned lc_comb;
+	uint8_t lc_sig[4], lc_turn[4];
+	uint64_t lc_in_ps;
+	uint64_t lc_period_ps;		/* a digitizer's: from the FD code (and the MTB411's FD) at the start */
 	uint32_t lc_ring;		/* samples in the ring at the start */
 	uint64_t lc_samples;		/* samples taken when it stopped */
 	uint8_t lc_sub[4];		/* readout: sample within the block, per channel */

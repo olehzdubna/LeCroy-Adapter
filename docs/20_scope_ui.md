@@ -138,6 +138,9 @@ docs/12 §11.18):**
   | Command | What |
   |---|---|
   | `tb584 <sample ns> <points>` | the hardware's sample period: the longest of the LC584's periods that divides the one asked for (`lc584_rate_best()`) and is no longer than 10 ns, or than a record of 10,000 samples allows if that is longer. The periods: the MCG426's own dividers (2 GS/s down to 25 MS/s) and, from 50 ns on, the MTB411's divider behind the MCG426's ÷100 (docs/12 §11.19). At 100 points a division 100 MS/s up to 10 µs/div, then 50 MS/s at 20 µs/div, 20 MS/s at 50 µs/div, 1 MS/s at 1 ms/div, as on an LC584 set to a 10 k record. The record is `points` samples of the period asked for, so every decim-th sample of the hardware's. At most 1 ms a point (100 ms/div). |
+  | `tb584 <sample ns> <samples> exact [<post> [<inputs>]]` | that sample period itself (an error if the LC584 does not have it), a record of that many samples, up to 2,095,808 with 256K MAM424s, starting `post` samples after the trigger (hardware trigger only). `inputs`: 1234 (when left out), or the two or the one to acquire, such as 23 or 2: down to 0.25 ns and twice the record, or 0.125 ns and four times the record |
+  | `level584 …` | the trigger level's scale and centre by channel (docs/12 §11.30); `cal save` keeps them |
+  | `ilv584 …` | the trims and delays of the ADCs where several take one input, by interleave set (`struct lc584_ilv`); `cal save` keeps them; from `tools/ilvcal584.py` |
   | `vert <1..4\|all> <V/div> [dc\|ac] [offset div] [full\|200m\|25m]` | the front end from the gain calibration's table (`lc584_vert_set()`) for 1-2-5 values from 2 mV to 5 V: attenuator /1 below 100 mV, /10 below 1 V, else /100; gain stage ×5 at 2 mV, ×2 at 5 mV; the gain DAC's code; the offset DAC's code for 0 V plus the offset in divisions. 32 counts per division. Any other value from 2 mV to 10 V (`0.62`, `620m`, `10`) through VAR (`lc584_vert_var()`, docs/12 §11.20): the path of the 1-2-5 setting at or below it and the gain code from the VAR data (`vvar584`). No GND and no 50 Ω yet (50 Ω needs the overload watch). |
   | `trig584 <1..4> <pos\|neg> <level div>` | the trigger's source, slope and level; `hw on\|off` selects hardware or software |
   | `vcal584 <1..4> <range> <gain> <zero> <codes per div>` | one entry of the V/div table; `tools/lc584_proto/gaincal/vcal584.py HOST` sends all 44 from `cal_frame0..3.json`, and the ADC trims each input was calibrated with (`lc584 trim`), then `cal save` (`/sd/cal584.bin`, loaded by `lc584 init`, which also sets those trims again; a file from before the trims still loads, with the trims at mid-scale). The calibration has no zero code for 2 mV (and 5 mV on input 4); those entries take it from the next range up on the same attenuator, with the slope scaled by the V/div. |
@@ -160,6 +163,48 @@ docs/12 §11.18):**
   is 10 divisions plus 64 points (the trigger lands on a 16-sample block, about 9 samples + 20 ns late), rounded
   to 16. All 27 steps checked against `tb9374` and `rec`: the actual
   periods are exact.
+- **Record up to and DELAY on the LC584** (`rec_max`, `delay_ok`; the LeCroy operator's manual, chapters 6 and 7).
+  - "Record up to" is 500 samples to 1 M per channel, 1-2.5-5, and 2 M; 10 k at the start. The rate is the fastest whose 10
+    divisions fit that many samples, at most 2 GS/s: 1 GS/s for 100 k at 10 µs/div, 20 MS/s for 1 M at 5 ms/div. The
+    periods are the original's (docs/04 §3.1) without 4 ns, whose divider has not been tried.
+  - The record has 2 % and a few points more than the 10 divisions, for the edges. A frame still carries about 1000
+    points of it, every decim-th sample.
+  - In roll the record is at most 10 k, whatever is chosen: the roll task cannot take faster blocks.
+  - DELAY goes from 100 % pre-trigger to 0 in 1 % steps, then into post-trigger delay up to 10,000 divisions: 0.1
+    division a click up to 10, then 1, 10 and 100 (the original: 0.1 throughout). ZERO DELAY puts the trigger at the
+    left edge. The delay is kept in divisions when time/div changes.
+  - Measured on the LC584 (2026-12-24, `tools/record584.py`: a 10 kHz square wave on ch1, 100 MS/s, every edge against
+    an even grid):
+    - 24 triggered records of 100 k to 2.04 M, and 24 of 1.5 M and 2 M stopped without a trigger all round the
+      memory: no edge missing or out of place.
+    - Delays from 12 µs to 4 s after the trigger: right to 0.22 ppm of the delay, the same at all of them, which is
+      the difference of the CAL and the sample clock.
+    - A frame of four channels and 1024 points takes 7 ms at 10 k, 22 ms at 100 k, 0.18 s at 1 M and 0.35 s at 2 M,
+      besides the time the signal needs.
+  - **Channel Use** (`comb_ok`): 4; 2 = channels 2 and 3; 1 = channel 2; Automatic = by the channels shown or needed by
+    the math: one gets all four digitizers, two get two each, more go with all four inputs. Up to 4 GS/s and 4 M on two
+    inputs, 8 GS/s and 8 M on one. An input that is left out can still be the trigger source; the acquisition summary
+    says "trig only" for it, and the frame leaves it out (`ch_mask`). Roll always acquires four inputs. The driver's side
+    is `lc584_use()` (`sw/model/model.h`). Works on the scope since 2026-12-24
+    (docs/12 §11.24): routing, trigger, records to 8 M; the ADCs matched with `tools/ilvcal584.py`.
+  - **Sequence** (`seq_ok`, docs/12 §11.25, `tools/seq584.py`): On, with the knob for the number of
+    segments, 2 to 4096 with four inputs, 4680 with two, 5460 with one (the LC584AL's manual: 6000). "Record up to"
+    becomes **Max segment**, limited to what the memory leaves for each segment, and Sampling goes. No roll meanwhile.
+    The grid shows all segments side by side over the 10 divisions, or one of them (SELECT SEGMENT) with its trigger
+    time after the first; the traces A–D work on what the grid shows. SINGLE takes one sequence, NORMAL one after the
+    other, AUTO also ends one when no trigger comes for the time under UTILITIES > SPECIAL MODES; STOP shows the
+    segments so far. The adapter runs it by `seq584 <segments> <ms>` and WAVE_REQ_SEQ (`sw/ui/wave_proto.h`).
+  - **SMART triggers** (`smart_ok`, docs/12 §11.27; the menu itself not yet tried on the panel): TRIGGER SETUP, type Edge, Glitch,
+    Interval, Dropout (docs/12 §11.28: "no edge for" a time), Runt (§11.31: "with" Level, its
+    upper and lower level, Width, its limits, or Edge, positive or negative runts) or Slew Rate (§11.32: "with" dV, the
+    levels, dT, the limits of the time between them, or Slope). Two levels have arrows at the grid each. "at end of" picks positive or negative pulses, "between" the edges; "≤" and "≥" have a knob (three
+    digits, coarser when turned fast) and On / Off, "&" is inside and "OR" outside the range. 2 ns (widths 600 ps) to 20 s. The level
+    and the mode then have only their own knob and keys.
+  - **RIS** (`ris_ok`, docs/12 §11.26): Sampling, Single Shot or RIS; for a repetitive
+    signal from 200 ps/div to 1 µs/div, four inputs. The period is 20, 50, 100 or 250 ps, the finest "Record up to"
+    allows for the 10 divisions (`ui_ris_bins()`); with none of them, and on slower time bases, it stays a single shot.
+    SINGLE and NORMAL wait until all is there, AUTO shows what there is each second. Sequence switches it off.
+  - The external clock shows in the menu and answers "not available yet".
 - **Controls** (names from `panel/fp_map.c`):
 
   | Control | Does |
@@ -271,9 +316,9 @@ scope stop
 2. **Roll mode for slow time bases:** in on the LC584 (docs/12 §11.22): free-running, the trigger not used yet
    (NORMAL and SINGLE roll as AUTO). A roll that stops on a trigger (the operator's manual's NORMAL roll) needs
    the hardware trigger.
-3. Cursors and measurements, persistence, AUTO SETUP (VAR: docs/12 §11.20). (Zoom and math on the AI-64 screen:
-   docs/22.)
-4. **Faster than 4 ns per sample** (combined channels, docs/19 §3 item 2).
+3. Persistence, AUTO SETUP (VAR: docs/12 §11.20). (On the AI-64 screen: zoom and math docs/22, cursors and parameters
+   docs/24.)
+4. **Faster than 4 ns per sample** on the 9374 (combined channels, docs/19 §3 item 2).
 5. **The AI-64 screen (§7):** the iPad 3 panel. (The 9304 item is done: `wave_frame()` serves it since c799940.)
 6. **The LC584 on the wave port:** slow time bases through
    the MTB411 divider (MCG FD code 0x7D, docs/chips/lc584/mcg426.md §3.4); the trigger coupling (the firmware has
@@ -346,9 +391,10 @@ DisplayPort for now; the iPad 3 panel later.
   |---|---|---|---|
   | CHANNEL n (CHANNEL n, COUPLING) | trace On/Off, coupling DC/AC 1 MΩ, bandwidth Full/200/25 MHz, FIND OFFSET | offset (key: zero) | V/div |
   | TRIGGER SETUP | type Edge, trigger on 1–4, coupling DC/AC/LFREJ/HFREJ/HF, slope Pos/Neg | level (key: zero) | mode Auto/Norm/Single/Stop |
-  | TIMEBASE SETUP | sampling Real Time, record, sample rate, CENTER TRIGGER | pre-trigger % | time/div |
+  | TIMEBASE SETUP | the manual's TIMEBASE group for the LC584: Sampling, Sample Clock, Channel Use, what is acquired | Sequence | Record up to |
   | DISPLAY | dot join, trace labels | grid intensity | |
   | MATH SETUP, UTILITIES | the traces A–D and the CAL BNC: docs/22 §3; MATH SETUP, DEMODULATION: docs/23 §4 | | |
+  | CURSORS/MEASURE | cursors and parameters: docs/24 §1 | | |
 
   RETURN goes up one level or closes the menus. Keys without a function yet show "not available yet" on the
   message line.

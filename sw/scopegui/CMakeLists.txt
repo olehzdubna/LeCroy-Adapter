@@ -20,10 +20,10 @@ set(UI ${CMAKE_CURRENT_SOURCE_DIR}/../ui)
 set(PANEL ${CMAKE_CURRENT_SOURCE_DIR}/../panel)
 set(MATH ${CMAKE_CURRENT_SOURCE_DIR}/../math)
 add_executable(scopegui
-	main.cpp scope.cpp scope.h lcscreen.cpp lcscreen.h panellink.cpp panellink.h splash.cpp splash.h
+	main.cpp scope.cpp scope.h measure.cpp lcscreen.cpp lcscreen.h panellink.cpp panellink.h splash.cpp splash.h
 	${CMAKE_CURRENT_SOURCE_DIR}/../scopepanel/link.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../scopepanel/link.h
 	${UI}/ui.c ${UI}/ui_draw.c ${UI}/font_8x16.c ${UI}/font_6x12.c ${UI}/wave_sim.c ${PANEL}/fp_map.c
-	${MATH}/fft.c ${MATH}/wmath.c ${MATH}/demod.c)
+	${MATH}/fft.c ${MATH}/wmath.c ${MATH}/wmeas.c ${MATH}/demod.c)
 target_include_directories(scopegui PRIVATE ${UI} ${PANEL} ${MATH})
 target_compile_options(scopegui PRIVATE -Wall -Wextra)
 target_link_libraries(scopegui PRIVATE Qt6::Gui Qt6::OpenGL Qt6::Network m)

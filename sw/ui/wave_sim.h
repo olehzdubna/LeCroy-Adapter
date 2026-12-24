@@ -20,9 +20,13 @@
 struct wave_sim {
 	struct ui_channel ch[UI_CHANNELS];
 	double sample_ns;
+	uint8_t inputs;			/* the inputs acquired (Channel Use), 0 = all: the others are left out */
+	double delay_s;			/* post-trigger delay: the record starts this long after the trigger */
 	uint32_t rec;
 	int trig_src, trig_slope;
-	float trig_level_div;
+	float trig_level_div, trig_upper_div;	/* the upper one for UI_TRIG_RUNT, UI_TRIG_SLEW */
+	int smart;			/* UI_TRIG_*: the periodic signals' pulses and periods either pass the limits or not */
+	double smart_lt, smart_gt;
 	uint32_t rng;
 	double t_us;			/* simulated uptime */
 	double tc;			/* the source's level crossing in its period (find_crossing), cached */
@@ -31,6 +35,10 @@ struct wave_sim {
 	bool roll_on;
 	uint32_t roll_wr, roll_decim;
 	double roll_ns, roll_acc;
+	/* sequence (WAVE_REQ_SEQ): a segment a millisecond or so, a fifth of them a request; 0 = off */
+	int seq_count, seq_done;
+	bool seq_run, seq_sent;
+	double seq_t[UI_SEQ_MAX];	/* the segments' triggers, s */
 	/* ch3 as a modulated carrier (wave_sim_mod) */
 	bool mod_on;
 	int mod;			/* 0 BPSK, 1 QPSK, 2 8PSK, 3 16-QAM (enum dm_mod) */
@@ -44,7 +52,10 @@ struct wave_sim {
 void wave_sim_init(struct wave_sim *w);
 void wave_sim_vert(void *sim, int ch, const struct ui_channel *c);
 void wave_sim_timebase(void *sim, double sample_ns, uint32_t rec_points);
+void wave_sim_sequence(void *sim, int count, double auto_s);
 void wave_sim_trigger(void *sim, int src, int slope, int cpl, float level_div);
+void wave_sim_smart(void *sim, int type, double lt_s, double gt_s);
+void wave_sim_upper(void *sim, float upper_div);
 /* ch3 a carrier at fc_hz modulated at rs_hz symbols a second (root raised cosine, roll-off alpha), v volts a unit
  * symbol, random symbols; v = 0: noise again */
 void wave_sim_mod(struct wave_sim *w, int mod, double fc_hz, double rs_hz, double alpha, double v);

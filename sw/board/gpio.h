@@ -17,4 +17,7 @@ void gpio_input(unsigned pin);
 void gpio_set(unsigned pin, bool level);
 bool gpio_get(unsigned pin);
 
+/* fn(arg) in interrupt context at each falling edge of a pin of bank 0 (one pin only). 0 or -EIO. */
+int gpio_on_fall(unsigned pin, void (*fn)(void *arg), void *arg);
+
 #endif

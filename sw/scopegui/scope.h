@@ -22,6 +22,7 @@ extern "C" {
 #include "ui.h"
 #include "wave_sim.h"
 #include "wmath.h"
+#include "wmeas.h"
 }
 
 #define LC_SLOTS	7	// the MENU 1..7 keys beside the screen
@@ -63,6 +64,26 @@ struct CalBnc {
 	int mv = 1000;
 };
 
+#define MEAS_LINES	5	// parameters on the screen
+
+// CURSORS/MEASURE (docs/24). Places on the screen in divisions: x from the left edge, y from the centre.
+struct MeasSetup {
+	enum { OFF, CURSORS, PARAMS };
+	enum { STD_VOLTAGE, STD_TIME, CUSTOM };
+	int top = OFF;
+	// cursors
+	bool ampl = false, absolute = false, both = false, track = false;
+	double tRef = 2, tDif = 8, vRef = -2, vDif = 2;
+	// parameters
+	int pmode = STD_VOLTAGE;
+	bool stats = false, parTrack = false;
+	int trace = 0;			// Standard Voltage and Time
+	double from = 0, to = 10;
+	struct wp_def custom[MEAS_LINES] = {};
+	int line = 0, cat = 0;		// CHANGE PARAM: the line and the category
+	bool toSrc = false;		// and which source of two the knob sets
+};
+
 class Scope : public QObject {
 	Q_OBJECT
 public:
@@ -91,6 +112,24 @@ public:
 	// the horizontal axis of trace k: the value at the left grid edge and the units/div (s or Hz)
 	void traceAxis(int k, double *left, double *xdiv) const;
 	const CalBnc &calBnc() const { return cal; }
+
+	// cursors and parameters (measure.cpp). A source: 0..3 the channels, 4..7 the traces A-D
+	const MeasSetup &measSetup() const { return ms; }
+	struct MeasLine {
+		QString name;		// "rise(1)"
+		int src;
+		struct wp_value val;
+		struct wp_stat stat;
+	};
+	std::vector<MeasLine> measLines() const;	// empty: Parameters is off
+	unsigned measSweeps() const { return mSweeps; }
+	bool sourceShown(int src) const;
+	QString sourceUnit(int src) const;
+	void sourceAxis(int src, double *left, double *xdiv, bool *freq) const;
+	// where its trace is, y at x (NaN: nowhere), and whether x is on one of its points; y in its units
+	double sourceY(int src, double x, bool *onPoint) const;
+	double sourceUnits(int src, double ydiv) const;
+	bool interpolated() const;	// the channels are drawn with sin(x)/x
 
 	// UTILITIES, POWER OFF (docs/20 §7): a countdown that any key ends, then the adapter is told to switch the
 	// supply off after the host, then the host shuts down with this command ("": no host to shut down, a desktop)
@@ -122,14 +161,17 @@ signals:
 	void changed();
 
 private:
-	enum Group { G_NONE, G_CHANNEL, G_TRIGGER, G_TIMEBASE, G_DISPLAY, G_MATH, G_REDEFINE, G_UTIL, G_CALBNC, G_DEMOD };
+	enum Group { G_NONE, G_CHANNEL, G_TRIGGER, G_TIMEBASE, G_DISPLAY, G_MATH, G_REDEFINE, G_UTIL, G_CALBNC, G_DEMOD, G_SEGMENT, G_SPECIAL,
+		G_MEAS, G_MEASCHG, G_MEASSET };
 	void tick();
 	void notice(const QString &s);
 	void powerOffTick();
 	void powerOffHost(bool adapterArmed);
 	static void hostVert(void *ctx, int ch, const struct ui_channel *c);
 	static void hostTimebase(void *ctx, double sample_ns, uint32_t rec_points);
-	void sendTimebase(double sample_ns, uint32_t rec_points);
+	static void hostSequence(void *ctx, int count, double auto_s);
+	void sendTimebase(double sample_ns, uint32_t rec_points, bool exact);
+	static void hostSmart(void *ctx, int type, double lt_s, double gt_s);
 	static void hostTrigger(void *ctx, int src, int slope, int cpl, float level_div);
 	void adapterUp(bool up, const QString &why);
 	void adapterFrame(const QByteArray &f);
@@ -140,6 +182,8 @@ private:
 	void channelMenus(LcGroup &g);
 	void triggerMenus(LcGroup &g);
 	void timebaseMenus(LcGroup &g);
+	void segmentMenus(LcGroup &g);
+	void specialMenus(LcGroup &g);
 	void displayMenus(LcGroup &g);
 	void mathMenus(LcGroup &g);
 	void redefineMenus(LcGroup &g);
@@ -153,7 +197,20 @@ private:
 	bool demodRequest(struct wave_req *req);
 	void demodFrame(const struct wave_hdr *h, const int8_t *data);
 	void applyAll();
+	void frameScale(int ch, double *vdiv, double *off) const;
+	int measTrace() const;
+	struct wp_def measDef(int line) const;
+	unsigned measChannels() const;
+	void measure(bool count);
+	void measClear();
+	void measChanged();
+	double cursorStep(int which, int delta);
+	static void movePair(double &a, double &b, bool both, double by, double lo, double hi);
+	void measureMenus(LcGroup &g);
+	void measChangeMenus(LcGroup &g);
+	void measSetupMenus(LcGroup &g);
 	void sendCalBnc();
+	void channelWaves();
 	void runMath();
 	void fitTrace(int k);
 	void redefine(const struct wm_def &d, bool refit);
@@ -164,6 +221,9 @@ private:
 	struct wave_sim *sim;
 	QTimer timer;
 	Group grp = G_NONE;
+	int segment = 1;		// the segment last selected
+	int trigWith = 0;		// TRIGGER SETUP, "with": Runt's Level, Width, Edge; Slew Rate's dV, dT, Slope
+	QString seqSent;		// the adapter's sequence setting, as sent on this link; empty: off
 	const struct fp_map *map;
 	struct fp_knob_acc knobAcc = {};	// the panel's counts not yet a step
 	QString mapName, link, msg;
@@ -176,12 +236,19 @@ private:
 	uint32_t seq = 0, fpsFrames = 0;
 	std::vector<uint8_t> frame;
 	struct wm_engine wm;
-	std::vector<float> volts[WM_CHANNELS];	// the channels in volts, for the math
+	std::vector<float> volts[WM_CHANNELS];	// the channels in volts, for the math and the parameters
+	struct wm_wave chw[WM_CHANNELS] = {};
 	struct ui_settings mathSettings;	// the settings the accumulations were made with
 	TraceView views[WM_TRACES];
 	int selTrace = 0;			// the trace the zoom knobs and RESET work on
 	int redefK = 0;				// the trace REDEFINE is open for
 	CalBnc cal;
+	MeasSetup ms;
+	struct wp_value mval[MEAS_LINES] = {};
+	struct wp_stat mstat[MEAS_LINES] = {};
+	unsigned mSweeps = 0, mPoints = 0;
+	QElapsedTimer curClock;			// since the knob curKnob moved a cursor
+	int curKnob = 0;
 	bool dmOn = false;
 	int dmSrc = 2;				// channel 3: the simulator's modulated carrier
 	struct dm_setup dms = { DM_QPSK, 10e6, 1e6, 0.35, true, true };
@@ -202,3 +269,5 @@ private:
 
 // engineering format: 500e-9, "s" -> "500 ns"
 QString lcEng(double v, const QString &unit, int digits = 3);
+// a parameter: the same, percent, degrees and counts without a prefix
+QString measText(double v, const char *unit, int digits = 4);
