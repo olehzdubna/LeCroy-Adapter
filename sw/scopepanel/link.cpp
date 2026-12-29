@@ -94,7 +94,7 @@ void ScopeLink::request(const struct wave_req &req)
 	if (pending || wave.state() != QAbstractSocket::ConnectedState)
 		return;
 	pending = true;
-	wave.write(reinterpret_cast<const char *>(&req), sizeof(req));
+	wave.write(reinterpret_cast<const char *>(&req), qint64(wave_req_size(&req)));
 }
 
 void ScopeLink::readWave()
@@ -109,7 +109,13 @@ void ScopeLink::readWave()
 			wave.abort();
 			return;
 		}
-		int n = int(sizeof(h)) + __builtin_popcount(h.ch_mask) * h.points;
+		const size_t size = wave_frame_size(&h);
+		if (size > WAVE_FRAME_MAX) {
+			emit connectionChanged(false, "a frame of nonsense from the wave port");
+			wave.abort();
+			return;
+		}
+		const int n = int(size);
 		if (wbuf.size() < n)
 			return;
 		QByteArray f = wbuf.left(n);

@@ -569,8 +569,30 @@ static void roll_frame(struct ui *u, const struct wave_hdr *hdr, const int8_t *d
 	u->have_frame = true;
 }
 
+/*
+ * The points between u->hist_div in the frame that req asks for. The trigger comes up to a turn of an input's digitizers
+ * after its point: half of one here, so that neither end is more than a point off once its place is known.
+ */
+static bool hist_points(const struct ui *u, const struct wave_req *req, unsigned *from, unsigned *to)
+{
+	const double a = fmin(u->hist_div[0], u->hist_div[1]), b = fmax(u->hist_div[0], u->hist_div[1]);
+	double s, per_div, x0;
+	uint32_t n;
+
+	ui_timebase(u, &s, &n);
+	if (n / req->points < 2)
+		return false;			/* every sample is a point */
+	per_div = ui_tdiv_s(u) * 1e9 / (s * (n / req->points));
+	x0 = (u->s.delay_div > 0 ? -u->s.delay_div * per_div : req->points * req->trig_pct / 100) - ui_trig_div(u) * per_div +
+	    0.5 * comb(u) / (n / req->points);
+	*from = (unsigned)fmin(fmax(ceil(x0 + a * per_div - 1e-6), 0), req->points);
+	*to = (unsigned)fmin(fmax(floor(x0 + b * per_div + 1e-6) + 1, 0), req->points);
+	return *to >= *from + 2;
+}
+
 bool ui_next_request(struct ui *u, struct wave_req *req)
 {
+	unsigned from, to;
 	double s;
 	uint32_t n;
 	double rec_ms;
@@ -608,6 +630,16 @@ bool ui_next_request(struct ui *u, struct wave_req *req)
 	}
 	if (ui_ris_bins(u) != 0 && u->s.trig_mode == UI_TRIG_AUTO)
 		req->timeout_ms = 1000;		/* AUTO shows what is there each second, as the LC584 */
+	if (u->peak && req->flags != WAVE_REQ_ROLL && ui_ris_bins(u) == 0)
+		req->flags |= WAVE_REQ_PEAK;
+	if (u->hist && req->flags != WAVE_REQ_ROLL && ui_ris_bins(u) == 0 && !seq_on(u) && u->have_frame && u->hdr.version >= 2 &&
+	    hist_points(u, req, &from, &to)) {
+		wave_req_hist(req, from, to);
+		if ((u->cross | u->edges) & req->ch_mask)
+			wave_req_cross(req, u->cross & req->ch_mask, u->edges & req->ch_mask);
+	}
+	if (u->burst != 0 && req->flags != WAVE_REQ_ROLL && ui_ris_bins(u) == 0 && !seq_on(u) && u->s.trig_mode != UI_TRIG_SINGLE)
+		wave_req_burst(req, u->burst, u->burst_ms);
 	if (seq_on(u)) {
 		/* start or go on, short waits so that STOP and the count come through; or the finished one's segments */
 		req->flags = WAVE_REQ_SEQ | (stop ? WAVE_REQ_FORCE : u->s.trig_mode == UI_TRIG_AUTO ? WAVE_REQ_AUTO : 0);
@@ -617,8 +649,37 @@ bool ui_next_request(struct ui *u, struct wave_req *req)
 	return true;
 }
 
+const uint32_t *ui_hist(const struct ui *u, int ch, int *from, int *to)
+{
+	*from = u->hist_gate[0];
+	*to = u->hist_gate[1];
+	return u->have_frame && (u->hdr.status & WAVE_ST_HIST) && (u->hdr.ch_mask & (1u << ch)) ? u->hist_n[ch] : NULL;
+}
+
+const struct wave_cross *ui_cross(const struct ui *u, int ch)
+{
+	return u->have_frame && (u->hdr.status & WAVE_ST_CROSS) && (u->hdr.ch_mask & (1u << ch)) &&
+	    u->cross_d[ch].n <= WAVE_CROSS_MAX ? &u->cross_d[ch] : NULL;
+}
+
+const struct wave_edges *ui_edges(const struct ui *u, int ch)
+{
+	return u->have_frame && (u->hdr.status & WAVE_ST_EDGES) && (u->hdr.ch_mask & (1u << ch)) &&
+	    u->edges_d[ch].n[0] != WAVE_EDGES_NONE ? &u->edges_d[ch] : NULL;
+}
+
+int ui_peaks(const struct ui *u, int *group)
+{
+	*group = u->hdr.seg_done;
+	return u->have_frame && (u->hdr.status & WAVE_ST_PEAK) ? u->hdr.seg : 0;
+}
+
 void ui_frame(struct ui *u, const struct wave_hdr *hdr, const int8_t *data)
 {
+	/* what the held traces have with them */
+	const uint16_t more = WAVE_ST_PEAK | WAVE_ST_HIST | WAVE_ST_CROSS | WAVE_ST_EDGES;
+	const int8_t *hist = data + (wave_hist_at(hdr) - sizeof(*hdr)), *cross = data + (wave_cross_at(hdr) - sizeof(*hdr));
+	const int8_t *edges = data + (wave_edges_at(hdr) - sizeof(*hdr));
 	int i, k = 0;
 
 	u->frames++;
@@ -660,10 +721,11 @@ void ui_frame(struct ui *u, const struct wave_hdr *hdr, const int8_t *data)
 			u->fresh++;
 		return;
 	}
-	if (!(hdr->status & (WAVE_ST_TRIGGERED | WAVE_ST_AUTO)) || hdr->points > WAVE_POINTS_MAX) {
+	if (!(hdr->status & (WAVE_ST_TRIGGERED | WAVE_ST_AUTO)) || hdr->points > WAVE_POINTS_MAX ||
+	    ((hdr->status & WAVE_ST_PEAK) && (hdr->seg > WAVE_PEAKS_MAX || hdr->seg_done == 0))) {
 		/* keep the old traces and show the state; RETRY (a setting changed during the frame) is no state */
 		if (!(hdr->status & WAVE_ST_RETRY))
-			u->hdr.status = hdr->status;
+			u->hdr.status = (uint16_t)((hdr->status & ~more) | (u->hdr.status & more));
 		return;
 	}
 	u->hdr = *hdr;
@@ -671,6 +733,31 @@ void ui_frame(struct ui *u, const struct wave_hdr *hdr, const int8_t *data)
 	for (i = 0; i < UI_CHANNELS; i++)
 		if (hdr->ch_mask & (1u << i))
 			memcpy(u->data[i], data + (size_t)k++ * hdr->points, hdr->points);
+	if (hdr->status & WAVE_ST_PEAK) {
+		data += (size_t)k * hdr->points;
+		for (i = k = 0; i < UI_CHANNELS; i++)
+			if (hdr->ch_mask & (1u << i))
+				memcpy(u->peaks[i], data + (size_t)k++ * 2 * hdr->seg, 2u * hdr->seg);
+	}
+	if (hdr->status & WAVE_ST_HIST) {
+		memcpy(u->hist_gate, hist, sizeof(u->hist_gate));
+		hist += sizeof(u->hist_gate);
+		for (i = 0; i < UI_CHANNELS; i++)
+			if (hdr->ch_mask & (1u << i)) {
+				memcpy(u->hist_n[i], hist, sizeof(u->hist_n[i]));
+				hist += sizeof(u->hist_n[i]);
+			}
+	}
+	for (i = 0; (hdr->status & WAVE_ST_CROSS) && i < UI_CHANNELS; i++)
+		if (hdr->ch_mask & (1u << i)) {
+			memcpy(&u->cross_d[i], cross, sizeof(u->cross_d[i]));
+			cross += sizeof(u->cross_d[i]);
+		}
+	for (i = 0; (hdr->status & WAVE_ST_EDGES) && i < UI_CHANNELS; i++)
+		if (hdr->ch_mask & (1u << i)) {
+			memcpy(&u->edges_d[i], edges, sizeof(u->edges_d[i]));
+			edges += sizeof(u->edges_d[i]);
+		}
 	u->have_frame = true;
 	if (u->s.trig_mode == UI_TRIG_SINGLE && (hdr->status & WAVE_ST_TRIGGERED) && !(hdr->status & WAVE_ST_SEQ))
 		u->single_done = true;

@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "wave_sim.h"
+#include "wmeas.h"
 
 #define CPD		UI_COUNTS_PER_DIV
 #define PI		3.14159265358979323846
@@ -362,7 +363,8 @@ static size_t sim_seq(struct wave_sim *w, const struct wave_req *req, uint8_t *o
 	int8_t *data = (int8_t *)(out + sizeof(*h));
 	const double s = w->sample_ns * 1e-9;
 	const unsigned decim = w->rec / points, pct = req->trig_pct != 0 ? req->trig_pct : 50;
-	unsigned per = 0, group = 1, slots, i, g, m = 0;
+	unsigned per = 0, group = 1, step = 1, slots, i, g, m = 0;
+	int8_t part[WAVE_POINTS_MAX];
 	double pre = w->delay_s > 0 ? -w->delay_s : w->rec * s * pct / 100.0;
 	int ch, k, n;
 
@@ -413,12 +415,7 @@ static size_t sim_seq(struct wave_sim *w, const struct wave_req *req, uint8_t *o
 	} else {
 		k = -1;
 		w->seq_sent = true;
-		per = WAVE_POINTS_MAX / (unsigned)w->seq_count;
-		per = per > points ? points : per;
-		if (per < 16) {
-			per = 2;
-			group = ((unsigned)w->seq_count + WAVE_POINTS_MAX / 2 - 1) / (WAVE_POINTS_MAX / 2);
-		}
+		per = wave_seq_share((unsigned)w->seq_count, points, &group, &step);
 		slots = ((unsigned)w->seq_done + group - 1) / group;
 		h->points = (uint16_t)(slots * per);
 		h->roll_first = ((unsigned)w->seq_count + group - 1) / group * per;
@@ -432,7 +429,11 @@ static size_t sim_seq(struct wave_sim *w, const struct wave_req *req, uint8_t *o
 			if (k >= 0) {
 				d[i] = sim_count(w, ch, w->seq_t[k] - pre + (double)i * decim * s);
 			} else if (per > 2) {
-				d[i] = sim_count(w, ch, w->seq_t[i / per] - pre + (double)(i % per) * (points / per) * decim * s);
+				if (i % per != 0)
+					continue;	/* a segment at a time */
+				for (g = 0; g < points / step; g++)
+					part[g] = sim_count(w, ch, w->seq_t[i / per] - pre + (double)g * step * decim * s);
+				wave_extremes(d + i, per, part, points / step);
 			} else {
 				/* the minimum, then the maximum, of 32 samples */
 				int v = i % 2 == 0 ? 127 : -128;
@@ -452,12 +453,115 @@ static size_t sim_seq(struct wave_sim *w, const struct wave_req *req, uint8_t *o
 	return sizeof(*h) + (size_t)m * h->points;
 }
 
+/* peak detect: the extremes of n samples from t on, by the g points among them and up to 32 at any places between */
+static void sim_extremes(struct wave_sim *w, int ch, double t, unsigned n, const int8_t *pt, unsigned g, int8_t *out)
+{
+	const unsigned m = n < 32 ? n : 32;
+	int lo = 127, hi = -128, c;
+	unsigned i;
+
+	for (i = 0; i < g + m; i++) {
+		c = i < g ? pt[i] : sim_count(w, ch, t + (n <= 32 ? i - g : floor(urand(w) * n)) * w->sample_ns * 1e-9);
+		lo = c < lo ? c : lo;
+		hi = c > hi ? c : hi;
+	}
+	out[0] = (int8_t)lo;
+	out[1] = (int8_t)hi;
+}
+
+/* the histogram of n samples from t on; of many only 10000 at any places, each for its share of them */
+static void sim_hist(struct wave_sim *w, int ch, double t, unsigned n, void *out)
+{
+	const unsigned m = n < 10000 ? n : 10000;
+	uint32_t count[WAVE_HIST_CODES] = { 0 };
+	unsigned i;
+
+	for (i = 0; i < m; i++)
+		count[sim_count(w, ch, t + (m == n ? i : floor(urand(w) * n)) * w->sample_ns * 1e-9) + 128] +=
+		    (uint32_t)((uint64_t)n * (i + 1) / m - (uint64_t)n * i / m);
+	memcpy(out, count, sizeof(count));
+}
+
+struct sim_rec {
+	struct wave_sim *w;
+	int ch;
+	double t;			/* of the record's first sample */
+};
+
+static int sim_read(void *ctx, uint32_t first, unsigned step, unsigned n, int8_t *out)
+{
+	const struct sim_rec *r = ctx;
+	unsigned i;
+
+	for (i = 0; i < n; i++)
+		out[i] = sim_count(r->w, r->ch, r->t + ((double)first + (double)i * step) * r->w->sample_ns * 1e-9);
+	return 0;
+}
+
+/*
+ * where n samples from time t on, the record's sample before, cross the middle of their two levels: by every step-th of them
+ * in a long record, then by all between two; and with ed how long the edges there take
+ */
+static void sim_cross(struct wave_sim *w, int ch, double t, unsigned n, const void *hist, uint32_t before, void *out,
+    struct wave_edges *ed)
+{
+	const unsigned step = n / 200000 + 1;
+	struct sim_rec rec = { w, ch, t - before * w->sample_ns * 1e-9 };
+	struct wave_cross x = { WAVE_CROSS_NONE, 0, 0, { 0 } };
+	struct wp_edges e;
+	uint32_t count[WAVE_HIST_CODES];
+	double base, top, y, y1 = 0, at = 0;
+	unsigned i, j;
+	int s, side = 0;
+
+	memcpy(count, hist, sizeof(count));
+	if (wp_levels(count, &base, &top)) {
+		x.n = 0;
+		x.level = (float)((base + top) / 2);
+		x.hyst = (float)(WP_HYST * (top - base));
+		for (i = 0; i < n && x.n < WAVE_CROSS_MAX; i += step, y1 = y) {
+			y = sim_count(w, ch, t + i * w->sample_ns * 1e-9);
+			if (i > 0 && (y >= x.level) != (y1 >= x.level)) {
+				double a = y1, b = y1;
+
+				for (j = i - step + 1; j <= i; j++, a = b) {
+					b = j == i ? y : sim_count(w, ch, t + j * w->sample_ns * 1e-9);
+					if ((b >= x.level) == (y >= x.level))
+						break;
+				}
+				at = (double)before + j - 1 + (x.level - a) / (b - a);
+			}
+			s = y >= x.level + x.hyst / 2 ? 1 : y < x.level - x.hyst / 2 ? -1 : 0;
+			if (s == 0 || s == side)
+				continue;
+			if (side != 0)
+				x.at[x.n++] = (uint32_t)(at * WAVE_CROSS_FRAC + 0.5) | (s > 0 ? WAVE_CROSS_UP : 0);
+			side = s;
+		}
+		if (ed != NULL && wp_edges_find(x.at, x.n, WAVE_CROSS_FRAC, x.n == WAVE_CROSS_MAX, before, before + n, base, top,
+		    sim_read, &rec, &e) == 0)
+			wave_edges_set(ed, e.mean, e.n, e.less);
+	}
+	memcpy(out, &x, sizeof(x));
+}
+
+/* the points of a sweep from time t on, of all the channels in the mask */
+static void sim_points(struct wave_sim *w, uint8_t mask, double t, unsigned points, unsigned decim, int8_t *out)
+{
+	unsigned i;
+	int ch;
+
+	for (ch = 0; ch < UI_CHANNELS; ch++)
+		for (i = 0; (mask & (1u << ch)) && i < points; i++)
+			*out++ = sim_count(w, ch, t + (double)i * decim * w->sample_ns * 1e-9);
+}
+
 size_t wave_sim_frame(struct wave_sim *w, const struct wave_req *req, uint32_t seq, uint8_t *out, size_t max)
 {
 	struct wave_hdr *h = (struct wave_hdr *)out;
 	int8_t *data = (int8_t *)(out + sizeof(*h));
 	unsigned points = req->points != 0 ? req->points : WAVE_POINTS_DEFAULT, pct, decim, i, k = 0;
-	double t0, tc, ip, s = w->sample_ns * 1e-9;
+	double t0, tc, ip, base, first, s = w->sample_ns * 1e-9;
 	bool trig;
 	int ch;
 
@@ -481,8 +585,10 @@ size_t wave_sim_frame(struct wave_sim *w, const struct wave_req *req, uint32_t s
 	h->rec_points = w->rec;
 	h->sample_ns = w->sample_ns;
 	sim_channels(w, h);
-	/* the trigger sample at pct of the record plus a random fraction, the source crossing there */
-	ip = w->rec * pct / 100.0 + urand(w);
+	/* the trigger up to a sample after the point at pct of them, as on the adapter; the source crossing there */
+	first = w->rec - points * decim;	/* the samples before the first point */
+	base = first + (double)(points * pct / 100) * decim;
+	ip = base + urand(w);
 	if (w->tc_stale) {
 		w->tc_valid = find_crossing(w, &w->tc);
 		w->tc_stale = false;
@@ -490,10 +596,13 @@ size_t wave_sim_frame(struct wave_sim *w, const struct wave_req *req, uint32_t s
 	trig = !(req->flags & WAVE_REQ_FORCE) && w->tc_valid;
 	tc = w->tc;
 	if (trig) {
-		ip = w->delay_s > 0 ? -w->delay_s / s - urand(w) : ip;
+		if (w->delay_s > 0) {
+			base = -w->delay_s / s;
+			ip = base + urand(w);
+		}
 		t0 = tc - ip * s;
 		h->status = WAVE_ST_TRIGGERED;
-		h->trig_pos = (float)((ip - (w->rec - (double)points * decim)) / decim);
+		h->trig_pos = (float)((ip - first) / decim);
 	} else if (req->flags & (WAVE_REQ_AUTO | WAVE_REQ_FORCE)) {
 		t0 = w->t_us * 1e-6 + urand(w) * 1e-5;	/* on: a modulated carrier is new each time */
 		h->status = WAVE_ST_AUTO;
@@ -503,15 +612,88 @@ size_t wave_sim_frame(struct wave_sim *w, const struct wave_req *req, uint32_t s
 		h->time_us = (uint64_t)w->t_us;
 		return sizeof(*h);
 	}
-	for (ch = 0; ch < UI_CHANNELS; ch++) {
-		if (!(req->ch_mask & (1u << ch)) || (w->inputs != 0 && !(w->inputs & (1u << ch))))
-			continue;
-		for (i = 0; i < points; i++)
-			data[k * points + i] = sim_count(w, ch, t0 + ((double)(w->rec - points * decim) + (double)i * decim) * s);
-		h->ch_mask |= (uint8_t)(1u << ch);
-		k++;
+	h->ch_mask = req->ch_mask & (w->inputs != 0 ? w->inputs : 0xf);
+	k = wave_ch_count(h->ch_mask);
+	sim_points(w, h->ch_mask, t0 + first * s, points, decim, data);
+	if ((req->flags & WAVE_REQ_PEAK) && decim > 1 && points <= WAVE_POINTS_MAX) {
+		h->status |= WAVE_ST_PEAK;
+		h->seg_done = (uint16_t)wave_peak_group(points, decim);
+		h->seg = (uint16_t)((points + h->seg_done - 1) / h->seg_done);
+		if (wave_frame_size(h) > max) {
+			h->status = WAVE_ST_ERROR;
+			h->ch_mask = 0;
+			return sizeof(*h);
+		}
+		data += (size_t)k * points;
+		for (ch = 0, k = 0; ch < UI_CHANNELS; ch++) {
+			if (!(h->ch_mask & (1u << ch)))
+				continue;
+			for (i = 0; i < h->seg; i++)
+				sim_extremes(w, ch, t0 + ((double)(w->rec - points * decim) + (double)i * h->seg_done * decim) * s,
+				    h->seg_done * decim, (const int8_t *)(out + sizeof(*h)) + k * points + i * h->seg_done,
+				    i + 1 < h->seg ? h->seg_done : points - i * h->seg_done, data + (k * h->seg + i) * 2);
+			k++;
+		}
+	}
+	if ((req->flags & WAVE_REQ_HIST) && decim > 1 && points <= WAVE_POINTS_MAX && req->hist_to <= points &&
+	    req->hist_to >= req->hist_from + 2) {
+		const double from = w->rec - points * decim + (double)req->hist_from * decim;
+
+		const unsigned part = (req->hist_to - 1u - req->hist_from) * decim + 1;
+
+		h->status |= WAVE_ST_HIST | (req->flags & WAVE_REQ_CROSS ? WAVE_ST_CROSS |
+		    (req->edge_mask != 0 ? WAVE_ST_EDGES : 0) : 0);
+		if (wave_frame_size(h) > max) {
+			h->status = WAVE_ST_ERROR;
+			h->ch_mask = 0;
+			return sizeof(*h);
+		}
+		data = (int8_t *)(out + wave_hist_at(h));
+		memcpy(data, &req->hist_from, 2 * sizeof(uint16_t));
+		data += 2 * sizeof(uint16_t);
+		for (ch = 0, k = 0; ch < UI_CHANNELS; ch++) {
+			if (!(h->ch_mask & (1u << ch)))
+				continue;
+			sim_hist(w, ch, t0 + from * s, part, data);
+			if (h->status & WAVE_ST_CROSS) {
+				const uint32_t none = WAVE_CROSS_NONE;
+				uint8_t *to = out + wave_cross_at(h) + k * sizeof(struct wave_cross);
+				struct wave_edges ed;
+				const bool edges = req->edge_mask & (1u << ch);
+
+				wave_edges_set(&ed, NULL, NULL, 0);
+				memset(to, 0, sizeof(struct wave_cross));
+				memcpy(to, &none, sizeof(none));
+				if (req->cross_mask & (1u << ch))
+					sim_cross(w, ch, t0 + from * s, part, data, (uint32_t)req->hist_from * decim, to,
+					    edges ? &ed : NULL);
+				if (h->status & WAVE_ST_EDGES)
+					memcpy(out + wave_edges_at(h) + k * sizeof(ed), &ed, sizeof(ed));
+			}
+			data += WAVE_HIST_CODES * sizeof(uint32_t);
+			k++;
+		}
+	}
+	if (trig && !(h->status & WAVE_ST_PEAK) && wave_burst_more(req) != 0 && wave_frame_size(h) <= max) {
+		/* what the adapter does in the time, about */
+		const unsigned fit = wave_burst_ms(req) * 1000 / (150 + wave_ch_count(h->ch_mask) * points);
+		const size_t room = (max - wave_frame_size(h)) / wave_sweep_size(h);
+
+		i = wave_burst_more(req);
+		i = i < fit ? i : fit;
+		i = i < room ? i : (unsigned)room;
+		h->roll_first = i;
+		h->status |= i != 0 ? WAVE_ST_BURST : 0;
+		for (out += wave_burst_at(h); i-- != 0; out += wave_sweep_size(h)) {
+			const double at = base + urand(w);
+			const float pos = (float)((at - first) / decim);
+
+			memcpy(out, &pos, sizeof(pos));
+			sim_points(w, h->ch_mask, tc - at * s + first * s, points, decim, (int8_t *)out + sizeof(pos));
+			w->t_us += w->rec * w->sample_ns * 1e-3;
+		}
 	}
 	w->t_us += w->rec * w->sample_ns * 1e-3;
 	h->time_us = (uint64_t)w->t_us;
-	return sizeof(*h) + (size_t)k * points;
+	return wave_frame_size(h);
 }

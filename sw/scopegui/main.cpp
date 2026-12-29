@@ -17,7 +17,7 @@ static const char usage[] =
     "  --splash           play the opening scene first; a key or a knob ends it\n"
     "  --splash-once FILE the same, unless FILE exists; creates it (in /run: once per boot)\n"
     "  --poweroff CMD     what UTILITIES, POWER OFF runs to shut this host down (none: it only counts down)\n"
-    "  --events LIST      keys and knob turns at 1.5 s, e.g. \"TRIGGER SETUP;MENU 2;TIME/DIV:2\"\n"
+    "  --events LIST      keys and knob turns at 1.5 s, e.g. \"TRIGGER SETUP;MENU 2;TIME/DIV:2;WAIT:500;STOP\" (WAIT in ms)\n"
     "  --shot FILE [--ms N]  save the screen after N ms (default 2000) and quit\n"
     "Keyboard: F1-F7 MENU 1-7, Esc RETURN, 1-4 CHANNEL, T/B/D trigger/timebase/display setup, Q/W and A/S the\n"
     "menu knobs, arrows TIME/DIV and VOLTS/DIV, V VAR, PgUp/PgDn OFFSET, +/- LEVEL, Space STOP/AUTO, N NORM, G SNGL,\n"
@@ -91,14 +91,29 @@ int main(int argc, char **argv)
 	if ((i = int(a.indexOf("--events"))) > 0 && i + 1 < a.size()) {
 		const QString ev = a[i + 1];
 
-		QTimer::singleShot(1500, &scope, [&scope, ev] {
-			for (const QString &e : ev.split(';', Qt::SkipEmptyParts)) {
-				if (e.contains(':'))
-					scope.knob(e.section(':', 0, 0), e.section(':', 1).toInt());
-				else
-					scope.key(e);
+		QStringList now;
+		int at = 1500;
+		const auto plan = [&] {
+			QTimer::singleShot(at, &scope, [&scope, now] {
+				for (const QString &e : now) {
+					if (e.contains(':'))
+						scope.knob(e.section(':', 0, 0), e.section(':', 1).toInt());
+					else
+						scope.key(e);
+				}
+			});
+			now.clear();
+		};
+
+		for (const QString &e : ev.split(';', Qt::SkipEmptyParts)) {
+			if (e.startsWith("WAIT:")) {
+				plan();
+				at += e.section(':', 1).toInt();
+			} else {
+				now << e;
 			}
-		});
+		}
+		plan();
 	}
 	if ((i = int(a.indexOf("--shot"))) > 0 && i + 1 < a.size()) {
 		const int ms = a.contains("--ms") ? a.value(a.indexOf("--ms") + 1).toInt() : 2000;

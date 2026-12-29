@@ -158,7 +158,7 @@ and MSTVAL 0x3440_1000 (bit-serial). Trigger programming details belong to the t
 
 | Off | Name | Notes |
 |---|---|---|
-| +0 | mode | bits 5:4 transfer command (b5428): 0 idle, 1 HMM→buffer readout, 2 readout through MNX427 (a97fc), 3 = after readout (a9170) (meanings inferred); bits 1:0 combine (b55c0); read bit3 = ready (b5394, retried after 100 ms) |
+| +0 | mode | bits 5:4 transfer command (b5428): 0 idle, 1 read the HMM without storing (a9170), 2 buffer memory → MNX427 (a954c, a97fc), 3 HMM → buffer memory (a9170, a9284) (measured 2026-12-28); bits 1:0 combine (b55c0); read bit3 = ready (b5394, retried after 100 ms) |
 | +1 | hmm addr | high nibble = channel mask (table: 80 40 20 10 f0 a0 50 c0 30 90 60 e0 d0 b0 70), low bits = MAM 0..3 (b45d4) |
 | +2 | fifo stat | |
 | +3 | RST cmd | bits 3..0 pulsed 1 then 0 (b51cc) |
@@ -193,8 +193,14 @@ MAM detection: `9eb3c` (counts MAMs per HMM path: 1, 2 or 4 MAM424 per channel),
 
 Mode +0, Compute +2, Format +4, MnMx +6 (1 byte each), Min +8 / Max +A (16), First +C / Last +E
 (16), Trans +0x14, MemAdr +0x16, MemReg +0x18 (2×16), MemMem +0x1C (2×16). Presence test `abf08`
-(byte pattern at +4). Normal readout: **Mode = 0x08, Compute = 0x61**. Min/max (peak-detect /
-compaction) readout: **Mode = 0x0C, Compute = 0x73**. Min/max reset values 0x7E00 / 0x8100.
+(byte pattern at +4). Three functions (details: chips/lc584/mnx427.md §4):
+
+* normal readout and min/max, also per screen column (`Readout_Segments`, `a954c`): **Mode = 0x08, Compute = 0x61**;
+* histogram of the ADC codes (`aaf84`, `ac158`): **Mode = 0x0C, Compute = 0x73**. Earlier versions called this
+  the peak-detect readout, which was wrong;
+* level crossings, "transitions" (`ab19c`, `ac260`): **Mode = 0x06**.
+
+The software starts its own min/max from 0x7E00 / 0x8100.
 
 ### 2.7 MDA430 — 0x234A_0000 | chsel (ctor `a70d8`, base `a6c98`)
 
@@ -361,8 +367,10 @@ name ("Access to register %s failed").
 
 ### 4.6 Peak detect, averaging, extrema
 
-* MCG ENPDCK is never set by acquisition code. Peak detect / min-max uses the MNX427 min/max
-  readout (Mode 0x0C, Compute 0x73) into the buffer (`a97fc`).
+* MCG ENPDCK is never set by acquisition code. Min/max per screen column uses the MNX427 with
+  Mode 0x08, Compute 0x61; the CPU reads Min and Max after each column. It runs during the transfer
+  (`Readout_Segments`, command 3) or again on the stored record (`a954c`, command 2). `a97fc` is
+  the level-crossing search, not min/max.
 * **No hardware averaging registers** were found. Averaging, extrema and ERES are software
   processing.
 
@@ -378,15 +386,15 @@ ADC (HAM435, 8-bit, 500 MS/s each) → HMM436/MAM424 (0x2300_0000, per ch, 1/2/4
    → CPU reads the DRAM (no DMA engine found; plain loads)
 ```
 
-### 5.2 Transfer sequence — `a9170` (normal), `a97fc` (min/max), `a8da8`, `a977c`
+### 5.2 Transfer sequence — `a9170` (HMM → buffer), `a97fc` (level crossings of the stored record), `a8da8`, `a977c`
 
 1. `a0264`: MAM SA / count set-up (start at the computed segment start / stop address).
 2. MNX gate off.
 3. MTC **hmm addr** (0x23490001) ← channel mask | MAM.
-4. MTC **mode** cmd ← 1 (HMM readout; 2 for MNX path).
-5. MTC **scan cntr** (0x23490004, 16-bit) ← n (≤ 0x3FFF per chunk); wait bit15 = 0 (`b52d8`);
-   repeat for remaining chunks.
-6. MNX gate on; MTC cmd ← 3.
+4. MTC **mode** cmd ← 1 (HMM read, nothing stored).
+5. MTC **scan cntr** (0x23490004, 16-bit) ← samples in front of the record; wait bit15 = 0 (`b52d8`).
+6. MNX gate on; MTC cmd ← 3 (store).
+7. scan cntr ← n (≤ 0x3FFF per chunk, or one screen column); wait; repeat for the rest.
 
 Readout entry points: `cd5bc` → `d1f08` → `b9190` (MulSeg_Readout) → `bcdd0` (segments) /
 `bd1e4` (RIS). "WA_READOUT" (`d319c`), "last_readout" (`d1bd0`).

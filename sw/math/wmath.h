@@ -83,6 +83,9 @@ struct wm_engine {
 	/* the screen's time window, s from the trigger: the FFT takes its points from there (as the LC series takes
 	   them from the left screen edge) */
 	double x_left, x_span;
+	/* the frame is only shown: no accumulation takes it in (it can be from before a setting changed). One that has none yet
+	   shows it as its first, and starts with the next */
+	bool skip;
 	struct wm_state *st[WM_TRACES];
 };
 

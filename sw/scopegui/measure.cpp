@@ -42,6 +42,30 @@ QString measText(double v, const char *unit, int digits)
 	return lcEng(v, un, digits);
 }
 
+QString measText(double v, const char *unit, int dec, int chars)
+{
+	static const char *const pre[] = { "p", "n", "\u00b5", "m", "", "k", "M", "G" };
+	const QString un = QString::fromUtf8(unit);
+	const double a = std::fabs(v);
+	const bool plain = un == "%" || un == "\u00b0";
+	int e = 0;
+
+	if (dec == MEAS_NODEC || un.isEmpty() || !(a >= 1e-15))
+		return measText(v, unit);
+	if (!plain)
+		e = std::clamp(int(std::floor(std::log10(a / 0.9995) / 3)), -4, 3);
+	const double x = v / std::pow(10, 3 * e);
+	const int before = std::max(int(std::floor(std::log10(std::fabs(x) / 0.9995))) + 1, 1);	// digits left of the point
+
+	for (int n = 7; ; n--) {
+		const int after = std::max(std::min(3 * e - dec, n - before), 4 - before);
+		const QString t = QString::number(x, 'f', std::max(after, 0)) + " " + (plain ? QString() : QString::fromUtf8(pre[e + 4])) + un;
+
+		if (n <= 4 || t.size() - 1 <= chars)
+			return t;
+	}
+}
+
 // --- a source as the screen has it ---
 
 // the scale the channel's frame was taken with: volts/div and the ground's place
@@ -137,6 +161,24 @@ bool Scope::interpolated() const
 	    ui_tdiv_s(u) * 1e9 / ui_point_ns(u) < 39;	// 10 ns/div and faster at 2 GS/s
 }
 
+ChannelGrid Scope::channelGrid() const
+{
+	const struct wave_hdr &h = u->hdr;
+	ChannelGrid g;
+
+	// the trigger at its sub-sample position (trig_pos), placed at trig_pct of the screen, as in sw/ui/ui.c; in
+	// roll the newest point at the right edge (ui_trace_tp)
+	g.step = ui_point_ns(u) / (ui_tdiv_s(u) * 1e9);
+	g.x0 = ui_trig_div(u) - ui_trace_tp(u) * g.step;
+	// few samples a division: sin(x)/x between them, 100 points a division or so, over the samples on the grid and
+	// one either side; as dots only the samples themselves
+	if (interpolated())
+		g.up = unsigned(std::clamp(std::ceil(100 * g.step), 1.0, double(WM_INTERP_MAX)));
+	g.i0 = std::clamp(int(std::floor(-g.x0 / g.step)) - 1, 0, std::max(0, h.points - 2));
+	g.i1 = std::clamp(int(std::ceil((10 - g.x0) / g.step)) + 1, g.i0 + 1, std::max(g.i0 + 1, h.points - 1));
+	return g;
+}
+
 // --- the parameters ---
 
 int Scope::measTrace() const
@@ -178,6 +220,51 @@ unsigned Scope::measChannels() const
 	return m;
 }
 
+// the channels whose 50 % crossings the parameters on the screen use: a search of the record that takes some ms
+unsigned Scope::measCross() const
+{
+	unsigned m = 0;
+
+	if (ms.top != MeasSetup::PARAMS)
+		return 0;
+	for (int i = 0; i < MEAS_LINES; i++) {
+		const struct wp_def d = measDef(i);
+
+		if (!wp_uses_cross(d.param))
+			continue;
+		if (d.src < WM_CHANNELS)
+			m |= 1u << d.src;
+		if ((wp_infos[d.param].cat & WP_CAT_TWO) && d.src2 < WM_CHANNELS)
+			m |= 1u << d.src2;
+	}
+	return m;
+}
+
+// and those whose edges are timed at the samples beside them
+unsigned Scope::measEdges() const
+{
+	unsigned m = 0;
+
+	for (int i = 0; ms.top == MeasSetup::PARAMS && i < MEAS_LINES; i++) {
+		const struct wp_def d = measDef(i);
+
+		if (wp_edge_kind(&d) >= 0 && d.src < WM_CHANNELS)
+			m |= 1u << d.src;
+	}
+	return m;
+}
+
+// what the next frame has to have for them
+void Scope::measAsk()
+{
+	u->need_mask = uint8_t(wm_channels_needed(&wm) | measChannels());
+	u->hist = ms.top == MeasSetup::PARAMS;
+	u->hist_div[0] = ms.from;
+	u->hist_div[1] = ms.to;
+	u->cross = uint8_t(measCross());
+	u->edges = uint8_t(measEdges());
+}
+
 // The parameters of the frame on the screen; a new one counts in the statistics
 void Scope::measure(bool count)
 {
@@ -204,6 +291,19 @@ void Scope::measure(bool count)
 			frameScale(s, &q.div, &off);
 			q.clip_hi = (126.5 / cpd - off) * q.div;
 			q.clip_lo = (-127.5 / cpd - off) * q.div;
+			int from, to;
+			if (const uint32_t *n = ui_hist(u, s, &from, &to))
+				q.hist = { n, (-128 / cpd - off) * q.div, q.div / cpd, uint32_t(from), uint32_t(to) };
+			if (const struct wave_cross *c = ui_cross(u, s))
+				q.cross = { c->at, c->n, double(WAVE_CROSS_FRAC) * u->hdr.decim };
+			if (const struct wave_edges *e = ui_edges(u, s)) {
+				for (int k = 0; k < WP_EDGE_KINDS; k++) {
+					q.edges.n[k] = e->n[k];
+					q.edges.mean[k] = double(e->mean[k]);
+				}
+				q.edges.less = e->less;
+				q.edge_points = 1.0 / u->hdr.decim;
+			}
 		} else {
 			q.div = views[s - WM_CHANNELS].ydiv;
 		}
@@ -217,6 +317,19 @@ void Scope::measure(bool count)
 	// their own numbers of points; stopped, there is no other frame to come)
 	if (!(u->hdr.status & (WAVE_ST_ROLL | WAVE_ST_SEQ)) && u->hdr.points != ui_points(u) && u->s.trig_mode != UI_TRIG_STOP)
 		count = false;
+	// neither is one whose histogram is of another part of the record: from, to or the trigger's place have moved
+	for (int s = 0; s < WM_CHANNELS && u->s.trig_mode != UI_TRIG_STOP; s++)
+		if (chw[s].valid && get(s)->ok && get(s)->hist.n != nullptr && !get(s)->all)
+			count = false;
+	// nor one that can be from before a setting changed: with another V/div a signal can be cut off, for example; nor one
+	// asked for before the trace or the parameter changed, without the histogram or the crossings that the next one has;
+	// where there is no next one, or it has none, all count
+	const bool next = nextComes();
+	if (next && !frameAsk.settled)
+		count = false;
+	if (next && u->hdr.version >= 2 && u->hdr.decim > 1 && !(u->hdr.status & (WAVE_ST_ROLL | WAVE_ST_SEQ | WAVE_ST_RIS)) &&
+	    (!frameAsk.hist || (measCross() & u->hdr.ch_mask & ~frameAsk.cross) || (measEdges() & u->hdr.ch_mask & ~frameAsk.edges)))
+		count = false;
 	for (int i = 0; i < MEAS_LINES; i++) {
 		const struct wp_def d = measDef(i);
 		const bool two = wp_infos[d.param].cat & WP_CAT_TWO;
@@ -226,13 +339,21 @@ void Scope::measure(bool count)
 			continue;
 		}
 		wp_compute(&d, get(d.src), two ? get(d.src2) : nullptr, &mval[i]);
+		if (mval[i].valid) {
+			const double s = mval[i].step;
+			const int dec = s > 0 ? int(std::floor(std::log10(s) + 1e-6)) : MEAS_NODEC;
+
+			// a digit does not come and go as the number of periods goes one up and down
+			if (dec != mdec[i] - 1 || s < 0.7 * std::pow(10, mdec[i]))
+				mdec[i] = dec;
+		}
 		if (count)
 			wp_stat_add(&mstat[i], &mval[i]);
 	}
 	if (count)
 		mSweeps++;
 	const struct wp_src *t = get(measTrace());
-	const unsigned n = t->ok ? t->i1 - t->i0 : 0;
+	const unsigned n = t->ok ? unsigned(t->n) : 0;
 
 	// it goes one up and down with the trigger's place between two points: not worth a new menu each time
 	if (n > mPoints + 1 || n + 1 < mPoints)
@@ -276,7 +397,7 @@ std::vector<Scope::MeasLine> Scope::measLines() const
 		QString n = pname(d.param) + "(" + wm_source_name(d.src);
 		if (wp_infos[d.param].cat & WP_CAT_TWO)
 			n += QString(",") + wm_source_name(d.src2);
-		l.push_back(MeasLine{ n + ")", d.src, mval[i], mstat[i] });
+		l.push_back(MeasLine{ n + ")", d.src, mval[i], mstat[i], mdec[i] });
 	}
 	return l;
 }
@@ -391,7 +512,7 @@ void Scope::measureMenus(LcGroup &g)
 	m[6].title = "to";
 	m[6].value = divs(ms.to);
 	if (ms.pmode != MeasSetup::CUSTOM)
-		m[6].value += QString("\n%1 pts").arg(mPoints);
+		m[6].value += "\n" + (mPoints < 10000 ? QString("%1 pts").arg(mPoints) : lcEng(mPoints, "pts"));
 	m[6].turn = [this](int d) {
 		movePair(ms.to, ms.from, false, cursorStep(6, d), 0, 10);
 		measChanged();

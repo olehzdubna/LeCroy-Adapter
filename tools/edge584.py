@@ -4,8 +4,8 @@ The CAL output's 25 ns pulse on BNC 1. For levels from -2 to +2 divisions:
   - the edge trigger's time after the edge in the record crosses the same level, rising and falling
   - the pulse's width in the record, and the width the trigger chip finds (where ">=" changes over, by halving)
 A slower trigger path is later the further an edge has to go: rising edges at high levels, falling ones at low levels;
-the difference of the two times then is what the chip's width has over the record's. The levels are compared as they act:
-1.059 x the level set, + 0.079 divisions for a rising edge, - 0.148 for a falling one (level584.py).
+the difference of the two times then is what the chip's width has over the record's. The levels are taken as set: for edges
+the firmware corrects them, hysteresis included; the chip's width has the hysteresis in it (docs/12 §11.36).
 Needs lc584 init with the V/div table and the wave port free (stop the screen first). Ends with the edge trigger at
 level 0 and calbnc default."""
 import os, socket, statistics as st, sys
@@ -17,13 +17,9 @@ from wavecat import frame, PORT  # noqa: E402
 CPD = 32
 
 
-def acts(div, falling):
-    return CPD * (1.059 * div + (-0.148 if falling else 0.079))
-
-
 def crossings(h, div):
-    """ns from the rising to the falling edge around the trigger, each at the level that acts for it"""
-    up, down = edge(h, False, acts(div, False)), edge(h, True, acts(div, True))
+    """ns from the rising to the falling edge around the trigger, both at the level"""
+    up, down = edge(h, False, CPD * div), edge(h, True, CPD * div)
     return None if up is None or down is None else up - down
 
 
@@ -47,7 +43,7 @@ def main():
                 for slope in ('pos', 'neg'):
                     cmd(f'trig584 1 {slope} {div}')
                     got = shots(16)
-                    e = [x for x in (edge(h, slope == 'neg', acts(div, slope == 'neg')) for h in got) if x is not None]
+                    e = [x for x in (edge(h, slope == 'neg', CPD * div) for h in got) if x is not None]
                     w += [x for x in (crossings(h, div) for h in got) if x is not None]
                     t[slope] = (st.mean(e), st.pstdev(e), len(e)) if e else None
                 if None in t.values() or not w:

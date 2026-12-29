@@ -32,7 +32,10 @@ of each function (its menus, scaling rules and tables), not from LeCroy's code.
   Blackman–Harris (0.423, −0.497, 0.079; 1.71; −7.53 dB). The table's Blackman–Harris gain fits a0 = 0.42 rather
   than the 0.423 it lists: with 0.423 it is −7.47 dB.
 - **Accumulations** (averages, extrema, FFT average) start again on CLEAR SWEEPS and when an acquisition setting
-  changes.
+  changes. A sweep that can be from before the change, asked for while a command was still on its way to the adapter, is
+  shown but not taken in (`wm_engine.skip`; docs/24 §3). On the scope (2026-12-28), a ±2.5 V square, 500 mV to 2 V/div, 10
+  sweeps: before (r0.47) the envelope went to full scale in 4 of 5 tries and the average read about ±3.1 V in 2 of 5; with
+  r0.48 none of 10 was wrong.
 - **Controls** (the ZOOM + MATH block): TRACE ON/OFF A–D, SELECT A B C D (which trace the zoom knobs work),
   horizontal and vertical ZOOM and POSITION knobs, RESET (the zoom off), MATH SETUP. Not yet here: Multi-Zoom and
   Auto-Scroll, "for Math use max points", sin(x)/x interpolation, memories M1–M4 as sources, sequence segments.
@@ -79,8 +82,8 @@ of each function (its menus, scaling rules and tables), not from LeCroy's code.
   frame header, at their times from the trigger. The engine runs after every frame (and after a change while the
   acquisition is stopped). The frame requests include the channels the shown traces need even when those channels
   are off (`need_mask` in the ui core).
-- **Accumulations** restart when any acquisition setting changes (a byte compare of the ui core's settings), on
-  CLEAR SWEEP, and when a definition changes.
+- **Accumulations** restart when any acquisition setting changes (a byte compare of the ui core's settings without the trigger
+  mode, so that STOP keeps them), on CLEAR SWEEP, and when a definition changes.
 - **Menus** (the CHANNEL and SETUP groups of docs/20 §7 are unchanged):
 
   | Group | MENU 1 | MENU 2 | MENU 3 | MENU 4 | MENU 5 | MENU 6 (upper knob) | MENU 7 (lower knob) |
@@ -108,7 +111,7 @@ of each function (its menus, scaling rules and tables), not from LeCroy's code.
   moves the zoom window by 0.2 of a zoomed division a step, ZOOM Y steps the units/div, POSITION Y moves the zero by
   0.1 div.
 - **Scales:** a time trace's horizontal axis is the main time base, magnified about the screen's centre; a
-  spectrum's 10 divisions hold its half sample rate (Hz/div a 1-2-5 value), magnified from 0 Hz. A new result is
+  spectrum's 10 divisions hold its half sample rate (Hz/div a 1-2-2.5-5 value; the original has only 1-2-5), magnified from 0 Hz. A new result is
   scaled once: a zoom, average, ERES or extrema lies on its source (the channel's V/div and zero, or the other
   trace's scale); a spectrum in dB gets 10 dB/div with its largest value one division under the top; anything else
   its hint or a 1-2-5 scale from its range, centred.
@@ -167,5 +170,5 @@ of each function (its menus, scaling rules and tables), not from LeCroy's code.
 1. FFTs longer than a frame (4096 points today): "for Math use max points" needs the full record from the adapter
    (the LC584 has up to 4 MB a channel), which the wave port does not carry yet.
 2. Multi-Zoom and Auto-Scroll; sin(x)/x interpolation; memories as sources; cursors and measurements on A–D;
-   persistence of the traces.
+   persistence of the traces (done: docs/25).
 3. The panel feel of the zoom knobs (steps, directions, an acceleration for long moves).

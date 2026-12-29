@@ -40,6 +40,7 @@ private:
 	void drawIqGrid(QPainter &p);
 	void drawTraces(QPainter &p);
 	void drawDemod(QPainter &p);
+	void drawPersist(QPainter &p);
 	void drawMath(QPainter &p);
 	void drawMarkers(QPainter &p);
 	struct Label {
@@ -70,6 +71,9 @@ private:
 	QOpenGLTextureBlitter blitter;
 	QImage iq;					// the symbols, plotted (drawDemod)
 	std::array<qint64, 5> iqKey{};			// what iq was plotted from: redrawn when it changes
+	QImage pers;					// the persistence maps (drawPersist)
+	uint32_t persSeen = 0;				// their Scope::persistStamp()
+	QElapsedTimer persAge;				// since it was drawn
 	int layerCount = 0, layerRate = 0;		// layer redraws, per second
 	QElapsedTimer layerClock;
 	double splashT = -1;				// s into the opening scene, < 0: not playing

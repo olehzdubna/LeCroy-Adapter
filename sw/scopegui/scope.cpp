@@ -11,6 +11,10 @@
 static const int knobSlot[2] = { 5, 6 };
 
 // POWER OFF: the countdown; the adapter's answer; the host's end, which ends this program first
+// persistence: a frame's sweeps take the adapter about kBurstMs, and this processor kBurstLoadMs
+static const int kBurstMs = 20;
+static const double kBurstLoadMs = 10;
+
 static const int kOffCountMs = 10000, kOffAdapterMs = 8000, kOffHostMs = 60000;
 
 static const char *const kTrigModes[] = { "AUTO", "NORM", "SNGL", "STOP" };
@@ -33,6 +37,14 @@ static double ceil125(double v)
 	const double e = std::pow(10, std::floor(std::log10(v))), m = v / e;
 
 	return (m <= 1.000001 ? 1 : m <= 2.000001 ? 2 : m <= 5.000001 ? 5 : 10) * e;
+}
+
+// the same for a spectrum's Hz/div, with 2.5: the 2 ms/div and the like would fill only half of the screen
+static double ceilHz(double v)
+{
+	const double c = ceil125(v);
+
+	return v <= c / 2 * 1.000001 ? c / 2 : c;		// only 5 can be halved
 }
 
 // 1, 2, 5, 10 ... for step 0, 1, 2, 3 ...
@@ -76,7 +88,7 @@ QString lcEng(double v, const QString &unit, int digits)
 		const char *p;
 	} pre[] = {
 		{ 1e9, "G" }, { 1e6, "M" }, { 1e3, "k" }, { 1, "" }, { 1e-3, "m" }, { 1e-6, "\u00b5" }, { 1e-9, "n" },
-		{ 1e-12, "p" },
+		{ 1e-12, "p" }, { 1e-15, "f" },
 	};
 	const double a = std::fabs(v);
 
@@ -120,7 +132,8 @@ Scope::Scope(QObject *parent)
 		qFatal("scopegui: no memory for the math");
 	for (auto &v : volts)
 		v.resize(WAVE_POINTS_MAX);
-	mathSettings = u->s;
+	mathSettings = pSettings = u->s;
+	pClock.start();
 	for (int i = 0; i < MEAS_LINES; i++)
 		wp_default(&ms.custom[i], i == 0 ? WP_PKPK : i == 1 ? WP_FREQ : WP_NONE);
 	msgAge.start();
@@ -152,7 +165,8 @@ void Scope::tick()
 	size_t n;
 
 	powerOffTick();
-	u->need_mask = uint8_t(wm_channels_needed(&wm) | measChannels());
+	measAsk();
+	persistAge();
 	if (off >= OFF_ADAPTER) {
 		// no more frames
 	} else if (live) {
@@ -166,7 +180,7 @@ void Scope::tick()
 		n = wave_sim_frame(sim, &req, seq++, frame.data(), frame.size());
 		if (n >= sizeof(struct wave_hdr))
 			deliverFrame(reinterpret_cast<const struct wave_hdr *>(frame.data()),
-			    reinterpret_cast<const int8_t *>(frame.data() + sizeof(struct wave_hdr)), dmOn);
+			    reinterpret_cast<const int8_t *>(frame.data() + sizeof(struct wave_hdr)), dmOn, reqAsk);
 	}
 	if (fpsClock.elapsed() >= 1000) {
 		u->fps = float(fpsFrames * 1000.0 / double(fpsClock.restart()));
@@ -208,13 +222,19 @@ void Scope::adapterFrame(const QByteArray &f)
 {
 	const auto *h = reinterpret_cast<const struct wave_hdr *>(f.constData());
 	const bool demod = reqDemod;
+	const FrameAsk ask = reqAsk;
+	const uint32_t fresh = u->fresh;
 	QString st = "adapter " + adapterHost;
 
 	if (off >= OFF_ADAPTER)
 		return;
-	if (demod)		// the next record comes in while this one is demodulated
+	// the next record comes in while this one is demodulated, or its sweeps go into the maps
+	if (demod || (wave_sweeps(h) > 1 && u->s.trig_mode != UI_TRIG_SINGLE))
 		requestNext();
-	deliverFrame(h, reinterpret_cast<const int8_t *>(f.constData() + sizeof(struct wave_hdr)), demod);
+	deliverFrame(h, reinterpret_cast<const int8_t *>(f.constData() + sizeof(struct wave_hdr)), demod, ask);
+	// persistence shows every sweep, also those between two redraws: the next one at once
+	if (ps.on && u->fresh != fresh && !ui_rolling(u))
+		requestNext();
 	if (h->status & WAVE_ST_ERROR)
 		st += ": no frames (lc584 init?)";
 	// lc584 init forgets the front-end settings: send them again
@@ -243,22 +263,36 @@ void Scope::requestNext()
 	}
 }
 
-// a frame to the demodulator or to the ui core, as its request was
-void Scope::deliverFrame(const struct wave_hdr *h, const int8_t *d, bool demod)
+// a frame to the demodulator or to the ui core, as its request was; of a burst every sweep, the parameters are the last one's
+void Scope::deliverFrame(const struct wave_hdr *h, const int8_t *d, bool demod, const FrameAsk &ask)
 {
+	const unsigned n = wave_sweeps(h);
+	QElapsedTimer took;
+
 	fpsFrames++;
 	if (demod) {
 		demodFrame(h, d);
-	} else {
-		const uint32_t fresh = u->fresh;
-
-		ui_frame(u, h, d);
-		// without new data (no trigger yet, a sequence on its way) nothing counts the old again
-		if (u->fresh != fresh) {
-			runMath();
-			measure(true);
-		}
+		return;
 	}
+	took.start();
+	for (unsigned k = 0; k < n; k++) {
+		const uint32_t fresh = u->fresh;
+		struct wave_hdr one;
+		const int8_t *points = wave_sweep(h, d, k, &one);
+
+		ui_frame(u, &one, points);
+		// without new data (no trigger yet, a sequence on its way) nothing counts the old again
+		if (u->fresh == fresh)
+			continue;
+		frameAsk = ask;
+		frameAsk.settled &= std::memcmp(&u->s, &ask.settings, sizeof(u->s)) == 0;
+		runMath();
+		if (k + 1 == n)
+			measure(true);
+		persistAdd();
+	}
+	if (n > 1)
+		sweepMs += (double(took.nsecsElapsed()) * 1e-6 / n - sweepMs) / 4;
 }
 
 void Scope::adapterDone(const QString &line, int rc, const QString &output)
@@ -411,6 +445,22 @@ void Scope::channelWaves()
 	}
 }
 
+// is there another frame to come?
+bool Scope::nextComes() const
+{
+	return u->s.trig_mode != UI_TRIG_STOP && !(u->s.trig_mode == UI_TRIG_SINGLE && u->single_done);
+}
+
+// The acquisition's settings are those of `then`. The trigger mode may differ: a stop keeps what has been accumulated, also
+// when a frame was on its way, and a start goes on with it.
+bool Scope::sameAcquisition(const struct ui_settings &then) const
+{
+	struct ui_settings now = u->s;
+
+	now.trig_mode = then.trig_mode;
+	return std::memcmp(&now, &then, sizeof(now)) == 0;
+}
+
 // The shown traces from the channels. The accumulations (averages, extrema, statistics) start again when an
 // acquisition setting changes, as CLEAR SWEEPS does.
 void Scope::runMath()
@@ -422,7 +472,7 @@ void Scope::runMath()
 		any |= wm.show[k];
 	if ((!any && ms.top != MeasSetup::PARAMS) || !u->have_frame || u->hdr.points == 0)
 		return;
-	if (std::memcmp(&u->s, &mathSettings, sizeof(u->s)) != 0) {
+	if (!sameAcquisition(mathSettings)) {
 		wm_clear(&wm);
 		measClear();
 		mathSettings = u->s;
@@ -432,6 +482,7 @@ void Scope::runMath()
 		return;
 	wm.x_left = -ui_trig_div(u) * tdiv;
 	wm.x_span = 10 * tdiv;
+	wm.skip = !frameAsk.settled && nextComes();	// from before a setting changed, perhaps: the averages go without it
 	wm_eval(&wm, chw);
 	for (int k = 0; k < WM_TRACES; k++)
 		if (wm.show[k] && views[k].fit && wm.out[k].valid)
@@ -491,7 +542,7 @@ void Scope::traceAxis(int k, double *left, double *xdiv) const
 	double base;
 
 	if (o.freq) {		// a spectrum: 10 div hold its half sample rate; the zoom grows from 0 Hz
-		base = ceil125(o.n * o.dx / 10);
+		base = ceilHz(o.n * o.dx / 10);
 		*xdiv = base / f;
 		*left = v.xoff * base;
 	} else {		// time: the main time base, the trigger where the screen has it; the zoom about the centre
@@ -534,6 +585,7 @@ void Scope::traceKey(const QString &name)
 	} else if (name == "CLEAR SWEEP") {
 		wm_clear(&wm);
 		measClear();
+		persistClear();
 	}
 }
 
@@ -607,6 +659,9 @@ LcGroup Scope::group()
 		break;
 	case G_DISPLAY:
 		displayMenus(g);
+		break;
+	case G_PERSIST:
+		persistMenus(g);
 		break;
 	case G_MATH:
 		mathMenus(g);
@@ -814,6 +869,10 @@ void Scope::timebaseMenus(LcGroup &g)
 		u->s.chan_use = (u->s.chan_use + 1) % 4;
 		ui_changed(u, UI_CHG_TIMEBASE, 0);
 	};
+	m[3].title = "Peak Detect";	// the manual has it on other models, under Channel Use
+	m[3].items = QStringList{ "Off", "On" };
+	m[3].sel = u->peak ? 1 : 0;
+	m[3].press = [this] { u->peak = !u->peak; };
 	m[4].title = "for " + lcEng(10 * ui_tdiv_s(u), "s");
 	m[4].value = lcEng(std::round(ui_samples(u)), "pts") + "\n" + lcEng(1e9 / sample_ns, "S/s");
 	m[5].title = "Sequence";
@@ -821,6 +880,7 @@ void Scope::timebaseMenus(LcGroup &g)
 	m[5].sel = u->s.seq ? 1 : 0;
 	m[5].press = [this] { ui_seq_set(u, !u->s.seq, u->s.seq_count); };
 	if (u->s.seq) {
+		m[3] = LcMenu();
 		m[3].action = "SELECT SEGMENT";
 		m[3].press = [this] { grp = G_SEGMENT; };
 		m[5].value = QString("%1 segments").arg(u->s.seq_count);
@@ -879,17 +939,25 @@ void Scope::displayMenus(LcGroup &g)
 	LcMenu *m = g.slot;
 
 	g.name = "DISPLAY SETUP";
-	m[0].title = "dot join";
-	m[0].items = QStringList{ "On", "Off" };
-	m[0].sel = dotJoin ? 0 : 1;
-	m[0].press = [this] { dotJoin = !dotJoin; };
-	m[1].title = "trace labels";
-	m[1].items = QStringList{ "On", "Off" };
-	m[1].sel = traceLabels ? 0 : 1;
-	m[1].press = [this] { traceLabels = !traceLabels; };
-	m[5].title = "grid intensity";
-	m[5].value = QString("%1 %").arg(gridPct);
-	m[5].turn = [this](int d) { gridPct = qBound(0, gridPct + 5 * d, 100); };
+	// the places of the operator's manual (ch. 11); no XY and no other grids yet
+	persistMenu(m[1]);
+	if (ps.on) {
+		m[2].action = "Persistence\nSetup";
+		m[2].press = [this] { grp = G_PERSIST; };
+		saturationMenus(g);
+	} else {
+		m[2].title = "Dot Join";
+		m[2].items = QStringList{ "OFF", "On" };
+		m[2].sel = dotJoin;
+		m[2].press = [this] { dotJoin = !dotJoin; };
+		m[6].title = "Grid";
+		m[6].value = QString("intensity\n%1 %").arg(gridPct);
+		m[6].turn = [this](int d) { gridPct = qBound(0, gridPct + 5 * d, 100); };
+	}
+	m[3].title = "trace labels";
+	m[3].items = QStringList{ "OFF", "On" };
+	m[3].sel = traceLabels;
+	m[3].press = [this] { traceLabels = !traceLabels; };
 }
 
 // ZOOM + MATH: REDEFINE A-D, each with what the trace is now
@@ -1321,7 +1389,16 @@ void Scope::demodChanged()
 
 bool Scope::nextRequest(struct wave_req *req)
 {
-	return dmOn ? demodRequest(req) : ui_next_request(u, req);
+	measAsk();
+	// for persistence many sweeps a frame, but no more than leave this processor time for the screen
+	u->burst = ps.on ? unsigned(std::clamp(kBurstLoadMs / sweepMs, 1.0, 255.0)) : 0;
+	u->burst_ms = kBurstMs;
+	if (!(dmOn ? demodRequest(req) : ui_next_request(u, req)))
+		return false;
+	const bool cross = req->flags & WAVE_REQ_CROSS;
+	reqAsk = { (req->flags & WAVE_REQ_HIST) != 0, cross ? req->cross_mask : 0u, cross ? req->edge_mask : 0u,
+		!live || !wl.commandsOut(), u->s };
+	return true;
 }
 
 // a full-rate record of the source: its sample period and length from the setup (dm_period, dm_record)
@@ -1425,6 +1502,8 @@ void Scope::key(const QString &name)
 		grp = G_TIMEBASE;
 	} else if (name == "DISPLAY") {
 		grp = G_DISPLAY;
+	} else if (name == "ANALOG PERSIST") {
+		persistSwitch();
 	} else if (name == "MATH SETUP") {
 		grp = G_MATH;
 	} else if (name == "UTILITIES") {
@@ -1436,7 +1515,7 @@ void Scope::key(const QString &name)
 		traceKey(name);
 	} else if (name == "RETURN") {	// one level up
 		grp = grp == G_REDEFINE || grp == G_DEMOD ? G_MATH : grp == G_CALBNC || grp == G_SPECIAL ? G_UTIL :
-		    grp == G_SEGMENT ? G_TIMEBASE :
+		    grp == G_SEGMENT ? G_TIMEBASE : grp == G_PERSIST ? G_DISPLAY :
 		    grp == G_MEASCHG ? G_MEAS : grp == G_MEASSET ? G_MEASCHG : G_NONE;
 	} else if (core.contains(name)) {
 		ui_key(u, n.constData());

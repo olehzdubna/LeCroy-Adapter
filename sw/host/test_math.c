@@ -297,6 +297,84 @@ static void test_accumulate(void)
 	wm_free(&e);
 }
 
+/* Frames that are only shown: summed, continuous, extrema and FFT average go on, or start, as if there had been none */
+static void test_skip(void)
+{
+	static const int plan[] = { 1, 0, 0, 1, 0, 1, 1, 0 };		/* 1: skipped */
+	struct wm_engine e[2];
+	struct wm_wave ch[WM_CHANNELS];
+	struct wm_def d;
+	unsigned turn, i, j;
+	int k, m;
+
+	for (m = 0; m < 2; m++) {
+		CHECK(wm_init(&e[m]) == 0);
+		d = e[m].def[0];
+		d.type = WM_AVERAGE;
+		d.avg = WM_AVG_SUMMED;
+		d.sweeps = 3;
+		wm_set(&e[m], 0, &d);
+		d.avg = WM_AVG_CONTINUOUS;
+		d.weight = 2;
+		wm_set(&e[m], 1, &d);
+		d.type = WM_EXTREMA;
+		d.ext_view = WM_EXT_ENVELOPE;
+		d.sweeps = 100;
+		wm_set(&e[m], 2, &d);
+		d = e[m].def[3];
+		d.type = WM_ZOOM;
+		d.src[0] = 0;
+		wm_set(&e[m], 3, &d);
+		for (k = 0; k < WM_TRACES; k++)
+			e[m].show[k] = true;
+	}
+	/* twice, the second time after CLEAR SWEEPS; e[1] sees only the frames that e[0] is to take in */
+	for (turn = 0; turn < 2; turn++) {
+		unsigned taken = 0;
+
+		for (i = 0; i < sizeof(plan) / sizeof(plan[0]); i++) {
+			const float a = plan[i] ? 1000 + i : (float)(i * i), b = plan[i] ? -1000 : -(float)i;
+
+			for (k = 0; k < WM_CHANNELS; k++)
+				wave(&ch[k], k, 2, 1e-9, 0);
+			frame_set(ch, a, b);
+			e[0].skip = plan[i];
+			wm_eval(&e[0], ch);
+			CHECK(e[0].out[3].y[0] == chbuf[0][0] && e[0].out[3].y[1] == chbuf[0][1]);	/* a zoom shows each */
+			if (!plan[i]) {
+				wm_eval(&e[1], ch);
+				taken++;
+			}
+			for (k = 0; k < 3; k++) {
+				CHECK(e[0].out[k].valid && e[0].out[k].sweeps == (taken == 0 ? 1 : k == 0 && taken > 3 ? 3 : taken));
+				for (j = 0; j < 2; j++)
+					CHECK(e[0].out[k].y[j] == (taken == 0 ? chbuf[0][j] : e[1].out[k].y[j]));
+			}
+			CHECK(e[0].out[2].y2[1] == (taken == 0 ? chbuf[0][1] : e[1].out[2].y2[1]));
+		}
+		CHECK(taken == 4);
+		wm_clear(&e[0]);
+		wm_clear(&e[1]);
+	}
+	/* a skipped frame of another length: shown, and the next one starts */
+	for (k = 0; k < WM_CHANNELS; k++)
+		wave(&ch[k], k, 2, 1e-9, 0);
+	frame_set(ch, 1, 1);
+	e[0].skip = false;
+	wm_eval(&e[0], ch);
+	e[0].skip = true;
+	ch[0].n = 1;
+	chbuf[0][0] = 50;
+	wm_eval(&e[0], ch);
+	CHECK(e[0].out[0].n == 1 && e[0].out[0].y[0] == 50);
+	e[0].skip = false;
+	chbuf[0][0] = 4;
+	wm_eval(&e[0], ch);
+	CHECK(e[0].out[0].y[0] == 4 && e[0].out[0].sweeps == 1 && e[0].out[1].y[0] == 4 && e[0].out[2].y[0] == 4);
+	wm_free(&e[0]);
+	wm_free(&e[1]);
+}
+
 static void test_arith_functions(void)
 {
 	struct wm_engine e;
@@ -410,6 +488,10 @@ static void test_chain(void)
 	/* the power average of 1 V and 0 V peak: half the power, 3 dB down */
 	for (j = 0; j < 1000; j++)
 		chbuf[0][j] = 0;
+	e.skip = true;				/* only shown: no part of it */
+	wm_eval(&e, ch);
+	CHECK(e.out[2].sweeps == 1 && NEAR(e.out[2].y[50], 10, 1e-3) && e.out[1].y[50] < 0);
+	e.skip = false;
 	wm_eval(&e, ch);
 	CHECK(e.out[2].valid && e.out[2].sweeps == 2 && NEAR(e.out[2].y[50], 10 - 10 * log10(2), 1e-3) &&
 	    strcmp(e.out[2].unit, "dBm") == 0);
@@ -504,6 +586,7 @@ void test_math(int *checks, int *failures)
 	test_fft_scaling();
 	test_eres();
 	test_accumulate();
+	test_skip();
 	test_arith_functions();
 	test_chain();
 	test_interp();

@@ -49,7 +49,21 @@ struct mock9304 {
 	bool lc_mam_256k;		/* the part: LC584_MAM_CHIP blocks a chip, else 0x800 */
 	uint8_t mnx[4][8];		/* MNX427 Mode +0, Compute +2, Format +4, MnMx +6 */
 	bool mnx_any[4];		/* a sample passed since MnMx was written */
+	bool mnx_new[4];		/* the minimum was read: the next sample starts both searches again */
 	int8_t mnx_min[4], mnx_max[4];
+	uint32_t mnx_hist[4][256];	/* the counters by code + 128, */
+	uint8_t mnx_adr[4];		/* and the code read next */
+	/* level crossings: the levels' upper edge, level and lower edge, the list and where the search is */
+	int8_t mnx_lv[4][3][3];
+	uint8_t mnx_trans[4];
+	uint32_t mnx_list[4][256];
+	uint8_t mnx_zone[4], mnx_old[4];	/* of the last sample, and left last */
+	uint32_t mnx_num[4], mnx_at[4];		/* samples seen, the number of the last change of zone */
+	uint32_t mtc_left;			/* of the count a full list has stopped */
+	unsigned lc_fail;			/* BERR for the read of the buffers or MNX427s after so many */
+	unsigned mtc_lag;			/* reads of the count until it goes on after command 2, not busy meanwhile */
+	bool lc_mnx_null;			/* lists begin with an empty entry, as it can happen */
+	uint64_t mnx_clear_ns[4];	/* when they were cleared, 0: long ago */
 	uint8_t mcg[4];			/* MCG426 SS, CS, FD, MC as written */
 	bool mcg_fd_first;		/* the last FD write was 0xEE */
 	uint8_t lmtb[0x40];		/* MTB411 as written */

@@ -2494,7 +2494,7 @@ ERJ-3GEY0R00V C122704.
     measure that luck as much as the firmware. 1220-1424 in AUTO gave 89, 78 and 30 frames/s at 1, 0.2 and
     10 µs/div. The forced rates are the throughput.
   - At the slow time bases the rest is the MTC428 transfer of the whole acquisition, record and search margin,
-    into the buffer memory: about 0.17 µs per sample [inferred from the rates].
+    into the buffer memory: 0.158 µs per sample [measured 2026-12-28, §11.33].
 - **The screen on the AI-64 (`sw/scopegui`, docs/20 §7):** connected at start, sent its settings, drew the four
   traces at about 15 % of one A72 core.
   - After the BBB rebooted the screen stayed frozen: its connections never got a close from the rebooted BBB,
@@ -2913,6 +2913,10 @@ Firmware 1224-1426, `lc584_use()`; the CAL output on BNC 1, the other inputs ope
   most 72, but once 5.3 ms at 20 µs a sample (that segment and the next ones were right; not explained). The order of
   the segments, STOP on the way and AUTO's end work. The triggers of a 1 to 10 kHz square wave by the stamps: within
   0.8 ns of an even grid, sd 0.16 to 0.27 ns at every rate.
+- **All segments on the grid** (corrected 2026-12-27, firmware 1227-2022; not measured on the scope): each has WAVE_POINTS_MAX / count points. Until
+  then these were every n-th point with n rounded down, so 10 segments of 1024 points showed only the first 818 of each,
+  and a fast signal was undersampled. Now the whole segment is divided into pairs of extremes in their order
+  (`wave_seq_share()`, `wave_extremes()`), from at most 8 times as many points as are shown.
 
 ### 11.26 RIS (2026-12-24, firmware 1224-1509)
 
@@ -3001,7 +3005,8 @@ Firmware 1224-1426, `lc584_use()`; the CAL output on BNC 1, the other inputs ope
     at -2. There the pulse is flat: its width in the record changes by 5 to 24 ns a division, by 1 ns at the centre.
   - The widths near the pulse's ends are thus a matter of where on a flat edge the comparator trips: 0.1 to 0.4 divisions
     would do, but not at -2, by the pulse's foot (1.8). Why it is that much is [open]: at +1.5 and +2 divisions the times of the two edges give a narrower pulse than the record,
-    the chip a wider one; the hysteresis with the comparator inverted, as for widths, has not been measured.
+    the chip a wider one; the hysteresis with the comparator inverted, as for widths, has not been measured. On edges it is
+    over twice that of the next point (§11.36).
   - **The level** (`tools/level584.py`, 1 kHz squares of 50 to 1000 mV on each BNC, 50 to 500 mV/div, 6 to 8 points a
     setting, within 0.02 divisions of the lines). Level that acts = scale x level set + centre, plus or minus half the
     hysteresis; means of the four settings, which agree within 0.01 in scale and 0.03 divisions in the centre:
@@ -3022,7 +3027,7 @@ Firmware 1224-1426, `lc584_use()`; the CAL output on BNC 1, the other inputs ope
 
 - `struct lc584_level`, scale and centre per front end: the code is 8192 + 1000 x (level - centre) / scale for every
   hardware trigger, edge and SMART. Without them, or with values out of range, the nominal code.
-- `level584 <1..4> <scale> <centre div>` sets them, `level584 default` drops them, `cal save` keeps them: `cal584.bin`
+- `level584 <1..4> <scale> <centre div> [<half hysteresis div>]` sets them (the last one: §11.36), `level584 default` drops them, `cal save` keeps them: `cal584.bin`
   version 5. Versions 1 to 4 still load, with nominal levels. A firmware from before this refuses a version-5 file: going
   back to one takes the saved version-4 copy too.
 - `tools/level584.py` prints the command for the channel it measured. With a correction already in it measures what that
@@ -3082,11 +3087,228 @@ Firmware 1224-1426, `lc584_use()`; the CAL output on BNC 1, the other inputs ope
   - the time reads long. -1 to +1 division takes 0.8 ns in the records; "<=" triggers from 1.4 ns, ">=" up to 1.8 ns
     rising and 3.4 falling. -1.5 to +1.5 takes 3.0 and 3.7 ns; from 5.1 up to 7.0 and from 5.9 up to 8.4.
   - The two limits lie apart because one odd edge of the thousands that pass in a shot is enough: at 1 kHz they are
-    about half as far apart. The levels as they act, with the hysteresis, add 0.8 ns at most. Why the rest, 0.6 to 3 ns,
-    is there is [open].
+    about half as far apart. The levels as they act at rest add 0.8 ns at most; the rest is mostly the larger hysteresis on
+    edges (§11.36).
 - **With the fix** (firmware 1224-1725, scopegui r0.37, 2026-12-24, channel 1): `slew584.py` 0 bad, the same figures. The
   time less the record's, the middle of the two limits: +0.5 ns over 1 division, +0.8 (rising) and +1.6 (falling) over 2,
   +3.1 and +3.4 over 3, +5.0 and +5.3 over 3.6 of the signal's 5. The script checks the first two spans to 2 ns and only
   shows the others. `runt584.py`, `smart584.py`, `ris584.py`, `seq584.py`: 0 bad.
 - Open: channels 2 to 4, other sensitivities, the menu on the panel.
 - The CAL output's edges take some ns: times above about 30 ns need another source.
+
+### 11.33 Peak detect
+
+- A frame carries every so-many-th sample of the record, so what lies between two points is not seen, and a signal too
+  fast for the time base shows as a slow one. With peak detect the frame also has the lowest and the highest of all
+  samples for each screen column (docs/20 §2, §7).
+- The MNX427s find them while the MTC428 moves the record into the buffer memory (mnx427.md §5.2): the transfer goes in
+  one scan count for each column, and after each the CPU reads Min and Max. The read of Min starts the next search. 9.3.0
+  does the same for its screen, always (docs/04 §4.6).
+- `lc584_acq_transfer_find()` (`sw/model/lc584.c`); `lc584_acq_transfer()` is the same without columns. An input that
+  has two or four digitizers gets the extremes of all of them.
+- `peak584 [<points>]` takes a record as the wave port's, moves it without and with columns, and compares the extremes of
+  every column with all the samples in the buffer memory. `tools/peak584.py` runs it for several records and Channel
+  Uses and checks the frames and their times.
+- **On the scope** (firmware 1228-1405, scopegui r0.41, 2026-12-28): `peak584.py` 0 bad.
+  - 11 records of 2 k to 102 k samples, 10 ns to 0.125 ns, on four, two and one input: every column of every input
+    exact, 1.4 M samples compared.
+  - The transfer alone takes 0.158 µs a sample, all four digitizers at once. A column adds 14 to 18 µs with four
+    digitizers read: the scan count, the poll and eight byte reads.
+  - A frame of four channels and 1024 points takes 17 to 20 ms more, whatever the record: 7.5 ms becomes 25 at 10 k, 23
+    becomes 42 at 100 k, 90 becomes 110 at 500 k. The screen went from 50 to 25 frames/s at 500 µs/div with 10 k.
+  - A 5 kHz square wave at 20 ms/div is a flat line on its lower level without it, as the points lie one period apart,
+    and a band over its whole height with it.
+  - RIS and Sequence use the same transfer without columns: `ris584.py` and `seq584.py` 0 bad with this firmware.
+  - Open: the menu key on the panel by hand.
+
+### 11.34 Histogram for the parameters
+
+- The parameters (docs/24) came from the points of the frame, one sample of many. Now the frame can carry a histogram of
+  the samples between the parameters' two cursors: how often each of the 256 codes came up. Extremes, top, base, mean, rms and
+  sigma follow from it for every sample; times still need the points.
+- The MNX427s count the codes in the same pass that moves the record (mnx427.md §4.2, §5.2). `lc584_acq_transfer_find()`
+  stops the transfer at the two ends of the part. At the start it clears the counters (20 µs) and gives the histogram set-up,
+  at the end it reads the counters from the lowest to the highest code found and goes back to the plain set-up. The columns
+  of peak detect go on through it: the extremes come out of both set-ups.
+- An input with two or four digitizers gets the sum of theirs. The ends are then rounded down to a turn of them.
+- The request says which points (docs/20 §2). The screen asks before it knows where between two samples the trigger will be,
+  so an end can be one point off.
+- `peak584 [<points> [<from> <to>]]` checks both: the counts of every code against all the samples in the buffer memory, with
+  and without columns. It also compares the record with that of a plain transfer, as a sample lost at a stop would move it.
+  `tools/peak584.py` runs it with several parts and checks the frames.
+- **On the scope** (firmware 1228-1429, scopegui r0.42, 2026-12-28): `peak584.py`, `ris584.py` and `seq584.py` 0 bad.
+  - 11 records on every Channel Use, five different parts: every count, every column and the record itself exact, 1.4 M
+    samples compared. So the MNX427s can change over in the middle of a transfer.
+  - The transfer takes 0.1 to 2.6 ms longer: the more codes the signal covers and the more inputs, the longer.
+  - A frame of 1024 points takes 0.6 to 1.5 ms more (four or two channels), one of 4096 points of one channel 3 ms.
+  - 5 kHz, 5 V square wave at 500 µs/div and 20 ms/div: ampl 4.946 and 4.940 V, sdev 2.473 and 2.470 V from 9997 samples.
+    From 2 to 7 divisions (12.5 periods, one low half more) the mean is −96 mV, −99 mV expected.
+
+### 11.35 Level crossings for the times
+
+- Period, width, duty cycle and delay (docs/24) come from the points of the frame. The MNX427s can list where a signal crosses
+  a level (mnx427.md §4.5, §5.2), so these times could come from every sample.
+- `lc584_crossings()` (`sw/model/lc584.c`) searches the record that lies in the buffer memory, by MTC428 command 2, all four
+  channels at once. A crossing counts when the signal has left a band around the level on the other side, and it is where
+  the level itself was crossed last before that: the rule of `sw/math/wmeas.c`. The CPU then reads the two samples beside each
+  crossing and puts it on the line between them.
+- The search goes in counts of samples. Before each the CPU writes the word where it starts, and each has one sample
+  more than it needs, as the last one of a count is left out. So none is lost.
+- A list holds 255 crossings; the parameters take 100 periods at most, 201 crossings. A channel whose list has enough leaves the
+  search. The counts are made short enough that a list does not fill on the way; if one does, that channel is done and the
+  others start again.
+- An input with two or four digitizers is searched in the samples of its first one. The CPU finds the place among all of
+  them between two of those.
+- `cross584 [<hysteresis %> [<from %> <to %>]]` compares the crossings with a look at every sample. `tools/cross584.py` runs
+  it with the CAL signal on several records and Channel Uses, and measures the time.
+- When a list fills up, the rest of the count has to run out before the CPU gets at the buffer memory again (mnx427.md
+  §5.2). Firmware 1228-1441 and 1228-1445 did this wrongly: the search ended in a bus error, and no record came in until the
+  BBB was rebooted. Since 1228-1452 the search also puts the MTC428 and the MNX427s back after an error, and `lc584 init`
+  lets a count run out that was left behind.
+- A list can also fill up with the very last sample of a count. The MTC428 then reads a count of 0, not busy, but with bit 6 of its
+  first byte set (mtc428.md §5.1). Up to firmware 1228-1920 the search took that for the end: a bus error, and no record came in until
+  `ad init`, `ad reset 0` and `lc584 init` (seen once, 2026-12-28, in the noise of an open input). Since 1228-2036 bit 6 counts as a
+  sample still to go. `cross584` prints how often it was so ("at an end"): 36 and 31 lists in two runs of 200 records of 3000
+  samples, and every search came out right [measured].
+- An input that is overdriven between its edges has one code there. A record without an edge of it has no level and no
+  crossings; that is not an error.
+- **On the scope [measured]** (firmware 1228-1452, 2026-12-28, `tools/cross584.py`, CAL signal on channel 1, the generator on
+  channel 2): 21 records, 10,000 to 500,000 samples a digitizer, 0.125 ns to 1 µs a sample, one, two and four inputs.
+  Every crossing is the one found by a look at every sample. The period of the CAL signal is within one sample over the
+  whole record of its nominal value.
+- The time of the search, beside the transfer:
+
+  | Samples a digitizer | Inputs | Transfer, ms | Search, ms |
+  |---|---|---|---|
+  | 5,000 | 2 | 0.9 | 1.2 |
+  | 10,000 | 4 | 1.7 | 5.4 to 7.5 |
+  | 25,000 | 1 | 4.0 | 4.8 to 5.1 |
+  | 100,000 | 4 | 15.8 | 21 to 23 |
+  | 500,000 | 4 | 78.5 | 47 to 85 |
+
+  With four inputs and short records most of it goes into 11 to 16 separate scans. A search is worth its time only when
+  a time parameter is on the screen.
+- In the frames since firmware 1228-1503: WAVE_REQ_CROSS (docs/20 §2), for the time parameters (docs/24 §3). A search that
+  fails costs the frame its crossings only; `cross584` prints how many did.
+- **Frames on the scope [measured]** (2026-12-28, `tools/cross584.py`, all inputs searched): each of 48,040 points between two
+  crossings lies on the side that they say, and the CAL period is within one sample over the record of its nominal value.
+  Time of a frame without and with the crossings:
+
+  | Samples of an input | Inputs | Without, ms | With, ms |
+  |---|---|---|---|
+  | 8,192 | 2 | 6.5 | 7.5 |
+  | 10,240 | 4 | 8.4 | 13.3 to 14.6 |
+  | 98,304 | 1 | 11.3 | 15.4 |
+  | 102,400 | 4 | 24 | 41 |
+  | 499,712 | 4 | 136 | 204 |
+- The times of the edges (docs/24 §3) come from the samples beside those crossings: `wave_cross_find()` hands `wp_edges_find()`
+  a reader for the buffer memory, 8 to 18 samples a call.
+- **Edge times on the scope [measured]** (firmware 1228-1534, 2026-12-28, `tools/cross584.py`), the CAL signal on channel 1: the
+  mean in frames with 8 to 40 samples a point, in brackets by a look at every sample of other frames (about 12 to 96 edges).
+
+  | ns a sample | Inputs | Bandwidth | Rise, ns | Fall, ns | 20–80 %, ns | 80–20 %, ns |
+  |---|---|---|---|---|---|---|
+  | 0.5 | 4 | full | 9.83 (9.52) | 9.26 (9.29) | 3.42 (3.31) | 3.39 (3.47) |
+  | 0.5 | 4 | 25 MHz | 19.30 (19.23) | 18.74 (18.78) | 12.42 (12.40) | 12.12 (12.11) |
+  | 0.25 | 2 | 25 MHz | 19.51 (19.40) | 19.04 (18.65) | 12.53 (12.47) | 12.26 (12.10) |
+  | 0.125 | 1 | 25 MHz | 19.51 (19.26) | 18.93 (18.63) | 12.51 (12.46) | 12.18 (12.16) |
+  | 2 | 4 | 25 MHz | 19.35 (19.46) | 18.90 (18.79) | 12.40 (12.39) | 12.07 (12.08) |
+
+  For all inputs together they add 3 to 15 ms to a frame of 32,000 to 160,000 samples that has the crossings already.
+
+### 11.36 The trigger on slow edges, and the comparator's hysteresis
+
+Seen on the screen at 5 ns/div (2026-12-28, channel 2, a generator's edge of 12 ns, 2 V/div): the edge crosses the trigger level
+1.75 ns before the trigger mark.
+
+- **Measured** the same day (`tools/lag584.py`, firmware 1228-1534): both slopes, full bandwidth, 200 and 25 MHz; the generator
+  (5 kHz, ±2.5 V) on channel 2 at 1, 2 and 5 V/div, the CAL signal on channel 1 at 200 mV/div.
+- **On an edge the trigger comes when the signal is 0.25 to 0.3 divisions beyond the level**, above it on rising edges and below
+  it on falling ones, whether the signal passes at 0.03 or at 0.5 divisions/ns. So it is a hysteresis, not a slow comparator.
+- One centre, one hysteresis and one fixed time for a channel fit all edges of 0.05 divisions/ns and more:
+
+  | Channel | Centre, div | Half the hysteresis, div | Fixed time | Left, median | Left, 90 % within |
+  |---|---|---|---|---|---|
+  | 1 | -0.03 | 0.34 | -0.24 ns | 0.03 ns | 0.16 ns |
+  | 2 | -0.02 | 0.29 | -0.08 ns | 0.06 ns | 0.25 ns |
+
+  A time of the comparator's own, dependent on how far the signal is beyond the level, makes the fit hardly better.
+- **At rest** the same comparators turn at +0.07 to +0.10 and -0.11 to -0.14 divisions, as in §11.29. There the signal stays for
+  50 us and more beside the level, and the noise's peaks do the rest: with the 25 MHz limit, so with less noise, the same
+  measurement gives 0.18 divisions either way instead of 0.11 (channel 1). So `level584.py` gives the centre and the scale, but
+  not the hysteresis that acts on edges.
+- The centre of channel 2 holds at 1, 2 and 5 V/div too, where §11.29 had not measured.
+- On steep edges the mark is right: the CAL signal's middle at 2 divisions/ns is within 0.2 ns.
+- **It explains most of the slew rate trigger's long times** (§11.32), and those widths near a pulse's ends (§11.29) in kind.
+  Between levels moved by 0.34 divisions today's edges on channel 1 take, against the middle of the chip's two limits:
+
+  | Levels | Rising, edge / chip | Falling, edge / chip |
+  |---|---|---|
+  | ±0.5 div | 0.42 / 0.87 ns | 0.42 / 0.87 ns |
+  | ±1 div | 1.04 / 1.60 | 1.13 / 2.41 |
+  | ±1.5 div | 5.99 / 5.98 | 6.90 / 7.14 |
+  | ±1.8 div | 12.36 / 10.76 | 12.16 / 12.18 |
+
+  Times around 1 ns are still 0.5 to 1.3 ns long [open].
+- **9.3.0** [read] has a threshold curve for rising edges and one for falling ones, measured by itself (docs/03 §6), so its level
+  is where the signal is when the comparator turns. This firmware has one line through the middle (§11.30).
+- **In the firmware** (1228-1855, on the scope since 2026-12-28): `lc584_two_levels()` moves an edge trigger's threshold down by
+  half the hysteresis for rising edges and up for falling ones. `struct lc584_level` has it by channel, 0.30 divisions where it is
+  not measured; `cal584.bin` version 6 keeps it. Versions 1 to 5 still load, with 0.30. A firmware from before this refuses a
+  version-6 file: going back to one takes the saved version-5 copy too. The SMART types keep the middle.
+- `tools/lag584.py` fits centre, hysteresis and fixed time itself and prints the `level584` command.
+- **On the scope** with it, the same edges (`tools/lag584.py`), the trigger after the record crosses the level set, ns:
+
+  | Channel | Firmware | Mean | Median, without sign | Nine in ten within | Worst |
+  |---|---|---|---|---|---|
+  | 2, at 1 and 2 V/div | before | +1.30 | 1.12 | 2.26 | 4.47 |
+  | | 0.30 for all | -0.13 | 0.14 | 0.25 | 0.52 |
+  | | its own values (0.305) | -0.15 | 0.14 | 0.25 | 0.48 |
+  | 1, at 200 mV/div | before | +0.74 | 0.18 | 2.65 | 3.30 |
+  | | 0.30 for all | -0.14 | 0.23 | 0.28 | 0.34 |
+  | | its own values (0.350) | -0.26 | 0.27 | 0.31 | 0.59 |
+
+  - The edge of the first line, rising, 2 V/div, at half a division: +1.58 ns before, now -0.14.
+  - The channels' own values are no better than 0.30 for all: what is left is the fixed time. So 0.30 stays, and nothing new
+    has to go to the card.
+- **The price, small signals** (CAL square waves on channel 1, the level in their middle): the comparator turns at the level, but
+  the signal has to go back by nearly the whole hysteresis before it can trigger again. Every sweep of 15 triggered from 0.4
+  divisions on without the correction, from 0.8 with 0.20 and from 1.0 with 0.35 (0.30 not measured). Below that the level has to be
+  turned towards the upper end for rising edges, the lower one for falling ones. The screen's first setting, half a division
+  above the lower end of a signal of 2 divisions, triggers in 40 of 40, with 0.35 in 5.1 ms a sweep instead of 4.0.
+- **Very slow signals:** noise turns the comparator early, so the trigger is up to about 0.2 divisions before the level; it was
+  0.1 after it.
+- `smart584.py`, `runt584.py`, `slew584.py`, `ris584.py` and `seq584.py` with it: 0 bad.
+- Open: channels 3 and 4; the SMART types.
+
+### 11.37 Many sweeps a request
+
+- **Why:** a persistence display lives on the number of sweeps. One request a sweep gave 70 to 290 a second (docs/25 §4): about
+  3.5 ms each at 5 ns/div with four channels, of which taking and reading the record should need 0.6 [calculated].
+- **How** (`WAVE_REQ_BURST`, docs/20 §2; `burst_take()`, `burst_read()`): the first record is armed as always, its ring at the
+  start of the MAM424s. When it ends, it is segment 0 of a sequence (§11.25): `lc584_seq_next()` takes its result and starts the
+  next ring. That goes on until the number or the time asked for is reached. All of them are read afterwards, the last one first,
+  since the frame's histogram and crossings are its own.
+- The time counts reading: 160 ns a sample of a digitizer (§11.33), 1 µs a point and 100 µs a record.
+- **Waiting for a trigger** has changed for all frames: after 300 µs of polling, the task slept until the next clock tick, up to
+  1 ms. Now the MTB411's _ITMB wakes it at the record's end.
+- **On the scope [measured]** (firmware 1228-1920, 2026-12-28, `tools/burst584.py`, CAL signal on channel 1, bursts of 20 ms, no
+  drawing). Sweeps a second:
+
+  | ns a sample | Samples a point | Points | CAL, Hz | 1 input, bursts | 1 input, single | 4 inputs, bursts | 4 inputs, single |
+  |---|---|---|---|---|---|---|---|
+  | 0.5 | 1 | 104 | 100,000 | 3349 | 703 | 1493 | 581 |
+  | 0.5 | 1 | 104 | 5,000 | 2292 | 641 | 1255 | 762 |
+  | 0.5 | 1 | 104 | 1,000 | 782 | 635 | 604 | 468 |
+  | 0.5 | 1 | 1024 | 1,000,000 | 684 | 444 | 202 | 166 |
+  | 10 | 1 | 1072 | 20,000 | 627 | 337 | 193 | 162 |
+  | 0.5 | 10 | 1072 | 100,000 | 314 | 226 | 150 | 130 |
+  | 10 | 10 | 1072 | 2,000 | 278 | 219 | 141 | 125 |
+
+  The gain is large where a record has few points, that is up to 5 ns/div. From about 1000 points on, reading them takes most of
+  the time.
+- The frames took 21 to 28 ms for the 20 asked for. No two sweeps were the same. Each one's edge lies at its trigger position, at
+  most 0.13 points off at 0.5 ns a sample, as in frames of one sweep. The trigger level set 34 times meanwhile: 2241
+  sweeps in 66 frames, all with an edge at the trigger. Firmware 1228-2036 gave the same.
+- A frame of one sweep takes the AI-64 7.9 ms over USB (1024 points of 10,240 samples, four inputs); of 1800 with and without
+  crossings none took more than 24.1. Through an ssh tunnel some take 40 ms more: that is the tunnel.

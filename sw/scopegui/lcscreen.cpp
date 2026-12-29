@@ -444,34 +444,43 @@ void LcScreen::drawTraces(QPainter &p)
 	const struct ui &u = scope->engine();
 	const struct wave_hdr &h = u.hdr;
 	const double cy = GY + GH / 2.0;
-	double tp, step, x0;
 	QPolygonF poly;
 
 	if (!u.have_frame || h.points == 0)
 		return;
-	// the trigger at its sub-sample position (trig_pos), placed at trig_pct of the screen, as in sw/ui/ui.c; in
-	// roll the newest point at the right edge (ui_trace_tp)
-	tp = ui_trace_tp(&u);
-	step = ui_point_ns(&u) / (ui_tdiv_s(&u) * 1e9) * DIV;
-	x0 = GX + ui_trig_div(&u) * DIV - tp * step;
-	// few samples a division: sin(x)/x between them, 100 points a division or so, over the samples on the grid and
-	// one either side; as dots only the samples themselves
-	const bool sparse = scope->interpolated();
-	const unsigned up = sparse ? unsigned(std::clamp(std::ceil(100 * step / DIV), 1.0, double(WM_INTERP_MAX))) : 1;
-	const int i0 = std::clamp(int(std::floor((GX - x0) / step)) - 1, 0, std::max(0, h.points - 2));
-	const int i1 = std::clamp(int(std::ceil((GX + GW - x0) / step)) + 1, i0 + 1, std::max(i0 + 1, h.points - 1));
+	const ChannelGrid g = scope->channelGrid();
+	const double step = g.step * DIV, x0 = GX + g.x0 * DIV;
+	const unsigned up = g.up;
+	const int i0 = g.i0, i1 = g.i1;
 	std::vector<float> fine;
 	p.save();
 	p.setClipRect(QRectF(GX, GY, GW, GH));
 	// plain lines, as on the LC; antialiased ones with SCOPEGUI_AA=1 (4x multisampling)
 	p.setRenderHint(QPainter::Antialiasing, qEnvironmentVariableIntValue("SCOPEGUI_AA") != 0);
+	drawPersist(p);
 	drawMath(p);
 	for (int ch = UI_CHANNELS - 1; ch >= 0; ch--) {
-		if (!u.s.ch[ch].on || !(h.ch_mask & (1u << ch)))
+		if (!u.s.ch[ch].on || !(h.ch_mask & (1u << ch)) || (scope->persisted(ch) && !scope->lastTrace()))
 			continue;
 		const float cpd = h.ch[ch].counts_per_div > 0 ? h.ch[ch].counts_per_div : UI_COUNTS_PER_DIV;
 
-		if (up > 1) {
+		int group = 1;
+		if (const int n = u.peak ? ui_peaks(&u, &group) : 0; n > 0) {
+			// Peak Detect: each pair of extremes in the middle of its samples, first the one next to where the
+			// trace comes from
+			const int8_t *e = u.peaks[ch];
+			int at = e[0];
+
+			poly.resize(2 * n);
+			for (int i = 0; i < n; i++, e += 2) {
+				const bool down = std::abs(e[1] - at) < std::abs(e[0] - at);
+				const double x = x0 + ((i + 0.5) * group - 0.5 / h.decim) * step;
+
+				at = e[down ? 0 : 1];
+				poly[2 * i] = QPointF(x, cy - e[down ? 1 : 0] / cpd * DIV);
+				poly[2 * i + 1] = QPointF(x, cy - at / cpd * DIV);
+			}
+		} else if (up > 1) {
 			fine.resize(size_t(i1 - i0) * up + 1);
 			wm_interp(u.data[ch], h.points, uint32_t(i0), uint32_t(i1), up, fine.data());
 			poly.resize(qsizetype(fine.size()));
@@ -493,6 +502,69 @@ void LcScreen::drawTraces(QPainter &p)
 	p.restore();
 }
 
+// The persistence maps, under the lines: each in shades of its trace's colour, the brighter one where they cross, or all
+// in the spectrum from violet (few) to red. A place of a map is a row of the ADC's codes high and a hundredth of a
+// division wide; the picture is made anew when the maps have changed, 25 times a second at most.
+void LcScreen::drawPersist(QPainter &p)
+{
+	const bool graded = scope->persistSetup().graded;
+	bool any = false;
+
+	for (int s = 0; s < WM_SOURCES; s++)
+		any |= scope->persisted(s);
+	if (!any) {
+		pers = QImage();
+		return;
+	}
+	if (pers.isNull() || (persSeen != scope->persistStamp() && persAge.elapsed() >= 38)) {
+		if (pers.isNull())
+			pers = QImage(PM_ROWS, PM_COLS, QImage::Format_ARGB32_Premultiplied);	// turned, as the maps
+		persSeen = scope->persistStamp();
+		persAge.start();
+		pers.fill(Qt::transparent);
+		std::vector<uint8_t> shade(size_t(PM_ROWS) * PM_COLS);
+		const auto paint = [&](const std::function<QColor(double)> &colour) {
+			QRgb lut[256];
+
+			for (int i = 0; i < 256; i++)
+				lut[i] = colour((i - 1) / 254.0).rgb();
+			for (int x = 0; x < PM_COLS; x++) {
+				const uint8_t *in = &shade[size_t(x) * PM_ROWS];
+				QRgb *out = reinterpret_cast<QRgb *>(pers.scanLine(x));
+
+				for (int y = 0; y < PM_ROWS; y++)
+					if (in[y] != 0) {
+						const QRgb a = out[y], b = lut[in[y]];
+
+						out[y] = qRgb(std::max(qRed(a), qRed(b)), std::max(qGreen(a), qGreen(b)),
+						    std::max(qBlue(a), qBlue(b)));
+					}
+			}
+		};
+
+		for (int s = 0; s < WM_SOURCES; s++) {
+			if (!scope->persistShade(s, shade.data()) || graded)
+				continue;
+			const QColor c = sourceCol(s);
+
+			paint([&c](double f) {
+				const double k = 0.35 + 0.65 * std::clamp(f, 0.0, 1.0);
+
+				return QColor::fromRgbF(float(c.redF() * k), float(c.greenF() * k), float(c.blueF() * k));
+			});
+			std::fill(shade.begin(), shade.end(), uint8_t(0));
+		}
+		if (graded)
+			paint([](double f) { return QColor::fromHsvF(float(0.78 * (1 - std::clamp(f, 0.0, 1.0))), 0.9f, 1.0f); });
+	}
+	// the middle of row 0 lies on the grid's top edge
+	p.save();
+	p.setRenderHint(QPainter::SmoothPixmapTransform, true);
+	p.setTransform(QTransform(0, 1, 1, 0, GX, GY - DIV * 0.5 / PM_ROW_DIV), true);
+	p.drawImage(QRectF(0, 0, double(DIV) * PM_ROWS / PM_ROW_DIV, GW), pers);
+	p.restore();
+}
+
 // The traces A-D on their own scales, under the channels; a gap where a function has no value (NaN), an envelope
 // as its roof and floor
 void LcScreen::drawMath(QPainter &p)
@@ -506,7 +578,7 @@ void LcScreen::drawMath(QPainter &p)
 		const TraceView &v = scope->view(t);
 		double left, xdiv;
 
-		if (!wm.show[t] || !o.valid || o.n == 0 || !(v.ydiv > 0))
+		if (!wm.show[t] || !o.valid || o.n == 0 || !(v.ydiv > 0) || (scope->persisted(UI_CHANNELS + t) && !scope->lastTrace()))
 			continue;
 		scope->traceAxis(t, &left, &xdiv);
 		// only the points on the grid, and one either side
@@ -1021,7 +1093,8 @@ void LcScreen::drawCursors(QPainter &p)
 void LcScreen::drawParams(QPainter &p)
 {
 	const MeasSetup &m = scope->measSetup();
-	const double vx = RX + 68, cw = 56;	// the value's column, after the name
+	const double vx = RX + 68, cw = 58;	// the value's column, after the name; 9 characters, sigma has 7
+	const auto right = [&](int col) { return vx + 11 + (col + 1) * cw - (col == 4 ? 10 : 0); };
 	double y = MEAS_ROW0;
 
 	p.save();
@@ -1034,14 +1107,15 @@ void LcScreen::drawParams(QPainter &p)
 		y = 381;
 		p.drawText(QPointF(RX, y), QString("%1 sweeps").arg(scope->measSweeps()));
 		for (int k = 0; k < 4; k++)
-			p.drawText(QPointF(vx + 14 + (k + 2) * cw - 3 - QFontMetricsF(small).horizontalAdvance(head[k]), y), head[k]);
+			p.drawText(QPointF(right(k + 1) - QFontMetricsF(small).horizontalAdvance(head[k]), y), head[k]);
 		y += 13;
 	}
 	for (const Scope::MeasLine &l : scope->measLines()) {
 		const auto put = [&](int col, double v, bool ok, const char *unit) {
-			const QString t = ok ? measText(v, unit).remove(' ') : "---";
+			// the spread is not known as well as the value
+			const QString t = ok ? (col < 4 ? measText(v, unit, l.dec, 9) : measText(v, unit)).remove(' ') : "---";
 
-			p.drawText(QPointF(vx + 14 + (col + 1) * cw - 3 - QFontMetricsF(small).horizontalAdvance(t), y), t);
+			p.drawText(QPointF(right(col) - QFontMetricsF(small).horizontalAdvance(t), y), t);
 		};
 		const double sx = m.stats ? vx : RX + 90;
 
@@ -1051,7 +1125,7 @@ void LcScreen::drawParams(QPainter &p)
 			paramSymbols(p, sx, y - 4, l.val.flags);
 		p.setPen(bright);
 		if (!m.stats) {
-			p.drawText(QPointF(sx + 16, y), l.val.valid ? measText(l.val.v, l.val.unit) : "---");
+			p.drawText(QPointF(sx + 16, y), l.val.valid ? measText(l.val.v, l.val.unit, l.dec, 12) : "---");
 			y += MEAS_ROW;
 			continue;
 		}
@@ -1128,11 +1202,25 @@ void LcScreen::drawLive(QPainter &p)
 		p.setPen(ink);
 		p.drawText(QPointF(GX + 4, GY + GH - 5), t);
 	}
+	// persistence: the sweeps in the maps, under the grid
+	if (scope->persistSweeps() > 0 && !scope->demodOn()) {
+		p.setFont(small);
+		p.setPen(ink);
+		t = QString("%1 sweeps").arg(scope->persistSweeps());
+		p.drawText(QPointF(GX + GW - QFontMetricsF(small).horizontalAdvance(t), GY + GH + 11), t);
+	}
 	// RIS: the sets of points still missing, or missing in the frame shown
 	if (ui_ris_bins(&u) != 0 && !scope->demodOn() && u.ris_have < u.ris_need) {
 		p.setFont(small);
 		p.setPen(ink);
 		p.drawText(QPointF(GX + 4, GY + GH - 5), QString("RIS: %1 of %2").arg(u.ris_have).arg(u.ris_need));
+	}
+	// Peak Detect: when the frame shown has it (not in a roll, a sequence, RIS or with every sample on the screen)
+	int group;
+	if (u.peak && ui_peaks(&u, &group) > 0 && !scope->demodOn()) {
+		p.setFont(small);
+		p.setPen(ink);
+		p.drawText(QPointF(GX + 4, GY + GH - 5), "Peak Detect");
 	}
 	// frames/s, render time and layer redraws/s, small, for tuning
 	p.setPen(dim);

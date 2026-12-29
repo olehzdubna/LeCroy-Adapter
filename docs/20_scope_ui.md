@@ -38,12 +38,12 @@ are little-endian and naturally aligned; the structs have no padding (checked wi
 |---|---|---|
 | 0 | `magic` u32 | `"LCWR"` 0x5257434C |
 | 4 | `version` u16 | 1 |
-| 6 | `flags` u16 | bit 0 AUTO: untriggered frame after the timeout; bit 1 FORCE: untriggered at once; bit 2 ROLL (below) |
+| 6 | `flags` u16 | bit 0 AUTO: untriggered frame after the timeout; bit 1 FORCE: untriggered at once; bit 2 ROLL (below); bit 3 SEQ (`wave_proto.h`); bit 4 PEAK, 5 HIST, 6 CROSS, 7 BURST (below) |
 | 8 | `timeout_ms` u16 | trigger wait, 1..60000 |
 | 10 | `points` u16 | per channel, 16..4096 (up to 65535 when `ch_mask` has one channel: full-rate records, docs/23), ≤ the record; 0 = 1024 |
 | 12 | `ch_mask` u8 | bit 0 = ch1 |
 | 13 | `trig_pct` u8 | trigger position in the record, % from the start; 0 = 50 |
-| 14 | `roll_pos` u16 | ROLL: the low 16 bits of the next point wanted (`roll_first` + `points` of the last reply) |
+| 14 | `roll_pos` u16 | ROLL: the low 16 bits of the next point wanted (`roll_first` + `points` of the last reply); BURST: how many sweeps more, and the milliseconds for them × 256 |
 
 **Frame: `struct wave_hdr` (128 bytes), then for each channel in `ch_mask` (ch1 first) `points` int8 samples.**
 
@@ -52,12 +52,12 @@ are little-endian and naturally aligned; the structs have no padding (checked wi
 | 0 | `magic` u32 | `"LCWF"` 0x4657434C |
 | 4 | `version`, `hdr_bytes` u16 | 1, 128 |
 | 8 | `seq` u32 | frame number per connection |
-| 12 | `status` u16 | 1 TRIGGERED, 2 AUTO (untriggered), 4 TIMEOUT (no data), 8 ERROR (no data), 16 RETRY (no data: another acquisition, or a new record or time base, came in between; ask again), 32 ROLL (new points), 64 ROLL_START (started again) |
+| 12 | `status` u16 | 1 TRIGGERED, 2 AUTO (untriggered), 4 TIMEOUT (no data), 8 ERROR (no data), 16 RETRY (no data: another acquisition, or a new record or time base, came in between; ask again), 32 ROLL (new points), 64 ROLL_START (started again), 128 SEQ, 256 RIS, 512 PEAK (pairs of extremes after the points), 0x400 HIST, 0x800 CROSS, 0x1000 EDGES, 0x2000 BURST (below) |
 | 14 | `points` u16 | per channel |
 | 16 | `ch_mask`, `bits`, `trig_src`, `trig_slope` u8 | channels sent, 8, 0 none / 1..4 / 5 EXT, 0 rising / 1 falling |
 | 20 | `decim` u32 | record samples per point |
 | 24 | `rec_points` u32 | record length |
-| 28 | `roll_first` u32 | ROLL: the number of the first point (the adapter counts the points of a roll) |
+| 28 | `roll_first` u32 | ROLL: the number of the first point (the adapter counts the points of a roll); BURST: the sweeps at the frame's end |
 | 32 | `sample_ns` f64 | record sample period |
 | 40 | `trig_pos` f32 | trigger in points from the first point, fractional (the TDC, docs/19 §2.26) |
 | 44 | `trig_level_div` f32 | the level in divisions on the source's trace, NaN if unknown |
@@ -74,6 +74,41 @@ blocks lost (a V/div change that switches relays holds the bus about 12 ms).
 
 A sample `c` is at `c / counts_per_div` divisions from the screen centre: the offset is analog, so it is already in
 the samples.
+
+**Peak detect (LC584, docs/12 §11.33).** With PEAK in the request, a frame whose points are several record samples apart
+also carries the lowest and the highest of all samples. After the points of all channels come, ch1 first again, `seg`
+pairs for each channel (int8 minimum, maximum), each over `seg_done` points' samples; `wave_frame_size()` is the size of
+the whole. 1000 to 2000 pairs a frame (`wave_peak_group()`), each over four samples or more. The points are the same as
+without it. A roll, a sequence, RIS, a frame that has every sample, the software trigger and the 93xx answer without.
+
+**Histogram (LC584, docs/12 §11.34).** A request of version 2 has 8 more bytes: `hist_from` u16, `hist_to` u16,
+`cross_mask` u8, `edge_mask` u8, 2 zero bytes.
+With HIST (0x20) the frame carries how often each code came up in all samples from point `hist_from` to point
+`hist_to` − 1. After the points, and the pairs if there are any, come the two numbers again, then 256 u32 for each
+channel, code −128 first; the status has 0x400. Where PEAK gets an answer without pairs, HIST gets one without counts. The
+adapter's headers say version 2. The screen sends version 1 until it has seen one, so an older firmware goes on working.
+
+**Level crossings (LC584, docs/12 §11.35).** With CROSS (0x40) beside HIST the adapter takes base and top from the histogram
+of each channel in `cross_mask` (`wp_levels()`, `sw/math/wmeas.c`) and searches the same samples for the crossings of the
+middle between them, with a hysteresis of 20 % of the amplitude. After the histograms comes a `struct wave_cross` for each
+channel of the frame: the number of crossings, the level and the hysteresis in counts (f32), and 201 u32, the places in 1/128
+record samples from the first point, bit 31 set for a crossing upwards. The number is 0xFFFFFFFF where there is no search: a channel
+not asked for, a flat signal, or a search that failed; the status has 0x800. An older firmware sends the histogram alone,
+and the times are then those of the points.
+
+**Edge times.** The channels in `edge_mask` are searched for crossings too, and the adapter looks at the samples beside each of
+them (`wp_edges_find()`, `sw/math/wmeas.c`; docs/24 §3). After the crossings comes a `struct wave_edges` for each channel: the mean
+times in record samples (four f32: rising 10 to 90 %, falling 90 to 10 %, rising 20 to 80 %, falling 80 to 20 %), of how many
+edges (four u16; the first 0xFFFF: not looked for), and a u16 whose bit k says that an edge of kind k had fewer than two
+samples between its levels, so that its time is a limit; the status has 0x1000.
+
+**Burst (LC584, docs/12 §11.37).** With BURST (0x80) one answer brings many sweeps, for the persistence display (docs/25 §2).
+After the first trigger the adapter takes more by the Sequence hardware, as many as were asked for (1 to 255) at most, for as
+long as they and reading them fit into the time given (1 to 255 ms) and into the frame (65,663 bytes). The frame is that of the
+last sweep, with all else that was asked for. At its very end come the `roll_first` sweeps before it, oldest first, each its
+`trig_pos` (f32) and then the points of all channels, ch1 first; the status has 0x2000. `wave_sweep()` makes a frame of each. A
+roll, a sequence, RIS, a frame without a trigger and one with pairs of extremes come alone. An older firmware sends the one
+sweep, and the 93xx do too.
 
 **Firmware (`wave_frame()`):**
 - 937x and 9304; the LC584 has its own function (below); otherwise the frame is ERROR.
@@ -131,7 +166,7 @@ docs/12 §11.18):**
   reads by blocks.
 - Forced frames, four channels, 2026-12-20: 247 frames/s at 5 ns/div (96 points at 2 GS/s), 112 at 200 ns and
   1 µs/div, 83 at 10 µs/div, 40 at 50 and 100 µs/div. What is left at the slow time bases is the transfer of the
-  whole acquisition (the record and the search margin) into the buffer memory, about 0.17 µs per sample.
+  whole acquisition (the record and the search margin) into the buffer memory, 0.158 µs per sample.
 - Shell commands (the app sends them on the command port, which serves two clients at once, so a script can run
   beside the screen; the commands still run one after another):
 
@@ -139,7 +174,7 @@ docs/12 §11.18):**
   |---|---|
   | `tb584 <sample ns> <points>` | the hardware's sample period: the longest of the LC584's periods that divides the one asked for (`lc584_rate_best()`) and is no longer than 10 ns, or than a record of 10,000 samples allows if that is longer. The periods: the MCG426's own dividers (2 GS/s down to 25 MS/s) and, from 50 ns on, the MTB411's divider behind the MCG426's ÷100 (docs/12 §11.19). At 100 points a division 100 MS/s up to 10 µs/div, then 50 MS/s at 20 µs/div, 20 MS/s at 50 µs/div, 1 MS/s at 1 ms/div, as on an LC584 set to a 10 k record. The record is `points` samples of the period asked for, so every decim-th sample of the hardware's. At most 1 ms a point (100 ms/div). |
   | `tb584 <sample ns> <samples> exact [<post> [<inputs>]]` | that sample period itself (an error if the LC584 does not have it), a record of that many samples, up to 2,095,808 with 256K MAM424s, starting `post` samples after the trigger (hardware trigger only). `inputs`: 1234 (when left out), or the two or the one to acquire, such as 23 or 2: down to 0.25 ns and twice the record, or 0.125 ns and four times the record |
-  | `level584 …` | the trigger level's scale and centre by channel (docs/12 §11.30); `cal save` keeps them |
+  | `level584 …` | the trigger level's scale, centre and hysteresis by channel (docs/12 §11.30, §11.36); `cal save` keeps them |
   | `ilv584 …` | the trims and delays of the ADCs where several take one input, by interleave set (`struct lc584_ilv`); `cal save` keeps them; from `tools/ilvcal584.py` |
   | `vert <1..4\|all> <V/div> [dc\|ac] [offset div] [full\|200m\|25m]` | the front end from the gain calibration's table (`lc584_vert_set()`) for 1-2-5 values from 2 mV to 5 V: attenuator /1 below 100 mV, /10 below 1 V, else /100; gain stage ×5 at 2 mV, ×2 at 5 mV; the gain DAC's code; the offset DAC's code for 0 V plus the offset in divisions. 32 counts per division. Any other value from 2 mV to 10 V (`0.62`, `620m`, `10`) through VAR (`lc584_vert_var()`, docs/12 §11.20): the path of the 1-2-5 setting at or below it and the gain code from the VAR data (`vvar584`). No GND and no 50 Ω yet (50 Ω needs the overload watch). |
   | `trig584 <1..4> <pos\|neg> <level div>` | the trigger's source, slope and level; `hw on\|off` selects hardware or software |
@@ -204,6 +239,13 @@ docs/12 §11.18):**
     signal from 200 ps/div to 1 µs/div, four inputs. The period is 20, 50, 100 or 250 ps, the finest "Record up to"
     allows for the 10 divisions (`ui_ris_bins()`); with none of them, and on slower time bases, it stays a single shot.
     SINGLE and NORMAL wait until all is there, AUTO shows what there is each second. Sequence switches it off.
+  - **Peak Detect** (`peak`, docs/12 §11.33), Off or On, off at the start: the channels are drawn from the lowest and the
+    highest sample of each screen column instead of every so-many-th sample. A glitch between two points shows, and a
+    signal too fast for the time base is a solid band, not an aliased wave. "Peak Detect" at the foot of the grid says
+    that the frame has it; roll, Sequence (its overview of all segments has extremes of its own), RIS and frames with
+    every sample on the screen do not. Math, cursors and parameters use the samples as before. The manual has a Peak
+    Detect for other models only, where the hardware does it at 2.5 ns; here it is all samples at the record's own rate.
+    It takes 17 to 20 ms a frame with four channels. Works on the scope since 2026-12-28.
   - The external clock shows in the menu and answers "not available yet".
 - **Controls** (names from `panel/fp_map.c`):
 
@@ -317,7 +359,7 @@ scope stop
    (NORMAL and SINGLE roll as AUTO). A roll that stops on a trigger (the operator's manual's NORMAL roll) needs
    the hardware trigger.
 3. Persistence, AUTO SETUP (VAR: docs/12 §11.20). (On the AI-64 screen: zoom and math docs/22, cursors and parameters
-   docs/24.)
+   docs/24, persistence docs/25.)
 4. **Faster than 4 ns per sample** on the 9374 (combined channels, docs/19 §3 item 2).
 5. **The AI-64 screen (§7):** the iPad 3 panel. (The 9304 item is done: `wave_frame()` serves it since c799940.)
 6. **The LC584 on the wave port:** slow time bases through
@@ -391,8 +433,8 @@ DisplayPort for now; the iPad 3 panel later.
   |---|---|---|---|
   | CHANNEL n (CHANNEL n, COUPLING) | trace On/Off, coupling DC/AC 1 MΩ, bandwidth Full/200/25 MHz, FIND OFFSET | offset (key: zero) | V/div |
   | TRIGGER SETUP | type Edge, trigger on 1–4, coupling DC/AC/LFREJ/HFREJ/HF, slope Pos/Neg | level (key: zero) | mode Auto/Norm/Single/Stop |
-  | TIMEBASE SETUP | the manual's TIMEBASE group for the LC584: Sampling, Sample Clock, Channel Use, what is acquired | Sequence | Record up to |
-  | DISPLAY | dot join, trace labels | grid intensity | |
+  | TIMEBASE SETUP | the manual's TIMEBASE group for the LC584: Sampling, Sample Clock, Channel Use, Peak Detect (SELECT SEGMENT with Sequence), what is acquired | Sequence | Record up to |
+  | DISPLAY SETUP | persistence (docs/25 §1), Dot Join, trace labels | For trace (persistence) | grid intensity, or saturate at (persistence) |
   | MATH SETUP, UTILITIES | the traces A–D and the CAL BNC: docs/22 §3; MATH SETUP, DEMODULATION: docs/23 §4 | | |
   | CURSORS/MEASURE | cursors and parameters: docs/24 §1 | | |
 

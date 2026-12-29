@@ -103,6 +103,17 @@ struct ui {
 	bool var_ok;			/* the host sets any V/div (VAR key; the LC584) */
 	uint32_t rec_max;		/* the longest record that can be chosen, with four inputs; 0 (ui_init): the record follows the screen */
 	bool fine;			/* with rec_max: as many points as a frame can have (2000 to 4000 on the screen), to measure on */
+	bool peak;			/* Peak Detect: frames with the extremes between their points, where the adapter has them */
+	int8_t peaks[UI_CHANNELS][2 * WAVE_PEAKS_MAX];	/* the last frame's: hdr.seg pairs with WAVE_ST_PEAK (ui_peaks) */
+	bool hist;			/* frames with the histogram of all samples between two places, where the adapter has it: */
+	double hist_div[2];		/* divisions from the left edge */
+	uint32_t hist_n[UI_CHANNELS][WAVE_HIST_CODES];	/* the last frame's (ui_hist) */
+	uint16_t hist_gate[2];
+	uint8_t cross;			/* with hist: and the level crossings of these channels, for the times */
+	struct wave_cross cross_d[UI_CHANNELS];	/* the last frame's (ui_cross) */
+	uint8_t edges;			/* and the times of the edges of these */
+	struct wave_edges edges_d[UI_CHANNELS];	/* the last frame's (ui_edges) */
+	unsigned burst, burst_ms;	/* up to so many sweeps more in a frame, within this time (wave_req_burst()); 0: one alone */
 	bool comb_ok;			/* Channel Use: two inputs at twice the rate and record, one at four times (the LC584) */
 	uint8_t inputs_set;		/* the inputs the host's time base was last set for */
 	bool delay_ok;			/* DELAY goes on past 0 % into a post-trigger delay (the LC584) */
@@ -192,6 +203,14 @@ void ui_seq_step(struct ui *u, int n);		/* the count: 2 .. 20, then 1-2-5 with s
 void ui_seq_show(struct ui *u, int view);	/* segment, 0 = all; also while stopped */
 /* ns between two points of the frame on the screen: an overview of all segments fills the 10 divisions */
 double ui_point_ns(const struct ui *u);
+/* channel ch's counts by code + 128 in the frame on the screen, over the points *from to *to - 1; NULL: none */
+const uint32_t *ui_hist(const struct ui *u, int ch, int *from, int *to);
+/* and where all samples there cross the middle between base and top; NULL: not in the frame */
+const struct wave_cross *ui_cross(const struct ui *u, int ch);
+/* and how long its edges take there; NULL: not in the frame */
+const struct wave_edges *ui_edges(const struct ui *u, int ch);
+/* the pairs of extremes in the frame on the screen, 0 = none; *group: the points each is over */
+int ui_peaks(const struct ui *u, int *group);
 /* roll (WAVE_REQ_ROLL): at this time/div; the newest point at the right edge, the trace growing from there */
 bool ui_rolling(const struct ui *u);
 /* where a trace lies: the point (fractional, maybe outside) at ui_trig_div() */

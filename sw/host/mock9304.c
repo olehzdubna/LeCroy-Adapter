@@ -509,24 +509,51 @@ static bool mam_decode(struct mock9304 *m, uint32_t r, int width, bool write, ui
 /* MNX427 0x2348_0000: channel in BA15..12, BA0 ignored */
 static bool mnx_decode(struct mock9304 *m, uint32_t r, int width, bool write, uint16_t *data, uint32_t a)
 {
-	unsigned chs = (r >> 12) & 0xf, reg = r & 0xe, ch;
+	unsigned chs = (r >> 12) & 0xf, reg = r & 0x1e, ch;
 
-	if ((r & 0xff0u) != 0 || chs == 0)
+	if ((r & 0xfe0u) != 0 || chs == 0)
 		return false;
-	if (width != 1)
-		violation(m, "16-bit access to an 8-bit port", a);
+	if ((width != 1) != (write ? reg == 8 || reg == 0xa : reg >= 0x1c))
+		violation(m, "MNX427 access of the wrong width", a);
 	if (write) {
-		if ((r & 1) || reg > 6) {
+		if ((r & 1) || (reg > 0xa && reg != 0x14 && reg != 0x16)) {
 			violation(m, "MNX427 register that 9.3.0 never writes", a);
 			return true;
 		}
 		for (ch = 0; ch < 4; ch++) {
 			if (((0x8u >> ch) & chs) == 0)
 				continue;
-			if (reg == 0 && *data == 0x03)
-				memset(m->mnx[ch], 0, sizeof(m->mnx[ch]));	/* reset */
-			else
+			/* 256 clocks of 16 MHz */
+			if (m->mnx_clear_ns[ch] != 0 && m->t_ns - m->mnx_clear_ns[ch] < 16000)
+				violation(m, "MNX427 write while it clears its counters", a);
+			m->mnx_clear_ns[ch] = 0;
+			if (reg == 8 || reg == 0xa) {
+				const unsigned n = m->mnx[ch][6] & 3;
+
+				if (n == 0 || m->mnx[ch][0] != 0x06)
+					violation(m, "MNX427 level without mode 6 or its number", a);
+				else if (reg == 0xa)
+					m->mnx_lv[ch][n - 1][1] = (int8_t)(*data >> 8);
+				else
+					m->mnx_lv[ch][n - 1][m->mnx[ch][6] & 4 ? 2 : 0] = (int8_t)(*data >> 8);
+			} else if (reg == 0x14) {
+				m->mnx_trans[ch] = (uint8_t)*data;
+			} else if (reg == 0x16) {
+				if (m->mnx[ch][4] != 0x0b && m->mnx[ch][4] != 0x03)
+					violation(m, "MNX427 counter address without format 0x0B or 0x03", a);
+				m->mnx_adr[ch] = (uint8_t)*data;
+			} else if (reg == 0 && (*data == 0x03 || (*data & 0x80))) {
+				memset(m->mnx[ch], 0, sizeof(m->mnx[ch]));
+				if (*data == 0x03) {
+					memset(m->mnx_hist[ch], 0, sizeof(m->mnx_hist[ch]));
+					memset(m->mnx_list[ch], 0, sizeof(m->mnx_list[ch]));
+					m->mnx_adr[ch] = m->mnx_zone[ch] = m->mnx_old[ch] = 0;
+					m->mnx_num[ch] = m->mnx_at[ch] = 0;
+					m->mnx_clear_ns[ch] = m->t_ns;
+				}
+			} else {
 				m->mnx[ch][reg] = (uint8_t)*data;
+			}
 			if (reg == 6)
 				m->mnx_any[ch] = false;
 		}
@@ -538,13 +565,93 @@ static bool mnx_decode(struct mock9304 *m, uint32_t r, int width, bool write, ui
 	}
 	for (ch = 0; (0x8u >> ch) != chs; ch++)
 		;
+	if (reg == 0x16) {
+		*data = m->mnx_adr[ch];
+		return true;
+	}
+	if (reg >= 0x1c) {
+		const uint32_t n = m->mnx[ch][4] == 0x03 ? m->mnx_list[ch][m->mnx_adr[ch]] :
+		    m->mnx_hist[ch][(uint8_t)(m->mnx_adr[ch] + 0x80)];
+
+		if (m->mnx[ch][4] != 0x0b && m->mnx[ch][4] != 0x03)
+			violation(m, "MNX427 counter read without format 0x0B or 0x03", a);
+		*data = (uint16_t)(reg == 0x1c ? n >> 16 : n);
+		if (reg == 0x1e)
+			m->mnx_adr[ch]++;
+		return true;
+	}
+	if (m->mnx[ch][0] == 0x06 && (reg == 8 || reg == 0xa))
+		violation(m, "MNX427 extremes read in a search for level crossings", a);
 	if (reg < 8)
 		*data = m->mnx[ch][reg];
 	else if (!m->mnx_any[ch])
 		*data = 0;
 	else
 		*data = (uint8_t)(reg == 8 ? m->mnx_min[ch] : reg == 0xa ? m->mnx_max[ch] : 0);
+	if (reg == 8)
+		m->mnx_new[ch] = true;
 	return true;
+}
+
+/* a sample on its way to the search for level crossings (mnx427.md §5.2); true: the list is full */
+static bool mnx_cross(struct mock9304 *m, unsigned ch, int8_t code)
+{
+	int8_t (*lv)[3] = m->mnx_lv[ch];
+	uint8_t z = 0, *old = &m->mnx_old[ch];
+	unsigned n;
+
+	if (m->mnx_num[ch]++ == 0 && m->lc_mnx_null)
+		m->mnx_list[ch][m->mnx_adr[ch]++] = 0;
+	for (n = 0; n < 3; n++)
+		z += code > lv[n][1];
+	if (z != m->mnx_zone[ch])
+		m->mnx_at[ch] = m->mnx_num[ch];
+	m->mnx_zone[ch] = z;
+	if ((z > *old && code >= lv[*old][0]) || (z < *old && code < lv[*old - 1][2])) {
+		m->mnx_list[ch][m->mnx_adr[ch]++] = (z > *old ? 0x80000000u : 0) | (uint32_t)*old << 29 | (uint32_t)z << 27 |
+		    m->mnx_at[ch];
+		*old = z;
+	}
+	return m->mnx_adr[ch] == 255;
+}
+
+/*
+ * Command 2: the stored record once more through the MNX427s, from the word written last. The last one of a count is left
+ * out. A full list stops it; when it goes on, two words are gone.
+ */
+static void mtc_rescan(struct mock9304 *m, unsigned count)
+{
+	bool full = false;
+	unsigned ch;
+
+	if (m->lc_run)
+		violation(m, "MTC428 scan while the acquisition runs", 0x23490004);
+	for (; count > 1 && !full; count--, m->lc_dram++)
+		for (ch = 0; ch < 4; ch++) {
+			if ((m->mtc[1] & (0x80u >> ch)) == 0)
+				continue;
+			if ((m->mnx[ch][2] & 0x20) == 0)
+				violation(m, "MNX427 gate closed in a scan", 0x23490004);
+			if (m->mnx[ch][0] != 0x06)
+				continue;
+			if (m->mnx_trans[ch] != 3 || m->mnx[ch][4] != 3)
+				violation(m, "MNX427 level crossings without their set-up", 0x23490004);
+			full |= mnx_cross(m, ch, (int8_t)(m->lbuf[ch][m->lc_dram % MOCK_LBUF_WORDS] >> 8));
+		}
+	m->mtc_left = full ? count : 0;
+	m->lc_dram += !full;
+}
+
+/*
+ * The count as it reads after a full list has stopped the MTC428: bit 6 of +4 is set as long as it has not run out. A list that
+ * fills up with the last word leaves a count of 0 with bit 6 (seen on the scope 2026-12-28).
+ */
+static void mtc_show(struct mock9304 *m)
+{
+	const unsigned n = m->mtc_left != 0 ? m->mtc_left - 1 : 0;
+
+	m->mtc[4] = (uint8_t)((m->mtc_left != 0 ? 0x40 : 0) | n >> 8);
+	m->mtc[5] = (uint8_t)n;
 }
 
 /* scan count written: move count samples of every selected channel */
@@ -571,11 +678,14 @@ static void mtc_scan(struct mock9304 *m, unsigned count)
 
 			if (store) {
 				m->lbuf[ch][(m->lc_dram + i) % MOCK_LBUF_WORDS] = (uint16_t)((uint8_t)code << 8);
-				if (!m->mnx_any[ch] || code < m->mnx_min[ch])
+				if (!m->mnx_any[ch] || m->mnx_new[ch] || code < m->mnx_min[ch])
 					m->mnx_min[ch] = code;
-				if (!m->mnx_any[ch] || code > m->mnx_max[ch])
+				if (!m->mnx_any[ch] || m->mnx_new[ch] || code > m->mnx_max[ch])
 					m->mnx_max[ch] = code;
 				m->mnx_any[ch] = true;
+				m->mnx_new[ch] = false;
+				if (m->mnx[ch][0] == 0x0c && m->mnx[ch][2] == 0x73)
+					m->mnx_hist[ch][(uint8_t)(code + 128)]++;
 			}
 			if (++m->lc_sub[ch] == 64) {
 				m->lc_sub[ch] = 0;
@@ -626,13 +736,15 @@ static void nco_off(struct mock9304 *m)
 static bool lc584_access(struct mock9304 *m, uint32_t a, int width, bool write, uint16_t *data)
 {
 	uint32_t r = 0x20000000u | (a & 0x03ffffffu);
-	unsigned reg;
+	unsigned reg, chs;
 	uint16_t *w;
 
 	if ((m->ctrl & CTRL_PP1) == 0)
 		return false;
 	if (m->ctrl & CTRL_PP2) {
-		if (r >= 0x22000000u || width != 2)
+		if (r >= 0x22000000u || width != 2 || m->mtc_left != 0)
+			return false;
+		if (!write && m->lc_fail != 0 && --m->lc_fail == 0)
 			return false;
 		w = &m->lbuf[(r >> 23) & 3][((r & 0x7fffffu) >> 1) % MOCK_LBUF_WORDS];
 		if (write) {
@@ -645,8 +757,15 @@ static bool lc584_access(struct mock9304 *m, uint32_t a, int width, bool write, 
 		}
 		return true;
 	}
-	if (r >= 0x23000000u && r < 0x23200000u)
+	if (r >= 0x23000000u && r < 0x23200000u) {
+		if (!write && m->mtc[0] == 0x20) {		/* as seen on the scope after a search that failed */
+			*data = width == 1 ? 0xff : 0xffff;
+			return true;
+		}
 		return mam_decode(m, r, width, write, data, a);
+	}
+	if ((r & ~0xffffu) == 0x23480000u && !write && m->lc_fail != 0 && --m->lc_fail == 0)
+		return false;
 	if ((r & ~0xffffu) == 0x23480000u)
 		return mnx_decode(m, r, width, write, data, a);
 	reg = r & 0x3f;
@@ -655,6 +774,18 @@ static bool lc584_access(struct mock9304 *m, uint32_t a, int width, bool write, 
 		if (reg > 0xf)
 			return false;
 		if (!write) {
+			/* it stands as long as an address is at the end of a list, whatever the mode is now */
+			for (chs = 0; chs < 4; chs++)
+				if (m->mnx_adr[chs] == 255 && m->mtc_lag != 0)
+					m->mtc_lag++;
+			if (reg == 4 && m->mtc_lag != 0 && --m->mtc_lag == 0) {
+				const unsigned lost = m->mtc_left < 3 ? m->mtc_left - 1 : 2;
+
+				m->lc_dram += lost;
+				mtc_rescan(m, m->mtc_left - lost);
+				mtc_show(m);
+				m->mtc_busy = 2;
+			}
 			if (reg == 4 && m->mtc_busy != 0) {
 				m->mtc_busy--;
 				*data = 0x80;
@@ -669,10 +800,20 @@ static bool lc584_access(struct mock9304 *m, uint32_t a, int width, bool write, 
 		if (reg == 0 && *data == 0x10)
 			mtc_command(m);
 		if (reg == 5) {
-			mtc_scan(m, (m->mtc[4] & 0x3fu) << 8 | m->mtc[5]);
-			m->mtc[4] = m->mtc[5] = 0;
+			const unsigned count = (m->mtc[4] & 0x3fu) << 8 | m->mtc[5];
+
+			if (m->mtc_left != 0)
+				violation(m, "MTC428 scan count while a stopped one waits", a);
+			if (m->mtc[0] == 0x20)
+				mtc_rescan(m, count);
+			else
+				mtc_scan(m, count);
+		} else if (reg == 0) {
+			m->mtc_lag = *data == 0x20 && m->mtc_left != 0 ? 5 : 0;
 		}
-		if (reg == 0 || reg == 5)
+		if (reg == 5 || reg == 0)
+			mtc_show(m);
+		if ((reg == 0 && m->mtc_left == 0) || reg == 5)
 			m->mtc_busy = 2;
 		break;
 	case 0x23440000u:						/* MCG426 */

@@ -20,6 +20,7 @@ struct wm_state {
 	uint32_t acc_n;			/* the source's points and spacing the accumulation belongs to */
 	double acc_dx;
 	bool acc_freq;
+	bool skip, first;		/* this frame: not to be taken in; it was the first */
 	struct fft_plan *plan;
 	struct fft_cpx *fin, *fout;
 	float *win;
@@ -268,6 +269,13 @@ static void acc_check(struct wm_state *st, const struct wm_wave *s)
 		st->acc_dx = s->dx;
 		st->acc_freq = s->freq;
 	}
+	st->first = st->count == 0;
+}
+
+/* does it take this frame in? max: how many it does */
+static bool acc_takes(const struct wm_state *st, uint32_t max)
+{
+	return st->first || (!st->skip && st->count < (max != 0 ? max : 1));
 }
 
 /* --- the functions --- */
@@ -326,14 +334,15 @@ static void f_average(struct wm_wave *o, const struct wm_def *d, struct wm_state
 	acc_check(st, s);
 	start(o, s, s->n);
 	if (d->avg == WM_AVG_CONTINUOUS) {
-		for (i = 0; i < s->n; i++)
-			st->acc[i] = st->count == 0 ? s->y[i] : (w * st->acc[i] + s->y[i]) / (w + 1);
-		if (st->count < UINT32_MAX)
+		if (acc_takes(st, UINT32_MAX)) {
+			for (i = 0; i < s->n; i++)
+				st->acc[i] = st->count == 0 ? s->y[i] : (w * st->acc[i] + s->y[i]) / (w + 1);
 			st->count++;
+		}
 		for (i = 0; i < s->n; i++)
 			o->y[i] = (float)st->acc[i];
 	} else {
-		if (st->count < (d->sweeps != 0 ? d->sweeps : 1)) {	/* a summed average stops at its count */
+		if (acc_takes(st, d->sweeps)) {		/* a summed average stops at its count */
 			for (i = 0; i < s->n; i++)
 				st->acc[i] = (st->count == 0 ? 0 : st->acc[i]) + s->y[i];
 			st->count++;
@@ -425,7 +434,7 @@ static void f_extrema(struct wm_wave *o, const struct wm_def *d, struct wm_state
 		memcpy(st->roof, s->y, sizeof(float) * s->n);
 		memcpy(st->floor, s->y, sizeof(float) * s->n);
 		st->count = 1;
-	} else if (st->count < (d->sweeps != 0 ? d->sweeps : 1)) {
+	} else if (acc_takes(st, d->sweeps)) {
 		for (i = 0; i < s->n; i++) {
 			if (s->y[i] > st->roof[i])
 				st->roof[i] = s->y[i];
@@ -591,7 +600,7 @@ static void f_fftavg(struct wm_wave *o, const struct wm_def *d, struct wm_state 
 		return;
 	}
 	acc_check(st, s);
-	if (st->count < (d->sweeps != 0 ? d->sweeps : 1)) {
+	if (acc_takes(st, d->sweeps)) {
 		for (i = 0; i < s->n; i++) {
 			const double p = db ? pow(10, s->y[i] / 10.0) : (double)s->y[i] * s->y[i];
 
@@ -819,11 +828,17 @@ void wm_eval(struct wm_engine *e, const struct wm_wave ch[WM_CHANNELS])
 {
 	int k;
 
-	for (k = 0; k < WM_TRACES; k++)
+	for (k = 0; k < WM_TRACES; k++) {
 		e->st[k]->mark = 0;
+		e->st[k]->skip = e->skip;
+		e->st[k]->first = false;
+	}
 	for (k = 0; k < WM_TRACES; k++)
 		if (e->show[k])
 			compute(e, ch, k);
+	for (k = 0; k < WM_TRACES; k++)
+		if (e->skip && e->st[k]->first)
+			e->st[k]->count = 0;
 }
 
 /* the modified Bessel function I0, for the Kaiser window */
@@ -841,20 +856,17 @@ static double bessel_i0(double x)
 
 #define INTERP_HALF	8
 #define INTERP_BETA	5.0
+#define INTERP_PART	64u
 
-void wm_interp(const int8_t *s, uint32_t n, uint32_t from, uint32_t to, unsigned up, float *out)
+/* for the points at p / up after a sample i: the taps on the samples i - HALF + 1 .. i + HALF */
+static void interp_taps(unsigned up, float h[][2 * INTERP_HALF])
 {
 	const double pi = 3.14159265358979323846;
-	float h[2 * INTERP_HALF];
 	double sum, w[2 * INTERP_HALF];
 	unsigned p;
-	uint32_t i;
 	int j;
 
-	if (n == 0 || to >= n || from > to || up < 1 || up > WM_INTERP_MAX)
-		return;
 	for (p = 0; p < up; p++) {
-		/* taps at samples i - HALF + 1 .. i + HALF, x from the point at i + p / up */
 		for (sum = 0, j = 0; j < 2 * INTERP_HALF; j++) {
 			const double x = j - (INTERP_HALF - 1) - (double)p / up, r = x / INTERP_HALF;
 
@@ -863,16 +875,40 @@ void wm_interp(const int8_t *s, uint32_t n, uint32_t from, uint32_t to, unsigned
 			sum += w[j];
 		}
 		for (j = 0; j < 2 * INTERP_HALF; j++)
-			h[j] = (float)(w[j] / sum);
-		for (i = from; i < to || (i == to && p == 0); i++) {
-			float v = 0;
+			h[p][j] = (float)(w[j] / sum);
+	}
+}
 
-			for (j = 0; j < 2 * INTERP_HALF; j++) {
-				const int64_t k = (int64_t)i + j - (INTERP_HALF - 1);
+void wm_interp(const int8_t *s, uint32_t n, uint32_t from, uint32_t to, unsigned up, float *out)
+{
+	static _Thread_local struct { unsigned up; float h[WM_INTERP_MAX][2 * INTERP_HALF]; } taps;
+	float in[INTERP_PART + 2 * INTERP_HALF], v[INTERP_PART];
+	uint32_t i, m, q;
+	unsigned p;
+	int j;
 
-				v += h[j] * s[k < 0 ? 0 : k >= (int64_t)n ? n - 1 : (uint32_t)k];
-			}
-			out[(size_t)(i - from) * up + p] = v;
+	if (n == 0 || to >= n || from > to || up < 1 || up > WM_INTERP_MAX)
+		return;
+	if (taps.up != up) {			/* kept: many sweeps come with the same factor */
+		interp_taps(up, taps.h);
+		taps.up = up;
+	}
+	/* the last point is a sample; before it, some samples at a time: a tap for all of them, then the next one */
+	for (i = from; i < to; i += m, out += (size_t)m * up) {
+		m = to - i < INTERP_PART ? to - i : INTERP_PART;
+		for (q = 0; q < m + 2 * INTERP_HALF; q++) {
+			const int64_t k = (int64_t)i + q - (INTERP_HALF - 1);
+
+			in[q] = s[k < 0 ? 0 : k >= (int64_t)n ? n - 1 : (uint32_t)k];
+		}
+		for (p = 0; p < up; p++) {
+			memset(v, 0, sizeof(v));
+			for (j = 0; j < 2 * INTERP_HALF; j++)
+				for (q = 0; q < m; q++)
+					v[q] += taps.h[p][j] * in[q + j];
+			for (q = 0; q < m; q++)
+				out[(size_t)q * up + p] = v[q];
 		}
 	}
+	*out = s[to];
 }

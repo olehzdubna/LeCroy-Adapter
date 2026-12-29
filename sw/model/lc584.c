@@ -366,6 +366,8 @@ int lc584_cal(struct bus *bus, struct lc584_regs *r, uint32_t hz, m93xx_delay_fn
 	return 0;
 }
 
+static int mtc_drain(struct bus *bus);
+
 int lc584_init(struct bus *bus, struct model_info *mi, struct lc584_regs *r, m93xx_delay_fn delay, void *darg,
     model_log_fn log, void *arg)
 {
@@ -412,6 +414,10 @@ int lc584_init(struct bus *bus, struct model_info *mi, struct lc584_regs *r, m93
 
 	LOG("2. MTC428 reset\n");
 	failed += WR_SEQ(bus, mtc) != 0;
+	if ((rv = mtc_drain(bus)) != 0) {
+		LOG("   a scan count does not end (%d)\n", rv);
+		failed++;
+	}
 
 	LOG("3. buffer memory\n");
 	for (ch = 0; ch < 4; ch++) {
@@ -849,25 +855,41 @@ int lc584_seq_next(struct bus *bus, struct lc584_regs *r, unsigned k, unsigned c
 	return rv;
 }
 
-static bool level_ok(float scale, float centre)
+static bool level_ok(const struct lc584_level *l)
 {
-	return scale >= 0.8f && scale <= 1.25f && centre >= -1 && centre <= 1;	/* false for a NaN too */
+	return l->scale >= 0.8f && l->scale <= 1.25f && l->centre >= -1 && l->centre <= 1 &&	/* false for a NaN too */
+	    l->hyst >= 0 && l->hyst <= 1;
 }
 
-int lc584_level_set(struct lc584_regs *r, int src, float scale, float centre)
+/* the front end's own values, NULL without good ones */
+static const struct lc584_level *level_of(const struct lc584_regs *r, int src)
 {
-	if (src < 0 || src > 3 || !level_ok(scale, centre))
+	return src >= 0 && src <= 3 && level_ok(&r->level[src]) ? &r->level[src] : NULL;
+}
+
+int lc584_level_set(struct lc584_regs *r, int src, float scale, float centre, float hyst)
+{
+	const struct lc584_level l = { scale, centre, hyst };
+
+	if (src < 0 || src > 3 || !level_ok(&l))
 		return -EINVAL;
-	r->level[src] = (struct lc584_level){ scale, centre };
+	r->level[src] = l;
 	return 0;
+}
+
+float lc584_level_hyst(const struct lc584_regs *r, int src)
+{
+	const struct lc584_level *l = level_of(r, src);
+
+	return l != NULL ? l->hyst : LC584_HYST_DIV;
 }
 
 uint16_t lc584_second_code(const struct lc584_regs *r, int src, float level_div)
 {
-	const bool ok = src >= 0 && src <= 3 && level_ok(r->level[src].scale, r->level[src].centre);
+	const struct lc584_level *l = level_of(r, src);
 
 	/* lc584_trig_code() takes the trigger comparator's centre off */
-	return lc584_trig_code(r, src, level_div + (ok ? r->level[src].centre : 0));
+	return lc584_trig_code(r, src, level_div + (l != NULL ? l->centre : 0));
 }
 
 uint16_t lc584_two_levels(struct lc584_regs *r, int src, bool falling, float lower_div, float upper_div)
@@ -876,13 +898,15 @@ uint16_t lc584_two_levels(struct lc584_regs *r, int src, bool falling, float low
 	const bool upper = r->smart.type == LSM_SLEW ? !falling : r->smart.type == LSM_RUNT && falling;
 
 	r->second = lc584_second_code(r, src, upper ? lower_div : upper_div);
+	if (r->smart.type == LSM_EDGE)
+		lower_div += falling ? lc584_level_hyst(r, src) : -lc584_level_hyst(r, src);
 	return lc584_trig_code(r, src, upper ? upper_div : lower_div);
 }
 
 uint16_t lc584_trig_code(const struct lc584_regs *r, int src, float level_div)
 {
-	const struct lc584_level *l = src >= 0 && src <= 3 ? &r->level[src] : NULL;
-	const float set = l != NULL && level_ok(l->scale, l->centre) ? (level_div - l->centre) / l->scale : level_div;
+	const struct lc584_level *l = level_of(r, src);
+	const float set = l != NULL ? (level_div - l->centre) / l->scale : level_div;
 	const float code = LC584_TRIG_CODE_ZERO + LC584_TRIG_CODE_DIV * set;
 
 	/* 0x3fff is the code of a comparator that is not used */
@@ -1339,6 +1363,24 @@ static int mtc_mode(struct bus *bus, uint8_t mode)
 	return mtc_idle(bus);
 }
 
+/*
+ * The samples still to go of the count, at least 1 until it has run out: a list that fills up with the last of them leaves
+ * a count of 0 with bit 6 set, and the buffer memory still answers with BERR. *busy false with some left: it stands, or has not
+ * gone on yet.
+ */
+static int mtc_left(struct bus *bus, uint32_t *left, bool *busy)
+{
+	uint8_t v[2];
+
+	if (bus_read8(bus, LC584_MTC428 + MTC428_SCAN, &v[0]) != 0 || bus_read8(bus, LC584_MTC428 + MTC428_SCAN + 1, &v[1]) != 0)
+		return -EIO;
+	*left = (v[0] & 0x3fu) << 8 | v[1];
+	if (*left == 0 && (v[0] & MTC428_SCAN_ON))
+		*left = 1;
+	*busy = v[0] & 0x80;
+	return 0;
+}
+
 /* ps from the trigger to the block clock that took it in */
 static int64_t to_block(const struct lc584_acq_info *ai)
 {
@@ -1462,22 +1504,245 @@ bool lc584_acq_complete(const struct lc584_regs *r, uint8_t st, bool itmb, uint6
 	return (ns - *end_ns) * 1000u > 2 * block;
 }
 
-int lc584_acq_transfer(struct bus *bus, struct lc584_regs *r, struct lc584_acq_info *ai)
+uint32_t lc584_dig_at(const struct lc584_regs *r, uint32_t s)
 {
-	const uint32_t a = LC584_MAM_ALL(0), b = LC584_MAM_ALL(1);
-	const struct wr mnx[] = {
-		{ LC584_MTC428 + MTC428_MODE, 1, 0x00 },
+	return s / comb_of(r) < r->n ? s / comb_of(r) : r->n;
+}
+
+/* the lowest and highest codes of the four records */
+struct ext {
+	int8_t lo[4], hi[4];
+};
+
+static void ext_none(struct ext *e)
+{
+	memset(e->lo, INT8_MAX, sizeof(e->lo));
+	memset(e->hi, INT8_MIN, sizeof(e->hi));
+}
+
+/* the extremes of the records in the mask recs since they were read last, into each of to[] that is not NULL */
+static int mnx_extremes(struct bus *bus, unsigned recs, struct ext *const to[3])
+{
+	unsigned ch, i;
+	uint8_t lo, hi;
+
+	for (ch = 0; ch < 4; ch++) {
+		if (!(recs & (1u << ch)))
+			continue;
+		/* the minimum first: its read ends the search, the maximum is still there */
+		if (bus_read8(bus, LC584_MNX(ch) + MNX_MIN, &lo) != 0 || bus_read8(bus, LC584_MNX(ch) + MNX_MAX, &hi) != 0)
+			return -EIO;
+		for (i = 0; i < 3; i++) {
+			if (to[i] == NULL)
+				continue;
+			to[i]->lo[ch] = (int8_t)lo < to[i]->lo[ch] ? (int8_t)lo : to[i]->lo[ch];
+			to[i]->hi[ch] = (int8_t)hi > to[i]->hi[ch] ? (int8_t)hi : to[i]->hi[ch];
+		}
+	}
+	return 0;
+}
+
+/* the MNX427s pass the samples on and look for their extremes; Mode bit 7 clears the other registers */
+static int mnx_plain(struct bus *bus)
+{
+	static const struct wr set[] = {
 		{ LC584_MNX_ALL + MNX_MODE, 1, 0x80 }, { LC584_MNX_ALL + MNX_MODE, 1, 0x08 },
 		{ LC584_MNX_ALL + MNX_COMPUTE, 1, 0x61 },
 		{ LC584_MNX_ALL + MNX_MNMX, 1, 0x01 },
 	};
-	uint32_t back, q, left, k;
-	uint16_t w;
-	unsigned ch;
+
+	return WR_SEQ(bus, set) == 0 ? 0 : -EIO;
+}
+
+/* clear their memories: the counters and the lists of level crossings (mnx427.md §4.1) */
+static int mnx_clear(struct bus *bus)
+{
+	const uint64_t t0 = bus->port->now_ns(bus->port->ctx);
 	uint8_t v;
+
+	if (bus_write8(bus, LC584_MNX_ALL + MNX_MODE, 0x03) != 0)
+		return -EIO;
+	do {
+		if (bus_read8(bus, LC584_MTC428 + MTC428_SCAN, &v) != 0)
+			return -EIO;
+	} while (bus->port->now_ns(bus->port->ctx) - t0 < MNX_CLEAR_NS);
+	return 0;
+}
+
+/*
+ * A full list has stopped the MTC428 (mnx427.md §5.2), and until the rest of its count has gone by, the buffer memory answers
+ * the CPU with BERR: every later transfer would fail. It goes on when no list is full, which is an address at 255 and not a
+ * mode: so they are cleared, and the MNX427s let the rest pass. The busy bit does not tell the end, it comes late after the
+ * command. No reset of the MTC428 here: the MAMs do not count after it until lc584_init() has set them up.
+ */
+static int mtc_drain(struct bus *bus)
+{
+	const uint64_t t0 = bus->port->now_ns(bus->port->ctx);
+	uint32_t left;
+	bool busy;
+	int rv;
+
+	if ((rv = mtc_left(bus, &left, &busy)) != 0 || (left == 0 && !busy))
+		return rv;
+	if ((rv = mnx_clear(bus)) != 0 || (rv = mnx_plain(bus)) != 0 || (rv = mtc_mode(bus, 0x20)) != 0)
+		return rv;
+	while ((rv = mtc_left(bus, &left, &busy)) == 0 && (left != 0 || busy))
+		if (bus->port->now_ns(bus->port->ctx) - t0 > MTC_POLL_US * 1000ull) {
+			rv = -ETIMEDOUT;
+			break;
+		}
+	/* the command goes in any case: under it the CPU does not get at the MAMs */
+	return mtc_mode(bus, 0x00) != 0 && rv == 0 ? -EIO : rv;
+}
+
+/* as mnx_plain(), and they count each code from 0 (mnx427.md §4.2) */
+static int mnx_count(struct bus *bus)
+{
+	static const struct wr set[] = {
+		{ LC584_MNX_ALL + MNX_MODE, 1, 0x80 }, { LC584_MNX_ALL + MNX_MODE, 1, 0x0c },
+		{ LC584_MNX_ALL + MNX_COMPUTE, 1, 0x73 },
+		{ LC584_MNX_ALL + MNX_MNMX, 1, 0x01 },
+	};
+
+	return mnx_clear(bus) != 0 || WR_SEQ(bus, set) != 0 ? -EIO : 0;
+}
+
+/* a record's counters for the codes lo to hi, added to n[code + 128] */
+static int mnx_counts(struct bus *bus, unsigned ch, int lo, int hi, uint32_t *n)
+{
+	uint16_t h, l;
+	int c;
+
+	if (bus_write8(bus, LC584_MNX(ch) + MNX_FORMAT, 0x0b) != 0 ||
+	    bus_write8(bus, LC584_MNX(ch) + MNX_MEM_ADR, (uint8_t)lo) != 0)
+		return -EIO;
+	for (c = lo; c <= hi; c++) {
+		if (bus_read16(bus, LC584_MNX(ch) + MNX_MEM, &h) != 0 || bus_read16(bus, LC584_MNX(ch) + MNX_MEM + 2, &l) != 0)
+			return -EIO;
+		n[c + 128] += (uint32_t)h << 16 | l;
+	}
+	/* not at 255, where a list of level crossings is full and stops the MTC428 */
+	return bus_write8(bus, LC584_MNX(ch) + MNX_MEM_ADR, 0) != 0 ? -EIO : 0;
+}
+
+/* count samples into the buffer memory */
+static int mtc_store(struct bus *bus, uint32_t count)
+{
+	uint32_t k;
+	int rv = 0;
+
+	for (; rv == 0 && count != 0; count -= k) {
+		k = count < MTC428_SCAN_MAX ? count : MTC428_SCAN_MAX;
+		rv = mtc_scan(bus, k);
+	}
+	return rv;
+}
+
+/* which records the acquired ones of `inputs` have, input by input */
+struct in_recs {
+	unsigned n, all;		/* inputs, the mask of their records */
+	struct { uint8_t rec[4]; unsigned c; } in[4];
+};
+
+static void find_recs(const struct lc584_regs *r, uint8_t inputs, struct in_recs *q)
+{
+	unsigned k, i;
+
+	q->n = q->all = 0;
+	for (k = 0; k < 4; k++) {
+		if (!(inputs & (1u << k)) || (q->in[q->n].c = lc584_in_recs(r, (int)k, q->in[q->n].rec)) == 0)
+			continue;
+		for (i = 0; i < q->in[q->n].c; i++)
+			q->all |= 1u << q->in[q->n].rec[i];
+		q->n++;
+	}
+}
+
+/*
+ * The record into the buffer memory, in scan counts that end with each column of p and at both ends of h's part. There
+ * the MTC428 stands still, and the MNX427s are read and set up for what follows.
+ */
+static int store_find(struct bus *bus, const struct lc584_regs *r, struct lc584_acq_info *ai, const struct lc584_peaks *p,
+    const struct lc584_hist *h)
+{
+	const uint32_t h0 = h != NULL ? lc584_dig_at(r, h->first) : r->n, h1 = h != NULL ? lc584_dig_at(r, h->first + h->n) : r->n;
+	const unsigned count = p != NULL ? p->count : 0;
+	struct in_recs pr = { 0 }, hr = { 0 };
+	struct ext all, col, part;
+	uint32_t at, end;
+	unsigned j = 0, k, i;
+	int rv = 0;
+
+	if (p != NULL)
+		find_recs(r, p->inputs, &pr);
+	if (h != NULL) {
+		find_recs(r, h->inputs, &hr);
+		memset(h->out, 0, hr.n * 256 * sizeof(h->out[0]));
+	}
+	ext_none(&all);
+	ext_none(&col);
+	ext_none(&part);
+	for (at = 0; rv == 0 && at < r->n; at = end) {
+		const bool counting = at >= h0 && at < h1;
+		uint32_t column = r->n + 1;
+
+		if (counting && at == h0)
+			rv = mnx_count(bus);
+		end = counting ? h1 : at < h0 ? h0 : r->n;
+		if (j < count) {
+			column = lc584_dig_at(r, (j + 1) * p->width);
+			end = column < end ? column : end;
+		}
+		if (rv == 0)
+			rv = mtc_store(bus, end - at);
+		/* between columns only those that need it; the set-up at an end of the part forgets them all */
+		if (rv == 0)
+			rv = mnx_extremes(bus, end == h0 || end == h1 || end == r->n ? 0xf : pr.all,
+			    (struct ext *[3]){ &all, &col, counting ? &part : NULL });
+		if (end == column) {
+			for (k = 0; k < pr.n; k++) {
+				int8_t *const out = p->out + 2 * (k * count + j);
+
+				out[0] = INT8_MAX;
+				out[1] = INT8_MIN;
+				for (i = 0; i < pr.in[k].c; i++) {
+					out[0] = col.lo[pr.in[k].rec[i]] < out[0] ? col.lo[pr.in[k].rec[i]] : out[0];
+					out[1] = col.hi[pr.in[k].rec[i]] > out[1] ? col.hi[pr.in[k].rec[i]] : out[1];
+				}
+			}
+			ext_none(&col);
+			j++;
+		}
+		if (counting && end == h1) {
+			for (k = 0; k < hr.n; k++)
+				for (i = 0; rv == 0 && i < hr.in[k].c; i++)
+					rv = mnx_counts(bus, hr.in[k].rec[i], part.lo[hr.in[k].rec[i]], part.hi[hr.in[k].rec[i]],
+					    h->out + 256 * k);
+			if (rv == 0)
+				rv = mnx_plain(bus);
+		}
+	}
+	memcpy(ai->min, all.lo, sizeof(ai->min));
+	memcpy(ai->max, all.hi, sizeof(ai->max));
+	return rv;
+}
+
+int lc584_acq_transfer(struct bus *bus, struct lc584_regs *r, struct lc584_acq_info *ai)
+{
+	return lc584_acq_transfer_find(bus, r, ai, NULL, NULL);
+}
+
+int lc584_acq_transfer_find(struct bus *bus, struct lc584_regs *r, struct lc584_acq_info *ai, const struct lc584_peaks *p,
+    const struct lc584_hist *h)
+{
+	const uint32_t a = LC584_MAM_ALL(0), b = LC584_MAM_ALL(1);
+	uint32_t back, q, k;
+	uint16_t w;
 	int rv, rs;
 
-	if (r->n == 0 || ai->stop >= r->seglen)
+	if (r->n == 0 || ai->stop >= r->seglen ||
+	    (p != NULL && p->count != 0 && (p->width < comb_of(r) || lc584_dig_at(r, (p->count - 1) * p->width) >= r->n)) ||
+	    (h != NULL && lc584_dig_at(r, h->first) >= lc584_dig_at(r, h->first + h->n)))
 		return -EINVAL;
 	/*
 	 * 9.3.0 places the record as for a real trigger: it starts `back` samples before the stop block, and the
@@ -1501,7 +1766,7 @@ int lc584_acq_transfer(struct bus *bus, struct lc584_regs *r, struct lc584_acq_i
 	ai->rs = (uint16_t)rs;
 	ai->skip = (uint16_t)(q * LC584_MAM_BLOCK - back);
 
-	if (WR_SEQ(bus, mnx) != 0)
+	if (bus_write8(bus, LC584_MTC428 + MTC428_MODE, 0x00) != 0 || mnx_plain(bus) != 0)
 		return -EIO;
 	/* the MTC428 stores from the buffer address of the last buffer write: channel A, word 0 */
 	lc584_window(bus, LC584_WIN_BUF);
@@ -1556,20 +1821,10 @@ int lc584_acq_transfer(struct bus *bus, struct lc584_regs *r, struct lc584_acq_i
 		rv = -EIO;
 	if (rv == 0)
 		rv = mtc_mode(bus, 0x30);
-	for (left = r->n; rv == 0 && left != 0; left -= k) {
-		k = left < MTC428_SCAN_MAX ? left : MTC428_SCAN_MAX;
-		rv = mtc_scan(bus, k);
-	}
+	if (rv == 0)
+		rv = store_find(bus, r, ai, p, h);
 	if (rv != 0)
 		return rv;
-	for (ch = 0; ch < 4; ch++) {
-		if (bus_read8(bus, LC584_MNX(ch) + MNX_MIN, &v) != 0)
-			rv = -EIO;
-		ai->min[ch] = (int8_t)v;
-		if (bus_read8(bus, LC584_MNX(ch) + MNX_MAX, &v) != 0)
-			rv = -EIO;
-		ai->max[ch] = (int8_t)v;
-	}
 	if (bus_write8(bus, LC584_MNX_ALL + MNX_MODE, 0x88) != 0)
 		rv = -EIO;
 	return rv;
@@ -1665,6 +1920,267 @@ int lc584_in_read(struct bus *bus, const struct lc584_regs *r, int k, uint32_t f
 				return rv;
 			for (q = 0; q < m; q++)
 				out[j + (i + q) * turns] = part[q];
+		}
+	}
+	return 0;
+}
+
+/* a level as the MNX427 takes it: from `up` on above the band, above `mid` above the level, below `down` below the band */
+struct xlevel {
+	float level;
+	int up, mid, down;
+};
+
+/* the MNX427s of the records in the mask recs list the crossings of their levels from here on, the others look on */
+static int cross_setup(struct bus *bus, unsigned recs, const struct xlevel lv[4])
+{
+	unsigned ch, n;
+	int rv = mtc_mode(bus, 0x00);
+
+	if (rv != 0 || (rv = mnx_clear(bus)) != 0 || (rv = mnx_plain(bus)) != 0)
+		return rv;
+	for (ch = 0; ch < 4; ch++) {
+		const uint32_t a = LC584_MNX(ch);
+
+		if (!(recs & (1u << ch)))
+			continue;
+		if (bus_write8(bus, a + MNX_MODE, 0x06) != 0)
+			return -EIO;
+		/* the first of three levels; no code is above 127, so the others are never crossed */
+		for (n = 1; n <= 3; n++) {
+			const int up = n == 1 ? lv[ch].up : 127, mid = n == 1 ? lv[ch].mid : 127, down = n == 1 ? lv[ch].down : 127;
+
+			if (bus_write8(bus, a + MNX_MNMX, (uint8_t)n) != 0 ||
+			    bus_write16(bus, a + MNX_MIN, (uint16_t)((uint8_t)up << 8)) != 0 ||
+			    bus_write16(bus, a + MNX_MAX, (uint16_t)((uint8_t)mid << 8)) != 0 ||
+			    bus_write8(bus, a + MNX_MNMX, (uint8_t)(n | 4)) != 0 ||
+			    bus_write16(bus, a + MNX_MIN, (uint16_t)((uint8_t)down << 8)) != 0 ||
+			    bus_write16(bus, a + MNX_MAX, (uint16_t)((uint8_t)mid << 8)) != 0)
+				return -EIO;
+		}
+		if (bus_write8(bus, a + MNX_TRANS, 0x03) != 0 || bus_write8(bus, a + MNX_FORMAT, 0x03) != 0 ||
+		    bus_write8(bus, a + MNX_COMPUTE, 0x61) != 0)
+			return -EIO;
+	}
+	return 0;
+}
+
+/*
+ * The words from `at` on to the MNX427s, count of them. A scan starts at the word written last and leaves out the last
+ * one of its count, so each has one more. *full: the list of a record in the mask recs is, and the scan stands before its end.
+ */
+static int cross_scan(struct bus *bus, uint32_t at, uint32_t count, unsigned recs, bool *full, unsigned *ends)
+{
+	const uint64_t t0 = bus->port->now_ns(bus->port->ctx);
+	uint32_t left;
+	uint16_t w;
+	unsigned ch;
+	uint8_t len;
+	bool busy;
+	int rv;
+
+	*full = false;
+
+	if ((rv = mtc_mode(bus, 0x00)) != 0 || (rv = lc584_buf_read(bus, 0, at, &w, 1)) != 0)
+		return rv;
+	lc584_window(bus, LC584_WIN_BUF);
+	rv = bus_write16(bus, LC584_BUF(0) + 2 * at, w);
+	lc584_window(bus, LC584_WIN_REGS);
+	if (rv != 0 || (rv = mtc_mode(bus, 0x20)) != 0 || (rv = mtc_scan(bus, count + 1)) != 0)
+		return rv;
+	while ((rv = mtc_left(bus, &left, &busy)) == 0 && (left != 0 || busy)) {
+		for (ch = 0; ch < 4 && !busy; ch++) {
+			if (!(recs & (1u << ch)))
+				continue;
+			if (bus_read8(bus, LC584_MNX(ch) + MNX_MEM_ADR, &len) != 0)
+				return -EIO;
+			*full |= len == MNX_LIST;
+		}
+		if (*full) {
+			*ends += left == 1;
+			return 0;
+		}
+		if (bus->port->now_ns(bus->port->ctx) - t0 > MTC_POLL_US * 1000ull)
+			return -ETIMEDOUT;
+	}
+	return rv;
+}
+
+/* a channel's list, n entries so far; its address goes back to 0, as at 255 it is full and stops the MTC428 */
+static int cross_list(struct bus *bus, unsigned ch, uint32_t *e, unsigned n)
+{
+	uint16_t h, l;
+
+	if (bus_write8(bus, LC584_MNX(ch) + MNX_MEM_ADR, 0) != 0)
+		return -EIO;
+	for (; n != 0; n--) {
+		if (bus_read16(bus, LC584_MNX(ch) + MNX_MEM, &h) != 0 || bus_read16(bus, LC584_MNX(ch) + MNX_MEM + 2, &l) != 0)
+			return -EIO;
+		*e++ = (uint32_t)h << 16 | l;
+	}
+	return bus_write8(bus, LC584_MNX(ch) + MNX_MEM_ADR, 0) != 0 ? -EIO : 0;
+}
+
+/*
+ * The side on which a record leaves the band first: 1 above, -1 below, 0 not at all. The MNX427 takes the start as below,
+ * so its first crossing upwards is none if it is 1. Mostly the first sample tells; a slow signal gets longer and longer steps.
+ */
+static int cross_side(struct bus *bus, int ch, uint32_t at, uint32_t end, const struct xlevel *lv, int *side)
+{
+	uint32_t step;
+	uint16_t w;
+	unsigned i;
+
+	for (step = 1; at < end; step *= 16)
+		for (i = 0; i < 64 && at < end; i++, at += step) {
+			if (lc584_buf_read(bus, ch, at, &w, 1) != 0)
+				return -EIO;
+			*side = (int8_t)(w >> 8) >= lv->up ? 1 : (int8_t)(w >> 8) < lv->down ? -1 : 0;
+			if (*side != 0)
+				return 0;
+		}
+	*side = 0;
+	return 0;
+}
+
+/*
+ * Where an input crosses its level between sample p - 1 and p of its first digitizer: 1 and the place, 0 if it does not in
+ * this direction, or an error.
+ */
+static int cross_place(struct bus *bus, const uint8_t *rec, unsigned c, uint32_t p, float level, bool up, uint32_t *at)
+{
+	uint16_t w[2];
+	float y[5];
+	unsigned j;
+
+	for (j = 0; j < c; j++) {
+		if (lc584_buf_read(bus, rec[j], p - 1, w, j == 0 ? 2 : 1) != 0)
+			return -EIO;
+		y[j] = (int8_t)(w[0] >> 8);
+		if (j == 0)
+			y[c] = (int8_t)(w[1] >> 8);
+	}
+	for (j = c; j > 0; j--)
+		if ((y[j] >= level) == up && (y[j - 1] >= level) != up) {
+			const float f = (level - y[j - 1]) / (y[j] - y[j - 1]);
+
+			*at = (((p - 1) * c + j - 1) * LC584_CROSS_FRAC + (uint32_t)(f * LC584_CROSS_FRAC + 0.5f)) |
+			    (up ? LC584_CROSS_UP : 0);
+			return 1;
+		}
+	return 0;
+}
+
+int lc584_crossings(struct bus *bus, const struct lc584_regs *r, struct lc584_cross *x)
+{
+	static const struct wr off[] = {
+		{ LC584_MNX_ALL + MNX_TRANS, 1, 0x00 }, { LC584_MNX_ALL + MNX_FORMAT, 1, 0x00 },
+		{ LC584_MNX_ALL + MNX_MODE, 1, 0x88 },
+	};
+	static uint32_t list[4][MNX_LIST];		/* by input */
+	const uint32_t h0 = lc584_dig_at(r, x->first), h1 = lc584_dig_at(r, x->first + x->n);
+	const unsigned want = x->max + 2;		/* the first one or two may be none */
+	struct xlevel lv[4];				/* by record */
+	uint8_t rec[4][4], in[4] = { 0 }, len;
+	unsigned c[4], n[4] = { 0 }, active = 0, all, ch, k, i, most;
+	uint32_t at, count;
+	bool full;
+	int rv = 0, side;
+
+	x->scans = x->again = x->ends = x->odd = 0;
+	memset(x->count, 0, sizeof(x->count));
+	if (h1 < h0 + 2 || x->max == 0 || x->max > LC584_CROSS_MAX)
+		return -EINVAL;
+	for (k = 0; k < 4; k++) {
+		const float half = x->hyst[k] / 2;
+		struct xlevel v = { x->level[k], 0, 0, 0 };
+
+		if (!(x->inputs & (1u << k)) || (c[k] = lc584_in_recs(r, (int)k, rec[k])) == 0 || !(half >= 0) ||
+		    !(v.level > -128 && v.level + half <= 127))
+			continue;			/* never crossed */
+		v.up = (int)ceilf(v.level + half);
+		v.mid = (int)ceilf(v.level) - 1;
+		v.up = v.up > v.mid ? v.up : v.mid + 1;
+		v.down = v.level - half > -128 ? (int)ceilf(v.level - half) : -128;
+		lv[rec[k][0]] = v;
+		in[rec[k][0]] = (uint8_t)k;
+		active |= 1u << rec[k][0];
+	}
+	all = active;
+	while (rv == 0 && active != 0) {
+		if ((rv = cross_setup(bus, active, lv)) != 0)
+			break;
+		for (at = h0, count = 256; rv == 0 && active != 0; ) {
+			count = count < h1 - at ? count : h1 - at;
+			count = count < MTC428_SCAN_MAX ? count : MTC428_SCAN_MAX - 1;
+			if ((rv = cross_scan(bus, at, count, active, &full, &x->ends)) != 0)
+				break;
+			x->scans++;
+			at += count;
+			if (full && (rv = mtc_mode(bus, 0x00)) != 0)
+				break;
+			/* a list that has enough, or is full, or all there is */
+			for (most = ch = 0; rv == 0 && ch < 4; ch++) {
+				if (!(active & (1u << ch)))
+					continue;
+				if (bus_read8(bus, LC584_MNX(ch) + MNX_MEM_ADR, &len) != 0) {
+					rv = -EIO;
+				} else if (len == MNX_LIST || (!full && (len >= want || at >= h1))) {
+					n[ch] = len;
+					rv = cross_list(bus, ch, list[in[ch]], len);
+					active &= ~(1u << ch);
+					/* it need not stop the others */
+					if (rv == 0 && (bus_write8(bus, LC584_MNX(ch) + MNX_MODE, 0x80) != 0 ||
+					    bus_write8(bus, LC584_MNX(ch) + MNX_MODE, 0x08) != 0 ||
+					    bus_write8(bus, LC584_MNX(ch) + MNX_COMPUTE, 0x61) != 0 ||
+					    bus_write8(bus, LC584_MNX(ch) + MNX_MNMX, 0x01) != 0))
+						rv = -EIO;
+				} else if (len > most) {
+					most = len;
+				}
+			}
+			if (rv == 0 && full) {
+				rv = mtc_drain(bus);	/* and the others start again */
+				x->again += active != 0;
+				break;
+			}
+			/* half of what fills the fullest list, as things went so far */
+			count = most == 0 ? 4 * count : (uint32_t)((uint64_t)(at - h0) * (MNX_LIST - most) / (2 * most)) + 16;
+		}
+	}
+	/* whatever has happened, the next transfer finds them as ever */
+	side = mtc_drain(bus);
+	rv = rv != 0 ? rv : side;
+	side = mtc_mode(bus, 0x00);
+	rv = rv != 0 ? rv : side;
+	side = mnx_plain(bus) != 0 || WR_SEQ(bus, off) != 0 ? -EIO : 0;
+	rv = rv != 0 ? rv : side;
+	if (rv != 0)
+		return rv;
+	for (ch = 0; ch < 4; ch++) {
+		if (!(all & (1u << ch)))
+			continue;
+		k = in[ch];
+		if ((rv = cross_side(bus, (int)ch, h0, h1, &lv[ch], &side)) != 0)
+			return rv;
+		for (i = 0; i < n[ch] && x->count[k] < x->max; i++) {
+			const uint32_t e = list[k][i], s = e & 0x03ffffffu;
+			const bool up = e >> 31;
+
+			if (s == 0 || ((e >> 29) & 3) == ((e >> 27) & 3))
+				continue;		/* an empty one that can come first */
+			if (side > 0) {
+				side = 0;		/* the start, not a crossing */
+				continue;
+			}
+			/* s counts from 1; sample 1 is the first of the part, and nothing is known before it */
+			rv = s == 1 ? 0 : cross_place(bus, rec[k], c[k], h0 + s - 1, lv[ch].level, up, &x->at[k][x->count[k]]);
+			if (rv < 0)
+				return rv;
+			if (rv == 0)
+				x->odd++;
+			else
+				x->count[k]++;
 		}
 	}
 	return 0;
@@ -1923,14 +2439,18 @@ int lc584_cal_pack(const struct lc584_regs *r, uint8_t *buf, unsigned len)
 
 int lc584_cal_unpack(struct lc584_regs *r, const uint8_t *buf, unsigned len)
 {
-	/* version 1 the table alone (the ADC trims stay mid-scale), 2 and the trims, 3 VAR, 4 the interleave, 5 the levels */
+	/*
+	 * version 1 the table alone (the ADC trims stay mid-scale), 2 and the trims, 3 VAR, 4 the interleave, 5 the levels
+	 * (scale and centre), 6 with the hysteresis
+	 */
 	const unsigned ver = len >= 5 ? buf[4] : 0;
 	unsigned n = CAL_HEAD + sizeof(r->vcal) + (ver >= 2 ? sizeof(r->trim) : 0) + (ver >= 3 ? sizeof(r->var) : 0);
-	const unsigned at = n;
+	const unsigned at = n, level = ver >= 6 ? sizeof(r->level[0]) : ver == 5 ? 2 * sizeof(float) : 0;
+	unsigned k;
 	uint32_t s;
 
 	n += ver >= 4 ? sizeof(r->ilv) + sizeof(r->ref_gain) + sizeof(r->ref_offset) : 0;
-	n += ver >= 5 ? sizeof(r->level) : 0;
+	n += 4 * level;
 	if (ver < 1 || ver > LC584_CAL_VERSION || len != n + 4 || memcmp(buf, "L584", 4) != 0 ||
 	    (unsigned)(buf[6] << 8 | buf[7]) != n - CAL_HEAD)
 		return -EINVAL;
@@ -1953,10 +2473,11 @@ int lc584_cal_unpack(struct lc584_regs *r, const uint8_t *buf, unsigned len)
 	} else {
 		lc584_ilv_default(r);
 	}
-	if (ver >= 5)
-		memcpy(r->level, buf + n - sizeof(r->level), sizeof(r->level));
-	else
-		memset(r->level, 0, sizeof(r->level));
+	memset(r->level, 0, sizeof(r->level));
+	for (k = 0; k < 4; k++) {
+		r->level[k].hyst = LC584_HYST_DIV;
+		memcpy(&r->level[k], buf + n - (4 - k) * level, level);
+	}
 	r->trims_known = false;
 	return 0;
 }

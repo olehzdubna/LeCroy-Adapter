@@ -23,6 +23,7 @@ extern "C" {
 #include "wave_sim.h"
 #include "wmath.h"
 #include "wmeas.h"
+#include "wpers.h"
 }
 
 #define LC_SLOTS	7	// the MENU 1..7 keys beside the screen
@@ -65,6 +66,7 @@ struct CalBnc {
 };
 
 #define MEAS_LINES	5	// parameters on the screen
+#define MEAS_NODEC	99	// how far their digits go is not known (measText)
 
 // CURSORS/MEASURE (docs/24). Places on the screen in divisions: x from the left edge, y from the centre.
 struct MeasSetup {
@@ -82,6 +84,22 @@ struct MeasSetup {
 	struct wp_def custom[MEAS_LINES] = {};
 	int line = 0, cat = 0;		// CHANGE PARAM: the line and the category
 	bool toSrc = false;		// and which source of two the knob sets
+};
+
+// Persistence (docs/25), as the original firmware starts
+struct PersistSetup {
+	bool on = false, last = true, top2 = false, graded = false;
+	int time = 6;			// index of kPersistS: infinite
+	int sel = 0;			// "For trace": a source, WM_SOURCES = all
+	double sat[WM_SOURCES] = { 50, 50, 50, 50, 50, 50, 50, 50 };	// "saturate at", %
+	double satWas = 50;		// before it was set to zero
+};
+
+// Where the points of the frame's channels lie, in divisions from the grid's left edge
+struct ChannelGrid {
+	double x0 = 0, step = 0;	// the first one, and from one to the next
+	unsigned up = 1;		// above 1: sin(x)/x with this many points a step,
+	int i0 = 0, i1 = 0;		// from point i0 to i1: the grid and one either side
 };
 
 class Scope : public QObject {
@@ -120,6 +138,7 @@ public:
 		int src;
 		struct wp_value val;
 		struct wp_stat stat;
+		int dec;		// the last digit worth showing is that of 10^dec (measText); MEAS_NODEC: four digits
 	};
 	std::vector<MeasLine> measLines() const;	// empty: Parameters is off
 	unsigned measSweeps() const { return mSweeps; }
@@ -130,6 +149,15 @@ public:
 	double sourceY(int src, double x, bool *onPoint) const;
 	double sourceUnits(int src, double ydiv) const;
 	bool interpolated() const;	// the channels are drawn with sin(x)/x
+	ChannelGrid channelGrid() const;
+
+	// persistence (persist.cpp)
+	const PersistSetup &persistSetup() const { return ps; }
+	bool persisted(int src) const;		// the source is shown through its map
+	bool lastTrace() const { return ps.last || pSweeps == 0; }	// and its last sweep as a line, too
+	unsigned persistSweeps() const { return ui_rolling(u) ? 0 : pSweeps; }
+	uint32_t persistStamp() const { return pStamp; }	// another one: draw the maps again
+	bool persistShade(int src, uint8_t *shade) const;	// pm_shade(); false: nothing to show
 
 	// UTILITIES, POWER OFF (docs/20 §7): a countdown that any key ends, then the adapter is told to switch the
 	// supply off after the host, then the host shuts down with this command ("": no host to shut down, a desktop)
@@ -162,7 +190,7 @@ signals:
 
 private:
 	enum Group { G_NONE, G_CHANNEL, G_TRIGGER, G_TIMEBASE, G_DISPLAY, G_MATH, G_REDEFINE, G_UTIL, G_CALBNC, G_DEMOD, G_SEGMENT, G_SPECIAL,
-		G_MEAS, G_MEASCHG, G_MEASSET };
+		G_MEAS, G_MEASCHG, G_MEASSET, G_PERSIST };
 	void tick();
 	void notice(const QString &s);
 	void powerOffTick();
@@ -176,7 +204,8 @@ private:
 	void adapterUp(bool up, const QString &why);
 	void adapterFrame(const QByteArray &f);
 	void requestNext();
-	void deliverFrame(const struct wave_hdr *h, const int8_t *d, bool demod);
+	struct FrameAsk;
+	void deliverFrame(const struct wave_hdr *h, const int8_t *d, bool demod, const FrameAsk &ask);
 	void adapterDone(const QString &line, int rc, const QString &output);
 	void takeCoreNotice();
 	void channelMenus(LcGroup &g);
@@ -201,6 +230,10 @@ private:
 	int measTrace() const;
 	struct wp_def measDef(int line) const;
 	unsigned measChannels() const;
+	bool nextComes() const;
+	unsigned measCross() const;
+	unsigned measEdges() const;
+	void measAsk();
 	void measure(bool count);
 	void measClear();
 	void measChanged();
@@ -210,6 +243,14 @@ private:
 	void measChangeMenus(LcGroup &g);
 	void measSetupMenus(LcGroup &g);
 	void sendCalBnc();
+	void persistAdd();
+	void persistAge();
+	void persistClear();
+	void persistSwitch();
+	void persistMenu(LcMenu &m);
+	void saturationMenus(LcGroup &g);
+	void persistMenus(LcGroup &g);
+	bool sameAcquisition(const struct ui_settings &then) const;
 	void channelWaves();
 	void runMath();
 	void fitTrace(int k);
@@ -246,9 +287,25 @@ private:
 	MeasSetup ms;
 	struct wp_value mval[MEAS_LINES] = {};
 	struct wp_stat mstat[MEAS_LINES] = {};
+	struct FrameAsk {			// what a request asked for besides the points
+		bool hist = false;
+		unsigned cross = 0, edges = 0;	// channels
+		bool settled = false;	// with the settings of now, and the adapter had them all
+		struct ui_settings settings = {};	// at the request
+	} reqAsk, frameAsk;		// the last one, and that of the frame on the screen
+	int mdec[MEAS_LINES] = { MEAS_NODEC, MEAS_NODEC, MEAS_NODEC, MEAS_NODEC, MEAS_NODEC };
 	unsigned mSweeps = 0, mPoints = 0;
 	QElapsedTimer curClock;			// since the knob curKnob moved a cursor
 	int curKnob = 0;
+	PersistSetup ps;
+	std::unique_ptr<struct pm_map> pmap[WM_SOURCES];
+	unsigned pSweeps = 0;			// in the maps
+	double sweepMs = 1;			// what a sweep of a burst takes here
+	uint32_t pStamp = 0;
+	QElapsedTimer pClock;			// since the hits last faded
+	struct ui_settings pSettings;		// the settings and scales the maps were made with
+	QByteArray pKey;
+	std::vector<float> pY;
 	bool dmOn = false;
 	int dmSrc = 2;				// channel 3: the simulator's modulated carrier
 	struct dm_setup dms = { DM_QPSK, 10e6, 1e6, 0.35, true, true };
@@ -271,3 +328,6 @@ private:
 QString lcEng(double v, const QString &unit, int digits = 3);
 // a parameter: the same, percent, degrees and counts without a prefix
 QString measText(double v, const char *unit, int digits = 4);
+// one that is known down to 10^dec: digits as far as that, 4 to 7 of them, and no more than fit in `chars` (without the
+// space); zeros at the end stay, so that the text does not jump
+QString measText(double v, const char *unit, int dec, int chars);

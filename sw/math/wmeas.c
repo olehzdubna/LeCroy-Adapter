@@ -8,7 +8,6 @@
 #define MODE_SPREAD	3	/* bins either side of a peak that make its level */
 #define MODE_RATIO	5	/* a level holds this many times what an even spread would put there */
 #define MAX_PERIODS	100
-#define BASE_HYST	0.2	/* the band of the 50 % crossings, part of the amplitude */
 
 #define A	WP_CAT_AMPL
 #define T	WP_CAT_TIME
@@ -77,13 +76,25 @@ static double x_of(const struct wm_wave *w, double i)
 	return w->x0 + i * w->dx;
 }
 
+/* the values the amplitudes are from, one by one, and how often each is there: the histogram's codes, or the points */
+static uint32_t values(const struct wp_src *s)
+{
+	return s->all ? WP_CODES : s->i1 - s->i0;
+}
+
+static double value(const struct wp_src *s, uint32_t k, uint32_t *often)
+{
+	*often = s->all ? s->hist.n[k] : 1;
+	return s->all ? s->hist.y0 + k * s->hist.dy : s->w->y[s->i0 + k];
+}
+
 /* the level most points of the half from bin b0 to b1 are at; false: none stands out */
 static bool mode(const struct wp_src *s, const uint32_t *hist, int b0, int b1, double *level)
 {
 	const double width = (s->max - s->min) / BINS;
 	uint32_t all = 0, best = 0, sum;
-	double acc = 0, lo, hi;
-	uint32_t n = 0, i;
+	double acc = 0, lo, hi, y;
+	uint32_t n = 0, i, m;
 	int b, k, at = b0;
 
 	for (b = b0; b < b1; b++) {
@@ -99,23 +110,218 @@ static bool mode(const struct wp_src *s, const uint32_t *hist, int b0, int b1, d
 		return false;
 	lo = s->min + (at - MODE_SPREAD) * width;
 	hi = s->min + (at + 1 + MODE_SPREAD) * width;
-	for (i = s->i0; i < s->i1; i++)
-		if (s->w->y[i] >= lo && s->w->y[i] <= hi) {
-			acc += s->w->y[i];
-			n++;
+	for (i = 0; i < values(s); i++) {
+		y = value(s, i, &m);
+		if (y >= lo && y <= hi) {
+			acc += y * m;
+			n += m;
 		}
+	}
 	*level = acc / n;
 	return true;
+}
+
+/* base and top between the extremes, which differ */
+static void levels(struct wp_src *s)
+{
+	uint32_t hist[BINS] = { 0 }, i, m;
+	double y;
+
+	for (i = 0; i < values(s); i++) {
+		int k;
+
+		y = value(s, i, &m);
+		if (m == 0)
+			continue;
+		k = (int)((y - s->min) / (s->max - s->min) * BINS);
+		hist[k < BINS ? k : BINS - 1] += m;
+	}
+	if (!mode(s, hist, 0, BINS / 2, &s->base))
+		s->flags |= WP_F_FLAT;
+	if (!mode(s, hist, BINS / 2, BINS, &s->top))
+		s->flags |= WP_F_FLAT;
+}
+
+/* extremes, sum and number from the histogram */
+static void from_hist(struct wp_src *s)
+{
+	uint32_t i, m;
+
+	s->all = true;
+	s->min = INFINITY;
+	s->max = -INFINITY;
+	s->sum = s->n = 0;
+	for (i = 0; i < WP_CODES; i++) {
+		const double y = value(s, i, &m);
+
+		if (m == 0)
+			continue;
+		s->min = fmin(s->min, y);
+		s->max = fmax(s->max, y);
+		s->sum += y * m;
+		s->n += m;
+	}
+	s->base = s->min;
+	s->top = s->max;
+}
+
+bool wp_levels(const uint32_t n[WP_CODES], double *base, double *top)
+{
+	struct wp_src s = { .hist = { n, -128, 1, 0, 0 } };
+
+	from_hist(&s);
+	if (!(s.max > s.min))
+		return false;
+	levels(&s);
+	*base = s.base;
+	*top = s.top;
+	return true;
+}
+
+bool wp_uses_cross(enum wp_param p)
+{
+	return p == WP_DELAY || p == WP_DDLY || p == WP_PHASE || (wp_infos[p].cat & WP_CAT_CYCLIC) != 0;
+}
+
+int wp_edge_kind(const struct wp_def *d)
+{
+	const double a = d->level[0], b = d->level[1];
+
+	switch (d->param) {
+	case WP_RISE:
+		return WP_RISE_1090;
+	case WP_FALL:
+		return WP_FALL_9010;
+	case WP_R2080:
+		return WP_RISE_2080;
+	case WP_F8020:
+		return WP_FALL_8020;
+	case WP_R_LEVEL:
+		return d->absolute ? -1 : a == 10 && b == 90 ? WP_RISE_1090 : a == 20 && b == 80 ? WP_RISE_2080 : -1;
+	case WP_F_LEVEL:
+		return d->absolute ? -1 : a == 90 && b == 10 ? WP_FALL_9010 : a == 80 && b == 20 ? WP_FALL_8020 : -1;
+	default:
+		return -1;
+	}
+}
+
+/*
+ * An edge from place a to b with fewer than two samples inside: where it starts and ends beside them is not known, only that
+ * it takes no longer than the lines between the samples say.
+ */
+static bool short_edge(double a, double b)
+{
+	return floor(b) - floor(a) < 2;
+}
+
+#define NEAR	8			/* samples a side that are read at once, and the most in a step */
+
+struct look {
+	wp_read_fn rd;
+	void *ctx;
+	uint32_t first;			/* the samples at hand */
+	unsigned n;
+	int8_t y[2 * NEAR + 2];
+};
+
+static int look_at(struct look *l, uint32_t first, unsigned step, unsigned n, int8_t *out)
+{
+	if (step == 1 && first >= l->first && first + n <= l->first + l->n) {
+		memcpy(out, l->y + (first - l->first), n);
+		return 0;
+	}
+	return l->rd(l->ctx, first, step, n, out);
+}
+
+/* where the samples from sample m on, upwards or downwards (dir), up to span away, first cross each level; -1: nowhere */
+static int outwards(struct look *l, uint32_t m, int dir, uint32_t span, const double lv[2], double at[2])
+{
+	int8_t y[NEAR], y0;
+	uint32_t d = 0;
+	unsigned step, n, i, k;
+	int rv = look_at(l, m, 1, 1, &y0);
+
+	at[0] = at[1] = -1;
+	while (rv == 0 && d < span && (at[0] < 0 || at[1] < 0)) {
+		for (step = 1; d >= 2 * NEAR * step; step *= 2)
+			;
+		n = (span - d) / step < NEAR ? (span - d) / step : NEAR;
+		if (n == 0) {			/* the end is less than a step away */
+			step = 1;
+			n = span - d < NEAR ? span - d : NEAR;
+		}
+		rv = look_at(l, dir > 0 ? m + d + step : m - d - n * step, step, n, y);
+		for (i = 0; rv == 0 && i < n; i++, d += step) {
+			const int y1 = y[dir > 0 ? i : n - 1 - i];
+
+			for (k = 0; k < 2; k++) {
+				const double a = y0 - lv[k], b = y1 - lv[k];
+
+				if (at[k] < 0 && ((a < 0) != (b < 0) || a == 0))
+					at[k] = (double)m + dir * (d + step * (a == b ? 0 : a / (a - b)));
+			}
+			y0 = (int8_t)y1;
+		}
+	}
+	return rv;
+}
+
+int wp_edges_find(const uint32_t *at, unsigned n, unsigned frac, bool cut, uint32_t first, uint32_t end, double base, double top,
+    wp_read_fn rd, void *ctx, struct wp_edges *e)
+{
+	const double ampl = top - base;
+	const double low[2] = { base + 0.1 * ampl, base + 0.2 * ampl }, high[2] = { top - 0.1 * ampl, top - 0.2 * ampl };
+	struct look l = { .rd = rd, .ctx = ctx };
+	unsigned k, j, seen[2] = { 0, 0 };
+	int rv;
+
+	memset(e, 0, sizeof(*e));
+	if (end < first + 2)
+		return 0;
+	for (k = 0; k < n; k++) {
+		const bool up = at[k] & WP_CROSS_UP;
+		const uint32_t lo = k > 0 ? (at[k - 1] & ~WP_CROSS_UP) / frac : first;
+		/* the edge passes the middle between samples m and m + 1, or, rounded, at m */
+		const uint32_t m = (at[k] & ~WP_CROSS_UP) / frac;
+		uint32_t hi = k + 1 < n ? (at[k + 1] & ~WP_CROSS_UP) / frac + 1 : end - 1;
+		double before[2], after[2];
+
+		hi = hi < end - 1 ? hi : end - 1;
+		if (seen[up]++ >= MAX_PERIODS || (cut && k + 1 == n) || m < lo || m + 1 > hi)
+			continue;
+		l.first = m > lo + NEAR ? m - NEAR : lo;
+		l.n = (m + 1 + NEAR < hi ? m + 1 + NEAR : hi) - l.first + 1;
+		if ((rv = rd(ctx, l.first, 1, l.n, l.y)) != 0)
+			return rv;
+		if ((rv = outwards(&l, m + 1, -1, m + 1 - lo, up ? low : high, before)) != 0 ||
+		    (rv = outwards(&l, m, 1, hi - m, up ? high : low, after)) != 0)
+			return rv;
+		for (j = 0; j < 2; j++) {
+			const unsigned kind = 2 * j + (up ? WP_RISE_1090 : WP_FALL_9010);
+
+			if (before[j] < 0 || after[j] < before[j])
+				continue;
+			e->mean[kind] += after[j] - before[j];
+			e->n[kind]++;
+			if (short_edge(before[j], after[j]))
+				e->less |= 1u << kind;
+		}
+	}
+	for (k = 0; k < WP_EDGE_KINDS; k++)
+		if (e->n[k] != 0)
+			e->mean[k] /= e->n[k];
+	return 0;
 }
 
 void wp_prepare(struct wp_src *s)
 {
 	const struct wm_wave *w = s->w;
 	const double x0 = fmin(s->from, s->to), x1 = fmax(s->from, s->to);
-	uint32_t hist[BINS] = { 0 }, i, n = 0;
+	uint32_t i, n = 0;
 	double a, b, y;
 
-	s->ok = false;
+	s->ok = s->all = s->times = false;
+	s->n = 0;
 	s->flags = 0;
 	s->i0 = s->i1 = 0;
 	s->sum = 0;
@@ -140,23 +346,20 @@ void wp_prepare(struct wp_src *s)
 	if (n < 2 || n != s->i1 - s->i0)
 		return;
 	s->ok = true;
+	s->n = n;
+	/* the adapter took its part before it knew the trigger's place between two samples */
+	if (s->hist.n != NULL && fabs((double)s->hist.i0 - s->i0) <= 1 && fabs((double)s->hist.i1 - s->i1) <= 1) {
+		from_hist(s);
+		s->times = s->cross.at != NULL && s->cross.per_point > 0;
+	}
 	if (s->max >= s->clip_hi)
 		s->flags |= WP_F_OVER;
 	if (s->min <= s->clip_lo)
 		s->flags |= WP_F_UNDER;
 	s->base = s->min;
 	s->top = s->max;
-	if (!(s->max > s->min))
-		return;
-	for (i = s->i0; i < s->i1; i++) {
-		int k = (int)((w->y[i] - s->min) / (s->max - s->min) * BINS);
-
-		hist[k < BINS ? k : BINS - 1]++;
-	}
-	if (!mode(s, hist, 0, BINS / 2, &s->base))
-		s->flags |= WP_F_FLAT;
-	if (!mode(s, hist, BINS / 2, BINS, &s->top))
-		s->flags |= WP_F_FLAT;
+	if (s->max > s->min)
+		levels(s);
 }
 
 /*
@@ -169,6 +372,7 @@ struct walk {
 	uint32_t i;
 	int side;			/* where it was outside the band last: -1, 1; 0 not yet */
 	double at;			/* the last crossing of the level, points */
+	bool list;			/* the crossings that came with the frame instead, i counts them */
 };
 
 static void walk_start(struct walk *k, const struct wp_src *s, double level, double hyst)
@@ -181,6 +385,14 @@ static int walk_next(struct walk *k, double *at)
 {
 	const float *y = k->s->w->y;
 
+	if (k->list) {
+		const struct wp_cross *c = &k->s->cross;
+
+		if (k->i >= c->n)
+			return 0;
+		*at = (c->at[k->i] & ~WP_CROSS_UP) / c->per_point;
+		return c->at[k->i++] & WP_CROSS_UP ? 1 : -1;
+	}
 	for (; k->i < k->s->i1; k->i++) {
 		const double b = y[k->i] - k->level;
 		int side;
@@ -206,9 +418,19 @@ static int walk_next(struct walk *k, double *at)
 	return 0;
 }
 
+static void walk_mid_points(struct walk *k, const struct wp_src *s)
+{
+	walk_start(k, s, (s->top + s->base) / 2, WP_HYST * (s->top - s->base));
+}
+
+/* the 50 % crossings, of all samples where they are there */
 static void walk_mid(struct walk *k, const struct wp_src *s)
 {
-	walk_start(k, s, (s->top + s->base) / 2, BASE_HYST * (s->top - s->base));
+	walk_mid_points(k, s);
+	if (s->times) {
+		k->list = true;
+		k->i = 0;
+	}
 }
 
 /* the 50 % crossings: the first one, whole periods from it, the pulses that start as it does */
@@ -269,7 +491,7 @@ static double edge_time(const struct wp_src *s, int dir, double from, double to,
 	*less = false;
 	if ((to > from) != (dir > 0) || to == from)
 		return -1;
-	walk_mid(&k, s);
+	walk_mid_points(&k, s);			/* the levels beside it are looked for among the points */
 	d[1] = walk_next(&k, &at[1]);
 	while (d[1] != 0 && *edges < MAX_PERIODS) {
 		d[2] = walk_next(&k, &at[2]);
@@ -285,7 +507,7 @@ static double edge_time(const struct wp_src *s, int dir, double from, double to,
 			if (a >= 0 && b >= 0 && b >= a) {
 				sum += b - a;
 				(*edges)++;
-				if (floor(a) == floor(b))	/* both between the same two points */
+				if (short_edge(a, b))
 					*less = true;
 			}
 		}
@@ -388,6 +610,18 @@ static void put(struct wp_value *v, double x, const char *u, unsigned flags)
 	unit(v, u, "");
 }
 
+/*
+ * How finely the place of one edge is known: about a tenth of the spacing of the samples, or of the points, that it is from.
+ * A mean over n periods is better by n; sweeps of a square wave scatter by about that much, a rare one by a whole sample
+ * over n (docs/24 §3).
+ */
+static double edge_step(const struct wp_src *s, bool cross)
+{
+	const double dx = s->w->dx;
+
+	return 0.1 * (cross && s->times && s->n > 1 ? dx * (s->i1 - s->i0 - 1) / (s->n - 1) : dx);
+}
+
 void wp_compute(const struct wp_def *d, const struct wp_src *a, const struct wp_src *b, struct wp_value *v)
 {
 	const struct wm_wave *w = a != NULL ? a->w : NULL;
@@ -395,6 +629,7 @@ void wp_compute(const struct wp_def *d, const struct wp_src *a, const struct wp_
 	const char *xu;
 	double ampl, n, sum = 0, mean, t;
 	unsigned many = 0, i, i0, i1;
+	uint32_t m;
 	bool less = false;
 	struct cyc c, c2;
 
@@ -403,7 +638,7 @@ void wp_compute(const struct wp_def *d, const struct wp_src *a, const struct wp_
 		return;
 	xu = w->freq ? "Hz" : "s";
 	ampl = a->top - a->base;
-	n = a->i1 - a->i0;
+	n = a->n;
 	mean = a->sum / n;
 	v->flags = a->flags & (WP_F_OVER | WP_F_UNDER);
 	if (two)
@@ -411,7 +646,7 @@ void wp_compute(const struct wp_def *d, const struct wp_src *a, const struct wp_
 
 	switch (d->param) {			/* what needs no levels */
 	case WP_AREA:
-		put(v, a->sum * w->dx, w->unit, 0);
+		put(v, mean * (a->i1 - a->i0) * w->dx, w->unit, 0);
 		unit(v, w->unit, xu);
 		return;
 	case WP_FIRST:
@@ -438,18 +673,23 @@ void wp_compute(const struct wp_def *d, const struct wp_src *a, const struct wp_
 	case WP_RMS:
 	case WP_SDEV:
 		t = d->param == WP_SDEV ? mean : 0;
-		for (i = a->i0; i < a->i1; i++)
-			sum += (w->y[i] - t) * (w->y[i] - t);
+		for (i = 0; i < values(a); i++) {
+			const double y = value(a, i, &m) - t;
+
+			sum += y * y * m;
+		}
 		put(v, sqrt(sum / n), w->unit, 0);
 		return;
 	case WP_T_LEVEL:
 		put(v, level_after(d, a, 0, -INFINITY), xu, 0);
+		v->step = edge_step(a, false);
 		return;
 	case WP_DT_LEVEL:
 		if (w->freq != b->w->freq)
 			return;
 		t = level_after(d, a, 0, -INFINITY);
 		put(v, isnan(t) ? NAN : level_after(d, b, 1, t) - t, xu, 0);
+		v->step = fmax(edge_step(a, false), edge_step(b, false));
 		return;
 	case WP_C2D_MINUS:
 	case WP_C2D_PLUS:
@@ -457,6 +697,7 @@ void wp_compute(const struct wp_def *d, const struct wp_src *a, const struct wp_
 			return;
 		t = clock_data(d, a, b, d->param == WP_C2D_PLUS, &many);
 		put(v, t, xu, many > 1 ? WP_F_PERIODS : 0);
+		v->step = many != 0 ? fmax(edge_step(a, false), edge_step(b, false)) / many : 0;
 		return;
 	default:
 		break;
@@ -499,16 +740,30 @@ void wp_compute(const struct wp_def *d, const struct wp_src *a, const struct wp_
 		const bool set = d->param == WP_R_LEVEL || d->param == WP_F_LEVEL;
 		const double p = d->param == WP_RISE || d->param == WP_FALL ? 0.1 : 0.2;
 		const double lo = a->base + p * ampl, hi = a->top - p * ampl;
+		const int kind = wp_edge_kind(d);
 
+		if (a->all && a->edge_points > 0 && kind >= 0) {	/* of all samples */
+			const double dt = a->edge_points * w->dx;
+
+			many = a->edges.n[kind];
+			less = a->edges.less & (1u << kind);
+			t = a->edges.mean[kind] * dt;
+			put(v, many == 0 ? NAN : less ? fmax(t, dt) : t, xu, (many > 1 ? WP_F_PERIODS : 0) | (less ? WP_F_LESS : 0));
+			v->step = many == 0 || less ? 0 : 0.1 * dt / many;
+			return;
+		}
 		t = edge_time(a, up ? 1 : -1, set ? level_of(d, a, 0) : up ? lo : hi, set ? level_of(d, a, 1) : up ? hi : lo,
 		    &many, &less);
 		put(v, t < 0 ? NAN : t * w->dx, xu, (many > 1 ? WP_F_PERIODS : 0) | (less ? WP_F_LESS : 0));
 		if (less)			/* as much as the spacing of the points, no more is known */
 			v->v = fmax(v->v, w->dx);
+		else if (many != 0)
+			v->step = edge_step(a, false) / many;
 		return;
 	}
 	case WP_DELAY:
 		put(v, c.dir != 0 ? x_of(w, c.first) : NAN, xu, 0);
+		v->step = edge_step(a, true);
 		return;
 	case WP_DDLY:
 	case WP_PHASE:
@@ -517,6 +772,7 @@ void wp_compute(const struct wp_def *d, const struct wp_src *a, const struct wp_
 		if (d->param == WP_DDLY) {
 			cycles(b, &c2);
 			put(v, c2.dir != 0 ? x_of(b->w, c2.first) - x_of(w, c.first) : NAN, xu, 0);
+			v->step = fmax(edge_step(a, true), edge_step(b, true));
 			return;
 		} else {
 			/* the second trace is the reference: how far a is ahead of it, from their first rising edges */
@@ -536,12 +792,15 @@ void wp_compute(const struct wp_def *d, const struct wp_src *a, const struct wp_
 			cycles(b, &c2);
 			if (c2.periods == 0)
 				return;
-			t = (at[1] - at[0]) / ((c2.last - c2.first) / c2.periods * b->w->dx);
+			n = (c2.last - c2.first) / c2.periods * b->w->dx;
+			t = (at[1] - at[0]) / n;
 			put(v, 360 * (t - floor(t + 0.5)), "\xc2\xb0", 0);
+			v->step = 360 * fmax(edge_step(a, true), edge_step(b, true)) / n;
 			return;
 		}
 	case WP_WIDTH:
 		put(v, c.pulses != 0 ? c.width * w->dx : NAN, xu, c.pulses > 1 ? WP_F_PERIODS : 0);
+		v->step = c.pulses != 0 ? edge_step(a, true) / c.pulses : 0;
 		return;
 	case WP_CYCLES:
 		put(v, c.periods, "", 0);
@@ -555,18 +814,23 @@ void wp_compute(const struct wp_def *d, const struct wp_src *a, const struct wp_
 	many = c.periods > 1 ? WP_F_PERIODS : 0;
 	i0 = (unsigned)ceil(c.first);
 	i1 = (unsigned)ceil(c.last);		/* the points of whole periods */
+	if ((wp_infos[d->param].cat & WP_CAT_AMPL) && i1 <= i0)
+		return;				/* there are none: periods shorter than the spacing of the points */
 	for (i = i0, sum = 0; i < i1; i++)
 		sum += w->y[i];
 	mean = sum / (i1 - i0);
 	switch (d->param) {
 	case WP_PERIOD:
 		put(v, t, xu, many);
+		v->step = edge_step(a, true) / c.periods;
 		return;
 	case WP_FREQ:
 		put(v, 1 / t, w->freq ? "s" : "Hz", many);
+		v->step = edge_step(a, true) / c.periods / (t * t);
 		return;
 	case WP_DUTY:
 		put(v, 100 * c.width * w->dx / t, "%", many);
+		v->step = 100 * edge_step(a, true) / c.periods / t;
 		return;
 	case WP_CMEAN:
 		put(v, mean, w->unit, WP_F_CYCLIC);

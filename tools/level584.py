@@ -35,7 +35,7 @@ def main():
     ranges = sys.argv[3:] or list(MV)
     if ch not in (1, 2, 3, 4) or any(r not in MV for r in ranges):
         sys.exit(__doc__)
-    rows, was = [], (1.0, 0.0)
+    rows, was, lower = [], (1.0, 0.0), 0.0
     with Adapter(sys.argv[1]) as a, socket.create_connection((sys.argv[1], PORT), timeout=30) as s:
         def cmd(line):
             return a.cmd(line, check=True)[1].strip()
@@ -61,12 +61,15 @@ def main():
                 on, off = (x, off) if fires(x) else (on, x)
             return (on + off) / 2
 
-        # the line the firmware corrects by already: the measured one is what that leaves
+        # the line the firmware corrects by already: the measured one is what that leaves. A rising edge's threshold is set
+        # half the hysteresis lower besides (§11.36), which is no part of the line
         rc, out = a.cmd('level584')[:2]
         for line in out.splitlines() if not rc else ():
             w = line.split()
+            if w[0] == f'ch{ch}:' and 'hysteresis' in w:
+                lower = float(w[w.index('hysteresis') + 1])
             if w[0] == f'ch{ch}:' and w[1] == 'level':
-                was = float(w[3]), float(w[4])
+                was = float(w[3]), float(w[4].rstrip(','))
         print(f'channel {ch}: ' + (f'corrected by {was[0]:.4f} x, {was[1]:+.4f} div' if was != (1.0, 0.0) else 'nominal codes'))
         cmd('trig584 edge')
         cmd('tb584 1 1000 exact 0 1234')
@@ -102,10 +105,10 @@ def main():
                         return 1
                     up = limit(on, min(top + 1.5, 7))
                     if up is not None:
-                        pts.append((up, top, True))
+                        pts.append((up - lower, top, True))
                     down = limit(on, low - 1.5) if i < 2 or MV[r] > 200 else None
                     if down is not None:
-                        pts.append((down, low, False))
+                        pts.append((down - lower, low, False))
                 kinds = [k for _, _, k in pts]
                 if kinds.count(True) < 3 or kinds.count(False) < 1:
                     print(f'channel {ch}, {r}V/div: too few points')

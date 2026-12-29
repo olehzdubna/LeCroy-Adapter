@@ -3,6 +3,7 @@
  * every struct wave_req it reads, the application's frame function builds a struct wave_hdr plus the samples and
  * the whole frame goes back. A bad request closes the connection.
  */
+#include <string.h>
 #include <unistd.h>
 
 #include "net.h"
@@ -46,8 +47,10 @@ static void serve(int s)
 	uint32_t seq = 0;
 	size_t n;
 
-	while (read_all(s, &req, sizeof(req))) {
-		if (req.magic != WAVE_REQ_MAGIC || req.version != WAVE_VERSION)
+	for (;;) {
+		memset(&req, 0, sizeof(req));
+		if (!read_all(s, &req, WAVE_REQ_V1) || req.magic != WAVE_REQ_MAGIC || req.version < 1 || req.version > WAVE_VERSION ||
+		    !read_all(s, (uint8_t *)&req + WAVE_REQ_V1, wave_req_size(&req) - WAVE_REQ_V1))
 			break;
 		n = frame_fn(&req, seq++, frame, sizeof(frame));
 		if (n < sizeof(struct wave_hdr) || !write_all(s, frame, n))

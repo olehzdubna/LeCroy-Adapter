@@ -116,6 +116,7 @@ typedef void (*model_log_fn)(void *arg, const char *fmt, ...);
 #define   MTC428_RST		0x03
 #define   MTC428_SCAN		0x04	/* W: samples to move, 2 bytes; R: bit 7 of the first byte = busy */
 #define   MTC428_SCAN_MAX	0x3fffu
+#define   MTC428_SCAN_ON	0x40u	/* R, first byte: the count has not run out, a full list may have stopped it */
 #define   MTC428_REV		0x06	/* major.minor; high nibble 1 = the later programming, without signature */
 #define   MTC428_SIG		0x07	/* 0x96 on the earlier programming */
 #define   MTC428_DRAM_INC	0x08	/* R/W: the later programming's write test (0x0A), DRAM add inc */
@@ -157,8 +158,18 @@ typedef void (*model_log_fn)(void *arg, const char *fmt, ...);
 #define   MNX_COMPUTE		0x02	/* bit 5: gate, samples pass to the buffer memory */
 #define   MNX_FORMAT		0x04
 #define   MNX_MNMX		0x06
-#define   MNX_MIN		0x08	/* R: lowest and highest code since MNX_MNMX was written, signed */
+/*
+ * R: the lowest and the highest code, signed, since MNX_MNMX was written or MNX_MIN was read: after a read of MNX_MIN the
+ * next sample starts both searches again, and MNX_MAX keeps its value until then (mnx427.md §5.2)
+ */
+#define   MNX_MIN		0x08
 #define   MNX_MAX		0x0a
+#define   MNX_TRANS		0x14	/* W: 0x03 before a search for level crossings (mnx427.md §4.5) */
+/* W: the counter MNX_MEM reads, by its code; MNX_FORMAT 0x0B first. Level crossings, format 0x03: R entries, W 0 */
+#define   MNX_MEM_ADR		0x16
+#define   MNX_MEM		0x1c	/* R: a counter, 32 bits as two words; the second one goes on to the next */
+#define   MNX_LIST		255u	/* the level crossings a list holds; full, it stops the MTC428 */
+#define   MNX_CLEAR_NS		20000u	/* MNX_MODE 0x03 clears 256 counters: 16 us at our 16 MHz */
 /* MCG426 clock generator (docs/chips/lc584/mcg426.md) */
 #define LC584_MCG		0x23440000u
 #define   MCG_SS		0x00	/* W: 1 = run */
@@ -964,8 +975,11 @@ struct lc584_regs {
 		uint8_t delay[4][4];
 	} ilv[LC584_ILVS];
 	int16_t ref_gain[4], ref_offset[4];
-	/* by front end: the trigger level that acts is scale x the level set + centre, divisions; scale 0 = not measured */
-	struct lc584_level { float scale, centre; } level[4];
+	/*
+	 * by front end: the trigger level that acts is scale x the level set + centre, divisions, and hyst more on a rising
+	 * edge, hyst less on a falling one (half the comparator's hysteresis); scale 0 = not measured
+	 */
+	struct lc584_level { float scale, centre, hyst; } level[4];
 	/* by front-end frame: the V/div set (lc584_vert_set, lc584_vert_var), 0 = not set */
 	float vdiv[4];
 	struct lc584_trig {		/* the hardware trigger as lc584_trig_set() left it */
@@ -1111,7 +1125,8 @@ int lc584_var_add(struct lc584_regs *r, int k, int step, unsigned code, double s
  * r->vcal and r->trim as a file image: "L584", version, size, the arrays, a 32-bit sum (as m93xx_cal_pack()).
  * Unpack also takes version 1 (the table alone, every trim invalid).
  */
-#define LC584_CAL_VERSION	5	/* 1: the table; 2: and the trims; 3: VAR; 4: the interleave sets; 5: the trigger levels */
+/* 1: the table; 2: and the trims; 3: VAR; 4: the interleave sets; 5: the trigger levels; 6: with their hysteresis */
+#define LC584_CAL_VERSION	6
 int lc584_cal_pack(const struct lc584_regs *r, uint8_t *buf, unsigned len);
 int lc584_cal_unpack(struct lc584_regs *r, const uint8_t *buf, unsigned len);
 /*
@@ -1146,6 +1161,7 @@ int lc584_acq_arm(struct bus *bus, struct lc584_regs *r, uint32_t n);
 #define LC584_SLEW_SKEW_PS	(-2000)		/* LSM_SLEW's path, added to it; 9.3.0 has the same 2 ns (§11.32) */
 #define LC584_TRIG_CODE_ZERO	8192.0f		/* 9.3.0's nominal threshold: the centre of the screen, */
 #define LC584_TRIG_CODE_DIV	1000.0f		/* and codes a division */
+#define LC584_HYST_DIV	0.3f		/* lc584_level.hyst where it is not measured (0.34 and 0.29 on two inputs, §11.36) */
 /*
  * The SMART triggers on a pulse's width or on the time between two like edges, as 9.3.0 programs the MST429 and the
  * MTB411's timers (docs/12 §11.27). lt, gt: "not longer than", "not shorter than", ps; 0 = off. Both: inside the
@@ -1177,12 +1193,18 @@ int lc584_std_parse(struct lc584_regs *r, const uint8_t ee[LC584_EE_SIZE], model
 uint8_t lc584_smart_time(uint64_t ps, uint32_t *timer);
 /* the threshold for a level of front end src: 9.3.0's nominal line, corrected by r->level (docs/12 §11.30) */
 uint16_t lc584_trig_code(const struct lc584_regs *r, int src, float level_div);
-/* the trigger's code for a lower and an upper level by r->smart's type and the slope; sets r->second */
+/*
+ * The trigger's code for a lower and an upper level by r->smart's type and the slope; sets r->second. For an edge, with
+ * the lower one, the comparator's hysteresis is taken off, so that it turns at the level; the other types have the middle.
+ */
 uint16_t lc584_two_levels(struct lc584_regs *r, int src, bool falling, float lower_div, float upper_div);
 /* lc584_trig_code() for the validate comparator: the scale is the input's, its centre is not measured */
 uint16_t lc584_second_code(const struct lc584_regs *r, int src, float level_div);
-/* r->level[src]; scale 1, centre 0 is the nominal line. -EINVAL: scale not 0.8 .. 1.25 or centre over a division */
-int lc584_level_set(struct lc584_regs *r, int src, float scale, float centre);
+/* r->level[src]; scale 1, centre 0 is the nominal line. -EINVAL: scale not 0.8 .. 1.25, centre over a division, hyst
+ * not 0 .. 1 */
+int lc584_level_set(struct lc584_regs *r, int src, float scale, float centre, float hyst);
+/* half the hysteresis of front end src: measured, or LC584_HYST_DIV */
+float lc584_level_hyst(const struct lc584_regs *r, int src);
 int lc584_trig_set(struct bus *bus, struct lc584_regs *r, int src, bool falling, int cpl, uint16_t code,
     m93xx_delay_fn delay, void *darg);
 int lc584_trig_off(struct bus *bus, struct lc584_regs *r, m93xx_delay_fn delay, void *darg);
@@ -1261,6 +1283,32 @@ int lc584_roll_read(struct bus *bus, int ch, uint16_t *buf, unsigned n, bool byt
  */
 int lc584_acq_transfer(struct bus *bus, struct lc584_regs *r, struct lc584_acq_info *ai);
 /*
+ * The same with what the MNX427s find in all samples on their way; either may be NULL.
+ * The extremes of every column of the record (peak detect, docs/12 §11.33): count columns of width samples of an input from the start of the record, the last one as long
+ * as the record lasts. For each of `inputs` that is acquired, BNC 1 first, out gets count pairs, minimum and maximum. An
+ * input with several digitizers has its columns' ends rounded down to a turn of them: a sample can be in the column
+ * next to its own, none is left out. 14 to 18 us a column with four digitizers read. -EINVAL: a column without
+ * samples (width less than an input's digitizers, or a start after the record).
+ * The histogram (docs/12 §11.34): how often each code came up in the n samples of an input from sample `first` on, with
+ * several digitizers from the turn of them that has it. For each of `inputs` that is acquired out gets 256 counts, code
+ * -128 first. -EINVAL: no samples.
+ */
+struct lc584_peaks {
+	uint8_t inputs;		/* bit 0 = BNC 1 */
+	uint32_t width;
+	unsigned count;
+	int8_t *out;
+};
+struct lc584_hist {
+	uint8_t inputs;
+	uint32_t first, n;
+	uint32_t *out;
+};
+int lc584_acq_transfer_find(struct bus *bus, struct lc584_regs *r, struct lc584_acq_info *ai, const struct lc584_peaks *p,
+    const struct lc584_hist *h);
+/* where sample s of an input lies in the records of its digitizers; at most their n */
+uint32_t lc584_dig_at(const struct lc584_regs *r, uint32_t s);
+/*
  * All three, with the wait between start and stop: wait_ms, or LC584_ACQ_WAIT_MS with 0, plus the time the ring
  * takes to fill. The record is then read with lc584_buf_read(ch, 0, ...).
  */
@@ -1275,6 +1323,31 @@ int lc584_rec_read(struct bus *bus, int ch, uint32_t first, int8_t *out, size_t 
 /* the same of input k (BNC k + 1), whose samples lie in one, two or four records. -EINVAL if it is not acquired. */
 int lc584_in_read(struct bus *bus, const struct lc584_regs *r, int k, uint32_t first, int8_t *out, size_t points,
     unsigned decim, bool stride);
+
+/*
+ * The times at which inputs cross a level (docs/12 §11.35), in the record that lies in the buffer memory: the MNX427s
+ * search it once more, all four channels at once, and the CPU reads the samples beside each crossing. A crossing counts
+ * when the signal has left the band of hyst around the level on its other side; it is where the level itself was crossed
+ * last before that, on a line between two samples. An input with several digitizers is searched in the samples of its
+ * first one, and the last crossing between two of those is taken.
+ */
+#define LC584_CROSS_MAX		250u
+#define LC584_CROSS_UP		0x80000000u	/* a crossing upwards */
+#define LC584_CROSS_FRAC	128u		/* its place, in parts of a sample from the start of the record */
+struct lc584_cross {
+	uint8_t inputs;		/* bit 0 = BNC 1; one that is not acquired has no crossings */
+	uint32_t first, n;	/* the part of the record, as in struct lc584_hist */
+	unsigned max;		/* the first so many of each, at most LC584_CROSS_MAX */
+	float level[4], hyst[4];	/* codes */
+	/* results, by input */
+	unsigned count[4];
+	uint32_t at[4][LC584_CROSS_MAX];
+	unsigned scans, again;	/* scan counts it took, and searches that started again as a list was full early */
+	unsigned ends;		/* lists that were full with the last sample of a count, or the one before */
+	unsigned odd;		/* crossings left out as the samples do not show them: none, unless the numbers are off */
+};
+/* after a transfer, before the next acquisition. 0, -EINVAL or -EIO */
+int lc584_crossings(struct bus *bus, const struct lc584_regs *r, struct lc584_cross *x);
 
 /*
  * Software trigger: the first edge through level (counts) at a sample index in [from, to) of s[0..to). A rising

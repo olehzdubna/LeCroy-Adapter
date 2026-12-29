@@ -10,13 +10,18 @@ import time
 
 PORT = 5001
 REQ = struct.Struct('<IHHHHBBH')                         # 16 bytes
+REQ2 = struct.Struct('<HHBB2x')                          # 8 more with version 2: the histogram's points, the channels
+                                                        # to search for level crossings, and to time the edges of
 HDR = struct.Struct('<IHHIHHBBBBIIIdffQHHf')              # 64 bytes, then 4 x wave_ch
 CH = struct.Struct('<fffBBBB')                           # 16 bytes
-REQ_MAGIC, HDR_MAGIC, VERSION = 0x5257434c, 0x4657434c, 1
+REQ_MAGIC, HDR_MAGIC = 0x5257434c, 0x4657434c
 ST = {1: 'TRIGGERED', 2: 'AUTO', 4: 'TIMEOUT', 8: 'ERROR'}
-REQ_AUTO, REQ_FORCE, REQ_ROLL, REQ_SEQ = 1, 2, 4, 8     # wave_req.flags
+REQ_AUTO, REQ_FORCE, REQ_ROLL, REQ_SEQ, REQ_PEAK, REQ_HIST = 1, 2, 4, 8, 0x10, 0x20     # wave_req.flags
+REQ_CROSS, REQ_BURST = 0x40, 0x80
 SEQ_ALL = 0xffff                                        # REQ_SEQ: roll_pos for all segments again
 ST_ERROR, ST_RETRY, ST_ROLL, ST_ROLL_START, ST_SEQ = 0x8, 0x10, 0x20, 0x40, 0x80     # wave_hdr.status
+ST_PEAK, ST_HIST, ST_CROSS, ST_EDGES, ST_BURST = 0x200, 0x400, 0x800, 0x1000, 0x2000
+CROSS_MAX, EDGES_NONE = 201, 0xffff
 CPL = ['DC1M', 'AC1M', 'GND', 'DC50']
 BWL = ['full', '200M', '25M']
 
@@ -31,9 +36,19 @@ def recv_all(s, n):
     return bytes(b)
 
 
-def frame(s, points=1024, mask=0xf, timeout_ms=200, flags=1, pct=50, roll_pos=0):
-    """one request (flags 1 AUTO, 2 FORCE, 4 ROLL: the points after roll_pos, 8 SEQ: segment roll_pos; wave_proto.h)"""
-    s.sendall(REQ.pack(REQ_MAGIC, VERSION, flags, timeout_ms, points, mask, pct, roll_pos & 0xffff))
+def frame(s, points=1024, mask=0xf, timeout_ms=200, flags=1, pct=50, roll_pos=0, hist=None, cross=0, edges=0, burst=None):
+    """one request (flags 1 AUTO, 2 FORCE, 4 ROLL: the points after roll_pos, 8 SEQ: segment roll_pos; wave_proto.h);
+    with 16 PEAK h['peaks'] has a channel's (minimum, maximum) pairs, each over h['seg_done'] points;
+    hist (from, to): h['hist'] has a channel's 256 counts of the samples from point from to point to - 1, code -128 first,
+    and h['gate'] the two points; cross, a mask of channels, with hist: h['cross'] has (level, hysteresis, [(place in record
+    samples from the first point, upwards), ...]) of the channels that have some, in ADC counts; edges, a mask, with cross:
+    h['edges'] has [(mean time in samples, edges, one had fewer than two samples between the levels), ...] of rise 10-90 %, fall, rise
+    20-80 %, fall; burst (sweeps, ms): h['sweeps'] has the sweeps before this one, oldest first, as (trig_pos, data)"""
+    if burst:
+        roll_pos, flags = burst[1] << 8 | burst[0], flags | REQ_BURST
+    req = REQ.pack(REQ_MAGIC, 2 if hist else 1, flags | (REQ_HIST if hist else 0) | (REQ_CROSS if cross | edges else 0), timeout_ms, points, mask, pct,
+                   roll_pos & 0xffff)
+    s.sendall(req + (REQ2.pack(*hist, cross | edges, edges) if hist else b''))
     raw = recv_all(s, 128)
     f = HDR.unpack_from(raw)
     h = dict(zip(('magic', 'version', 'hdr_bytes', 'seq', 'status', 'points', 'ch_mask', 'bits', 'trig_src',
@@ -51,6 +66,38 @@ def frame(s, points=1024, mask=0xf, timeout_ms=200, flags=1, pct=50, roll_pos=0)
         if h['ch_mask'] & (1 << c):
             h['data'][c + 1] = struct.unpack_from('%db' % h['points'], data, k * h['points'])
             k += 1
+    if h['status'] & ST_PEAK:
+        pairs = recv_all(s, nch * 2 * h['seg'])
+        h['peaks'] = {c: list(struct.iter_unpack('2b', pairs[2 * h['seg'] * k:2 * h['seg'] * (k + 1)]))
+                      for k, c in enumerate(h['data'])}
+    if h['status'] & ST_HIST:
+        raw = recv_all(s, 4 + nch * 1024)
+        h['gate'] = struct.unpack_from('<2H', raw)
+        h['hist'] = {c: struct.unpack_from('<256I', raw, 4 + 1024 * k) for k, c in enumerate(h['data'])}
+    if h['status'] & ST_CROSS:
+        size = 12 + 4 * CROSS_MAX
+        raw = recv_all(s, nch * size)
+        h['cross'] = {}
+        for k, c in enumerate(h['data']):
+            n, level, hyst = struct.unpack_from('<Iff', raw, k * size)
+            if n <= CROSS_MAX:
+                h['cross'][c] = level, hyst, [((x & 0x7fffffff) / 128, x >> 31 == 1)
+                                              for x in struct.unpack_from(f'<{n}I', raw, k * size + 12)]
+    if h['status'] & ST_EDGES:
+        raw = recv_all(s, nch * 28)
+        h['edges'] = {}
+        for k, c in enumerate(h['data']):
+            e = struct.unpack_from('<4f5H', raw, 28 * k)
+            if e[4] != EDGES_NONE:
+                h['edges'][c] = [(e[i], e[4 + i], bool(e[8] >> i & 1)) for i in range(4)]
+    h['sweeps'] = []
+    if h['status'] & ST_BURST:
+        n = h['points']
+        size = 4 + nch * n
+        raw = recv_all(s, h['roll_first'] * size)
+        for j in range(0, len(raw), size):
+            h['sweeps'].append((struct.unpack_from('<f', raw, j)[0], {
+                c: struct.unpack_from(f'{n}b', raw, j + 4 + k * n) for k, c in enumerate(h['data'])}))
     return h
 
 

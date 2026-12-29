@@ -36,6 +36,8 @@ public:
 	bool waiting() const { return pending; }
 	// a shell command; key: replaces a queued command with the same key ("" never does)
 	void command(const QString &line, const QString &key = QString());
+	// commands that wait or have no answer yet: a frame asked for now can be from before them
+	bool commandsOut() const { return cmdBusy || !queue.isEmpty(); }
 
 signals:
 	void frameReceived(const QByteArray &frame);	// header + data
