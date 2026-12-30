@@ -956,7 +956,7 @@ void LcScreen::drawBottom(QPainter &p)
 		p.drawText(QPointF(x + 32, base), QString::number(ts + 1));
 		p.setPen(ink);
 		p.drawText(QPointF(x + 46, base), QString("%1 %2").arg(tcplNames[u.s.trig_cpl])
-			.arg(lcEng(u.s.trig_level_div * ui_vdiv(&u.s.ch[ts]), "V")));
+			.arg(lcEng(ui_level_volts(&u, u.s.trig_level_div), "V")));
 		if (const QString q = scope->smartText(); !q.isEmpty()) {
 			if (meas)
 				p.setFont(small);

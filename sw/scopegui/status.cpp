@@ -248,7 +248,8 @@ void Scope::statusAcquisition()
 			putRight(col, 4, "OVERLOAD", StatusItem::WARN);
 		else
 			putRight(col, 4, lcCoupling(c.coupling, true));
-		putRight(col, 7, QString(c.probe > 0 ? "x%1 sensed" : "x%1").arg(ui_atten(&c)));
+		putRight(col, 7, u->fet[k].on ? QString("%1 x%2").arg(probeName[k]).arg(ui_atten(&c)) :
+		    QString(c.probe > 0 ? "x%1 sensed" : "x%1").arg(ui_atten(&c)));
 		putRight(col, 5, bwl[c.bwl >= 0 && c.bwl <= 2 ? c.bwl : 0]);
 		if (in & (1u << k))
 			putRight(col, 6, c.on ? "On" : "Off");
@@ -284,8 +285,7 @@ void Scope::statusAcquisition()
 	put(kValue, 13, use.size() == 4 ? "4" : QString("%1 (input %2)").arg(use.size()).arg(use.join(", ")));
 	put(36, 13, QString("Peak Detect  %1").arg(u->peak ? "On" : "Off"));
 
-	const struct ui_channel &t = s.ch[s.trig_src];
-	const QString level = lcEng(s.trig_level_div * ui_vdiv(&t), "V"), smart = smartText();
+	const QString level = lcEng(ui_level_volts(u, s.trig_level_div), "V"), smart = smartText();
 	const double pos = ui_trig_div(u);
 
 	put(0, 15, "Trigger", StatusItem::HEAD);

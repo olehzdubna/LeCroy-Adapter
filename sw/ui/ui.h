@@ -54,6 +54,14 @@ struct ui_channel {
 	float probe;			/* and as its ring says (ui_front_end), 0 = no such ring; it goes first */
 };
 
+/* a FET probe that has the coupling and the offset itself (ui_fet_set) */
+struct ui_fet {
+	bool on, ac;			/* ac: it can couple AC too */
+	float atten;
+	float vdiv_max;			/* the highest V/div at the BNC, 0 = as 50 ohm */
+	float offset_max;		/* volts at the BNC, both ways; 0 = as an input without it */
+};
+
 struct ui_settings {
 	struct ui_channel ch[UI_CHANNELS];
 	int tdiv;			/* index into the time/div table: 0 = 1 ns; -1, -2 = 500, 200 ps (RIS) */
@@ -102,6 +110,7 @@ struct ui {
 	bool have_frame;
 	bool single_done;
 	uint8_t overload;		/* inputs the adapter took off 50 ohm (ui_front_end), until they are set again */
+	struct ui_fet fet[UI_CHANNELS];
 	uint8_t preset[UI_CHANNELS];	/* the last one set (ui_preset()), and the channel's settings before */
 	struct ui_channel manual[UI_CHANNELS], set[UI_CHANNELS];
 	uint32_t frames;		/* frames received */
@@ -230,8 +239,18 @@ double ui_trace_tp(const struct ui *u);
 double ui_vdiv_bnc(const struct ui_channel *c);
 double ui_atten(const struct ui_channel *c);
 double ui_vdiv(const struct ui_channel *c);
-/* 50 ohm takes the V/div down to 1 V at the BNC */
+/*
+ * A trigger level in volts of the source: level_div is counted from the screen's middle, where the offset has put another
+ * voltage than 0; not with the trigger coupled AC or LF REJ, which takes the offset away as well.
+ */
+double ui_level_volts(const struct ui *u, float level_div);
+/* the offset's limit, divisions: 10, or a FET probe's own, which can be many screens. With one the offset keeps its volts
+ * when V/div changes, else its divisions */
+float ui_offset_max(const struct ui *u, int ch);
+/* 50 ohm takes the V/div down to 1 V at the BNC; a FET probe has no 50 ohm, and AC only if it can */
 void ui_coupling_set(struct ui *u, int ch, int coupling);
+/* what the adapter says of the FET probe on a channel (probe584), after a frame with its ring; ui_front_end() ends it */
+void ui_fet_set(struct ui *u, int ch, const struct ui_fet *f);
 /* the next attenuation of ui_attens (n = 1) or the one before (-1), without a probe that says its own */
 void ui_atten_step(struct ui *u, int ch, int n);
 /*
@@ -243,7 +262,7 @@ int ui_preset(const struct ui *u, int ch);
 void ui_preset_next(struct ui *u, int ch);
 /*
  * What the adapter says of the inputs in a frame's header: the probes' attenuations into the settings, and an input it took
- * off 50 ohm to Grounded, if the frame was asked for with the settings of now. The inputs so grounded, bit 0 = channel 1.
+ * off 50 ohm (or a FET probe) to Grounded, if the frame was asked for with the settings of now. The inputs so grounded, bit 0 = channel 1.
  */
 unsigned ui_front_end(struct ui *u, const struct wave_hdr *h, bool current);
 /* VAR's grid, about 2 %: 1.00, 1.02 .. 1.98, 2.00, 2.05 .. 4.95, 5.0, 5.1 .. 9.9 per decade; n steps from v */

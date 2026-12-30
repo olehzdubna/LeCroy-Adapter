@@ -70,7 +70,7 @@ the first numbered `roll_first`, and waits up to `timeout_ms` (200 at most) for 
 base or a new `points` starts again (ROLL_START). A frame request, `lc584 init` or 1.5 s without a roll request
 stop it. From 50 µs a sample (a block every 3.2 ms); `roll584` without arguments shows the points, blocks and
 blocks lost (a V/div change that switches relays holds the bus about 12 ms).
-| 64 | `ch[4]` 16 bytes each | `volts_per_div` f32, `offset_div` f32 (the ground level), `counts_per_div` f32 (25 on the 93xx, 32 on the LC584), `coupling` u8 (DC1M, AC1M, GND, DC50), `bwl` u8 (full, 200 MHz, 25 MHz), `range` u8 (model index), `flags` u8 (1 = set by `vert`; 2 = overload at 50 Ω, the input is grounded until its next `vert`; 4 = bits 7:4 are the probe's code, `WAVE_PR_*`). `volts_per_div` is that at the BNC: the screen multiplies by the probe's attenuation |
+| 64 | `ch[4]` 16 bytes each | `volts_per_div` f32, `offset_div` f32 (the ground level), `counts_per_div` f32 (25 on the 93xx, 32 on the LC584), `coupling` u8 (DC1M, AC1M, GND, DC50), `bwl` u8 (full, 200 MHz, 25 MHz), `range` u8 (model index), `flags` u8 (1 = set by `vert`; 2 = overload at 50 Ω, the input is grounded until its next `vert`; 4 = bits 7:4 are the probe's code, `WAVE_PR_*`; for `WAVE_PR_BUS` the command `probe584` says which, and `coupling` and `offset_div` are the FET probe's). `volts_per_div` is that at the BNC: the screen multiplies by the probe's attenuation |
 
 A sample `c` is at `c / counts_per_div` divisions from the screen centre: the offset is analog, so it is already in
 the samples.
@@ -186,7 +186,8 @@ docs/12 §11.18):**
   - Status line: state (TRIG'D / AUTO / WAITING / STOPPED / NO DATA / ERROR), time/div, sample rate, points,
     frames/s.
   - A 10 × 8 division grid.
-  - Ground markers on the left, the trigger level on the right, the trigger time on top.
+  - Ground markers on the left, the trigger level on the right, the trigger time on top. The level stays at its place on the screen; its volts are the
+    source's there, offset included (but not with the trigger coupled AC or LF REJ).
   - The menu column (title, up to 7 soft-key boxes).
   - Channel, trigger and notice lines.
 - **Traces.** Colours: ch1 yellow, ch2 pink, ch3 cyan, ch4 green. Each point is drawn at
@@ -261,7 +262,7 @@ docs/12 §11.18):**
   | MENU 1..7, RETURN | soft keys, close the menu |
   | VOLTS/DIV | 2 mV … 5 V/div (LC584: 10 V/div; clockwise = more sensitive); with VAR on about 2 % a click (1.00, 1.02 … 1.98, 2.00, 2.05 … 4.95, 5.0, 5.1 … 9.9 a decade) |
   | VAR | the active channel's VOLTS/DIV in fine steps from its 1-2-5 value, or back to the nearest 1-2-5 value (LC584 only; the channel menu's V/div box says "V/div VAR", its button does the same) |
-  | OFFSET | 0.04 div (1 count) per step |
+  | OFFSET | 0.04 div (1 count) per step, to ±10 div; with an AP020 to ±20 V at its tip, and in volts when V/div changes (docs/12 §11.43) |
   | TIME/DIV | the 1-2-5 steps (clockwise = faster); on the LC584 roll from 100 ms/div (to 10 s/div): the newest point at the right edge, the trace growing from there, "ROLL" in the status; STOP holds it |
   | DELAY | trigger position, 1 % per step |
   | LEVEL | 0.04 div per step |
@@ -432,7 +433,7 @@ DisplayPort for now; the iPad 3 panel later.
   | Group | MENU 1..4 | MENU 6 (upper knob) | MENU 7 (lower knob) |
   |---|---|---|---|
   | CHANNEL n (CHANNEL n) | trace On/Off, coupling (opens the next one), bandwidth Full/200/25 MHz, FIND OFFSET | offset (key: zero) | V/div |
-  | CHANNEL n (COUPLING) | the manual's: Coupling DC 50 Ω, Grounded, DC 1 MΩ, Grounded, AC 1 MΩ, a list with a key up and one down; V/div Offset NORMAL, ECL (200 mV/div, +1.25 V), TTL (1 V/div, −3 V), as 9.3.0's data have them; BWL OFF, 25, 200 MHz (of this channel) | Probe Atten ×1 to ×10000, a list too; with a coding ring on the connector `Probe sensed` ×n instead | |
+  | CHANNEL n (COUPLING) | the manual's: Coupling DC 50 Ω, Grounded, DC 1 MΩ, Grounded, AC 1 MΩ, a list with a key up and one down; V/div Offset NORMAL, ECL (200 mV/div, +1.25 V), TTL (1 V/div, −3 V), as 9.3.0's data have them; BWL OFF, 25, 200 MHz (of this channel) | Probe Atten ×1 to ×10000, a list too; with a coding ring on the connector `Probe sensed` ×n instead. An AP020 FET probe (docs/12 §11.43): `Probe sensed` AP020 ×10, and Coupling DC 1 MΩ, Grounded, AC 1 MΩ, the probe's own | |
   | TRIGGER SETUP | type Edge, trigger on 1–4, coupling DC/AC/LFREJ/HFREJ/HF, slope Pos/Neg | level (key: zero) | mode Auto/Norm/Single/Stop |
   | TIMEBASE SETUP | the manual's TIMEBASE group for the LC584: Sampling, Sample Clock, Channel Use, Peak Detect (SELECT SEGMENT with Sequence), what is acquired | Sequence | Record up to |
   | DISPLAY SETUP | persistence (docs/25 §1), Dot Join, trace labels | For trace (persistence) | grid intensity, or saturate at (persistence) |

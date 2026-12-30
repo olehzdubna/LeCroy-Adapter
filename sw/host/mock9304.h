@@ -128,6 +128,12 @@ struct mock9304 {
 	uint8_t lc_ee[2048];		/* the board's EEPROM behind the PCD8584 at 0x23410600 */
 	uint8_t iic_ctl, iic_own, iic_clk, iic_out;
 	unsigned iic_state, iic_off;	/* 0 idle, 1 address sent, 2 offset sent, 3 reading (4 = first, dummy read) */
+	uint8_t pb_rom[4][256];		/* the ProBus probes' EEPROMs, buses 0..3; a first byte 0: no probe, no acknowledge */
+	uint8_t pb_port[4][2];		/* and their PCF8574 at 0x46 (data) and 0x42 (control), 8-bit addresses; as after power-up 0xff */
+	uint8_t pb_high[4];		/* the latch of the DAC's high byte, open while control bit 0 is set */
+	unsigned pb_writes;		/* bytes to the ports */
+	int iic_bus;			/* < 0: the board's */
+	bool iic_nack;
 	bool iic_quirk;		/* the word address ignored, the slave address read first, as on the scope */
 	uint8_t lc_trctl[10], lc_trtv;	/* comparator chain and TV/EXT register */
 	uint64_t lc_t0;			/* t_ns at the start */

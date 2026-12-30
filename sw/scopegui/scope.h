@@ -304,6 +304,10 @@ private:
 	Group grp = G_NONE;
 	int segment = 1;		// the segment last selected
 	int cplAt[UI_CHANNELS] = { 2, 2, 2, 2 };	// COUPLING, the line of the list: Grounded is there twice
+	QString probeName[UI_CHANNELS];			// a ProBus probe's, by the adapter's probe584
+	bool probeAsk[UI_CHANNELS] = {};		// its ring is there, and probe584 has not said yet what it is
+	bool probeOut = false;				// probe584 is sent
+	bool probeAnswer(const QString &line, int rc, const QString &output);
 	int trigWith = 0;		// TRIGGER SETUP, "with": Runt's Level, Width, Edge; Slew Rate's dV, dT, Slope
 	QString seqSent;		// the adapter's sequence setting, as sent on this link; empty: off
 	bool recal = true;		// SPECIAL MODES: automatic recalibration

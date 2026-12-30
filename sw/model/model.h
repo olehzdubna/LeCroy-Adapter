@@ -227,7 +227,8 @@ typedef void (*model_log_fn)(void *arg, const char *fmt, ...);
 #define   LMST_TRIGCASC		0x0f
 #define   LMST_SYNC		0x17
 #define   LMST_MCLR		0x1f	/* 0xff after a new program */
-#define LC584_IIC_EEPROM	0x23410600u	/* PCD8584, bus 6: the board's 24LC16, devices 0x50..0x57 */
+#define LC584_IIC(b)		(0x23410000u + 0x100u * (unsigned)(b))	/* PCD8584, bus b: 0..3 the ProBus of input b + 1 */
+#define LC584_IIC_EEPROM	LC584_IIC(6)	/* the board's 24LC16, devices 0x50..0x57 */
 /* bit-serial devices (docs/chips/lc584/strap_status_165.md, hsy425_inputsel.md) */
 #define LC584_SER_SDROV		0x34404000u	/* R, 16 bits: overloads in the high byte; the low byte is no status */
 #define LC584_SER_HSY		0x34416000u	/* W, 32 bits: HSY switchyard paths */
@@ -375,6 +376,8 @@ int pcd8584_init(struct bus *bus, uint32_t s0);
 int pcd8584_read(struct bus *bus, uint32_t s0, uint8_t dev, uint8_t off, uint8_t *buf, unsigned n);
 int pcd8584_read_stop(struct bus *bus, uint32_t s0, uint8_t dev, uint8_t off, uint8_t *buf, unsigned n,
     void (*delay_us)(unsigned), uint8_t *step, uint8_t *s1);
+/* one byte to a device without registers (PCF8574); -EPERM for an EEPROM's address */
+int pcd8584_write(struct bus *bus, uint32_t s0, uint8_t dev, uint8_t v, void (*delay_us)(unsigned));
 /* PCD8584: 6.7.0/8.2.2 init (own address 0x55, 8 MHz, 90 kHz SCL); -ENODEV if S0 does not read back */
 int m93xx_iic_init(struct bus *bus);
 
@@ -1192,6 +1195,34 @@ enum lc584_probe {
 	LPR_X10A, LPR_BUS, LPR_BUSINT, LPR_SHORT, LPR_CODES
 };
 enum lc584_probe lc584_probe_code(uint8_t v);
+
+/*
+ * A probe with the ring LPR_BUS (docs/12 §11.43). probus_read(): the EEPROM of the one on input k. probus_parse(): what it says;
+ * -EINVAL for records that make no sense, -ENOTSUP for a probe that this cannot set (it has its name then). probus_set():
+ * coupling and offset, + moves the trace up, limited to its range; the milliseconds the probe then needs, or -errno. The
+ * input has to be at 50 ohm with offset own. All volts are at the BNC.
+ */
+#define PROBUS_ROM		256
+#define PROBUS_SETTLE_MS	20
+#define PROBUS_SETTLE_AC_MS	150
+struct probus {
+	bool on;			/* probus_set() can be used */
+	char name[16], serial[9];
+	float atten;			/* volts at the tip for one at the BNC */
+	float vdiv_max;			/* the highest V/div it is made for; 0: not given */
+	float zero, step, lo, hi, own;
+	uint8_t port[4];		/* bus addresses of the data and the control port, latch open and closed */
+	uint8_t ctl_dc, ctl_ac;
+	bool has_ac;
+	/* as probus_set() left it */
+	bool set, ac;
+	uint16_t code;
+	uint8_t ctl;
+	float volts;
+};
+int probus_parse(const uint8_t rom[PROBUS_ROM], struct probus *p);
+int probus_read(struct bus *bus, int k, uint8_t rom[PROBUS_ROM], void (*delay_us)(unsigned));
+int probus_set(struct bus *bus, int k, struct probus *p, bool ac, double volts, void (*delay_us)(unsigned));
 /*
  * The VAR data of input k: lc584_var_att() sets the attenuator factors and drops the knots, lc584_var_add() adds a
  * knot to gain step 1, 2 or 5 (code and sensitivity above the last one's). 0, -EINVAL or -ENOSPC.

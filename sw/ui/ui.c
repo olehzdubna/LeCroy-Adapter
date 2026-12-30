@@ -235,9 +235,46 @@ double ui_vdiv(const struct ui_channel *c)
 	return ui_vdiv_bnc(c) * ui_atten(c);
 }
 
+double ui_level_volts(const struct ui *u, float level_div)
+{
+	const struct ui_channel *c = &u->s.ch[u->s.trig_src];
+	const bool dc = u->s.trig_cpl != UI_TCPL_AC && u->s.trig_cpl != UI_TCPL_LFREJ;
+
+	return (double)(level_div - (dc ? c->offset_div : 0)) * ui_vdiv(c);
+}
+
+float ui_offset_max(const struct ui *u, int ch)
+{
+	const struct ui_fet *f = &u->fet[ch];
+
+	return f->on && f->offset_max > 0 ? f->offset_max / (float)ui_vdiv_bnc(&u->s.ch[ch]) : OFFSET_MAX;
+}
+
+static void offset_limit(struct ui *u, int ch)
+{
+	const float max = ui_offset_max(u, ch);
+
+	u->s.ch[ch].offset_div = clampf(u->s.ch[ch].offset_div, -max, max);
+}
+
+/* V/div was was */
+static void vdiv_changed(struct ui *u, int ch, double was)
+{
+	struct ui_channel *c = &u->s.ch[ch];
+
+	if (u->fet[ch].on)
+		c->offset_div = (float)(c->offset_div * was / ui_vdiv_bnc(c));
+	offset_limit(u, ch);
+}
+
 static int range_max(const struct ui *u, const struct ui_channel *c)
 {
-	return c->coupling == WAVE_CPL_DC50 && u->range_max > UI_RANGE_50 ? UI_RANGE_50 : u->range_max;
+	const struct ui_fet *f = &u->fet[c - u->s.ch];
+	int last = (f->on || c->coupling == WAVE_CPL_DC50) && u->range_max > UI_RANGE_50 ? UI_RANGE_50 : u->range_max;
+
+	while (f->on && f->vdiv_max > 0 && last > 0 && ui_ranges[last] > f->vdiv_max * 1.001f)
+		last--;
+	return last;
 }
 
 static void vert_changed(struct ui *u, int ch)
@@ -250,13 +287,26 @@ static void vert_changed(struct ui *u, int ch)
 void ui_coupling_set(struct ui *u, int ch, int coupling)
 {
 	struct ui_channel *c = &u->s.ch[ch];
+	const struct ui_fet *f = &u->fet[ch];
+	const double was = ui_vdiv_bnc(c);
 
+	if (f->on && (coupling == WAVE_CPL_DC50 || (coupling == WAVE_CPL_AC1M && !f->ac)))
+		coupling = WAVE_CPL_DC1M;
 	c->coupling = coupling;
 	if (ui_vdiv_bnc(c) > (double)ui_ranges[range_max(u, c)] * 1.0001) {
 		c->range = range_max(u, c);
 		c->var_vdiv = 0;
+		vdiv_changed(u, ch, was);
 	}
 	vert_changed(u, ch);
+}
+
+void ui_fet_set(struct ui *u, int ch, const struct ui_fet *f)
+{
+	u->fet[ch] = *f;
+	u->s.ch[ch].probe = f->on ? f->atten : 0;
+	if (f->on)
+		ui_coupling_set(u, ch, u->s.ch[ch].coupling);
 }
 
 void ui_atten_step(struct ui *u, int ch, int n)
@@ -311,7 +361,8 @@ void ui_preset_next(struct ui *u, int ch)
 	} else {
 		c->coupling = WAVE_CPL_DC1M;
 		vdiv_set(u, c, sets[next].vdiv / (float)ui_atten(c));
-		c->offset_div = clampf(sets[next].offset / (float)ui_vdiv(c), -OFFSET_MAX, OFFSET_MAX);
+		c->offset_div = sets[next].offset / (float)ui_vdiv(c);
+		offset_limit(u, ch);
 	}
 	u->preset[ch] = (uint8_t)next;
 	u->set[ch] = *c;
@@ -320,7 +371,7 @@ void ui_preset_next(struct ui *u, int ch)
 
 unsigned ui_front_end(struct ui *u, const struct wave_hdr *h, bool current)
 {
-	/* by WAVE_PR_*; the ProBus ones say it over their bus */
+	/* by WAVE_PR_*; the ProBus ones say it over their bus (ui_fet_set) */
 	static const float attens[WAVE_PR_CODES] = { 0, 1, 10, 100, 1, 2, 5, 20, 50, 200, 500, 1000, 10, 0, 0, 0 };
 	unsigned grounded = 0;
 	int ch;
@@ -331,8 +382,17 @@ unsigned ui_front_end(struct ui *u, const struct wave_hdr *h, bool current)
 
 		if (!(w->counts_per_div > 0))		/* an answer without the channels' part */
 			continue;
-		c->probe = w->flags & WAVE_CH_PROBE ? attens[WAVE_CH_PROBE_CODE(w->flags)] : 0;
-		if (current && (w->flags & WAVE_CH_OVERLOAD) && c->coupling == WAVE_CPL_DC50) {
+		if (u->fet[ch].on && (!(w->flags & WAVE_CH_PROBE) || WAVE_CH_PROBE_CODE(w->flags) != WAVE_PR_BUS)) {
+			const float was = c->offset_div;
+
+			u->fet[ch].on = false;
+			offset_limit(u, ch);
+			if (c->offset_div != was)	/* the adapter has the input at the end of its own range */
+				vert_changed(u, ch);
+		}
+		c->probe = u->fet[ch].on ? u->fet[ch].atten :
+		    w->flags & WAVE_CH_PROBE ? attens[WAVE_CH_PROBE_CODE(w->flags)] : 0;
+		if (current && (w->flags & WAVE_CH_OVERLOAD) && (c->coupling == WAVE_CPL_DC50 || (u->fet[ch].on && c->coupling != WAVE_CPL_GND))) {
 			c->coupling = WAVE_CPL_GND;
 			grounded |= 1u << ch;
 		}
@@ -929,8 +989,7 @@ static void menu_key(struct ui *u, int k)
 		if (k == 1) {
 			c->on = !c->on;
 		} else if (k == 2) {
-			c->coupling = c->coupling == WAVE_CPL_DC1M ? WAVE_CPL_AC1M : WAVE_CPL_DC1M;
-			push_vert(u, u->active_ch);
+			ui_coupling_set(u, u->active_ch, c->coupling == WAVE_CPL_DC1M ? WAVE_CPL_AC1M : WAVE_CPL_DC1M);
 		} else if (k == 3) {
 			c->bwl = (c->bwl + 1) % 3;
 			push_vert(u, u->active_ch);
@@ -1002,6 +1061,7 @@ void ui_key(struct ui *u, const char *name)
 	} else if (strcmp(name, "VAR") == 0) {
 		/* VOLTS/DIV in fine steps from the range, or back to the nearest 1-2-5 step */
 		struct ui_channel *c = &u->s.ch[u->active_ch];
+		const double was = ui_vdiv_bnc(c);
 
 		if (!u->var_ok) {
 			ui_notice(u, "VAR: not on this model");
@@ -1011,6 +1071,7 @@ void ui_key(struct ui *u, const char *name)
 					break;
 			c->range = ch;
 			c->var_vdiv = 0;
+			vdiv_changed(u, u->active_ch, was);
 			push_vert(u, u->active_ch);
 		} else {
 			c->var_vdiv = ui_ranges[c->range];
@@ -1025,6 +1086,7 @@ void ui_key(struct ui *u, const char *name)
 				mean += u->data[u->active_ch][i];
 			mean /= (float)u->hdr.points * u->hdr.ch[u->active_ch].counts_per_div;
 			u->s.ch[u->active_ch].offset_div -= mean;
+			offset_limit(u, u->active_ch);
 			push_vert(u, u->active_ch);
 		}
 	} else if (strcmp(name, "TRIGGER SETUP") == 0) {
@@ -1051,6 +1113,7 @@ void ui_key(struct ui *u, const char *name)
 void ui_knob(struct ui *u, const char *name, int delta)
 {
 	struct ui_channel *c = &u->s.ch[u->active_ch];
+	const double was = ui_vdiv_bnc(c);
 	int v;
 
 	if (strcmp(name, "VOLTS/DIV") == 0 && c->var_vdiv > 0) {
@@ -1063,6 +1126,7 @@ void ui_knob(struct ui *u, const char *name, int delta)
 			c->var_vdiv = w;
 			for (c->range = 0; c->range < u->range_max && ui_ranges[c->range + 1] <= w * 1.0001f; c->range++)
 				;
+			vdiv_changed(u, u->active_ch, was);
 			push_vert(u, u->active_ch);
 			if (u->active_ch == u->s.trig_src)
 				push_trigger(u);
@@ -1071,12 +1135,14 @@ void ui_knob(struct ui *u, const char *name, int delta)
 		v = clampi(c->range - delta, 0, range_max(u, c));	/* clockwise: more sensitive */
 		if (v != c->range) {
 			c->range = v;
+			vdiv_changed(u, u->active_ch, was);
 			push_vert(u, u->active_ch);
 			if (u->active_ch == u->s.trig_src)
 				push_trigger(u);
 		}
 	} else if (strcmp(name, "OFFSET") == 0) {
-		c->offset_div = clampf(c->offset_div + 0.04f * (float)delta, -OFFSET_MAX, OFFSET_MAX);
+		c->offset_div += 0.04f * (float)delta;
+		offset_limit(u, u->active_ch);
 		push_vert(u, u->active_ch);
 	} else if (strcmp(name, "TIME/DIV") == 0) {
 		v = clampi(u->s.tdiv - delta, ris_on(u) ? UI_TDIV_RIS : u->tdiv_min, TDIVS - 1);	/* clockwise: faster */

@@ -237,6 +237,9 @@ void Scope::adapterUp(bool up, const QString &why)
 	stAsked.invalidate();
 	stSeq = {};
 	stShots.clear();
+	probeOut = false;
+	for (QString &n : probeName)
+		n.clear();
 	if (up) {
 		adapter = "adapter " + adapterHost;
 		stLink.since = QDateTime::currentDateTime();
@@ -291,11 +294,26 @@ void Scope::frontEnd(const struct wave_hdr *h, const FrameAsk &ask)
 {
 	float was[UI_CHANNELS];
 
-	for (int i = 0; i < UI_CHANNELS; i++)
+	for (int i = 0; i < UI_CHANNELS; i++) {
 		was[i] = u->s.ch[i].probe;
+		const unsigned f = h->ch[i].flags;
+		const bool bus = (f & WAVE_CH_PROBE) && WAVE_CH_PROBE_CODE(f) == WAVE_PR_BUS;
+
+		if (!(h->ch[i].counts_per_div > 0))
+			continue;
+		if (!bus && !probeName[i].isEmpty())
+			notice(QString("channel %1: %2 removed").arg(i + 1).arg(probeName[i]));
+		if (!bus)
+			probeName[i].clear();
+		probeAsk[i] = bus && probeName[i].isEmpty();
+	}
+	if (!probeOut && std::find(probeAsk, probeAsk + UI_CHANNELS, true) != probeAsk + UI_CHANNELS) {
+		probeOut = true;
+		wl.ask("probe584");
+	}
 	const unsigned grounded = ui_front_end(u, h, ask.settled && std::memcmp(&u->s, &ask.settings, sizeof(u->s)) == 0);
 	for (int i = 0; i < UI_CHANNELS; i++) {
-		if (u->s.ch[i].probe != was[i])
+		if (u->s.ch[i].probe != was[i] && probeName[i].isEmpty())
 			notice(u->s.ch[i].probe > 0 ? QString("channel %1: probe x%2").arg(i + 1).arg(double(u->s.ch[i].probe)) :
 			    QString("channel %1: probe removed").arg(i + 1));
 		if (grounded & (1u << i)) {
@@ -303,6 +321,43 @@ void Scope::frontEnd(const struct wave_hdr *h, const FrameAsk &ask)
 			qWarning("overload: channel %d grounded", i + 1);
 		}
 	}
+}
+
+// true: the answer to frontEnd()'s question, a line for each ProBus probe:
+// "probe <n> <name> <serial> <x> <highest V/div at the BNC> <dc|dc,ac> <offset> <its limit, V at the tip>", or "probe <n> <name>" for one the adapter cannot set
+bool Scope::probeAnswer(const QString &line, int rc, const QString &output)
+{
+	if (line != "probe584")
+		return false;
+	probeOut = false;
+	if (rc != 0) {			// firmware from before it: asked once, not with every frame
+		for (int i = 0; i < UI_CHANNELS; i++)
+			if (probeAsk[i])
+				probeName[i] = "ProBus";
+		return true;
+	}
+	for (const QString &l : output.split('\n', Qt::SkipEmptyParts)) {
+		const QStringList f = l.split(' ', Qt::SkipEmptyParts);
+		const int ch = f.size() >= 3 && f[0] == "probe" ? f[1].toInt() - 1 : -1;
+
+		if (ch < 0 || ch >= UI_CHANNELS || !probeAsk[ch])
+			continue;
+		probeAsk[ch] = false;
+		probeName[ch] = f[2] == "-" ? "ProBus" : f[2];
+		struct ui_fet fet = {};
+		if (f.size() >= 7) {
+			fet.atten = f[4].toFloat();
+			fet.vdiv_max = f[5].toFloat();
+			fet.ac = f[6].split(',').contains("ac");
+			fet.on = fet.atten > 0;
+			fet.offset_max = fet.on && f.size() >= 9 ? f[8].toFloat() / fet.atten : 0;
+		}
+		ui_fet_set(u, ch, &fet);
+		notice(QString("channel %1: %2").arg(ch + 1).arg(probeName[ch]) +
+		    (fet.on ? QString(" x%1").arg(double(fet.atten)) : ", not supported"));
+	}
+	emit changed();
+	return true;
 }
 
 // a request to the adapter when none is out
@@ -363,7 +418,7 @@ void Scope::adapterDone(const QString &line, int rc, const QString &output)
 		powerOffHost(rc == 0);
 		return;
 	}
-	if (statusAnswer(line, rc, output) || rc == 0)
+	if (probeAnswer(line, rc, output) || statusAnswer(line, rc, output) || rc == 0)
 		return;
 	const QString why = output.trimmed().section('\n', -1);
 
@@ -790,7 +845,7 @@ void Scope::channelMenus(LcGroup &g)
 	m[0].sel = c.on ? 0 : 1;
 	m[0].press = [&c] { c.on = !c.on; };
 	m[1].title = "coupling";
-	m[1].value = lcCoupling(c.coupling, true) + (ui_atten(&c) != 1 ? QString("\nprobe x%1").arg(ui_atten(&c)) : "");
+	m[1].value = lcCoupling(c.coupling, true) + (ui_atten(&c) != 1 ? QString("\n%1 x%2").arg(u->fet[ch].on ? probeName[ch] : "probe").arg(ui_atten(&c)) : "");
 	m[1].press = [this] { grp = G_COUPLING; };
 	m[2].title = "bandwidth";
 	m[2].items = QStringList{ "Full", "200MHz", "25MHz" };
@@ -818,14 +873,16 @@ void Scope::couplingMenus(LcGroup &g)
 	static const int limits[] = { WAVE_BWL_FULL, WAVE_BWL_25M, WAVE_BWL_200M };
 	const int ch = u->active_ch;
 	struct ui_channel &c = u->s.ch[ch];
+	// a FET probe has its own: no 50 ohm, and AC with some
+	const int first = u->fet[ch].on ? 2 : 0, last = u->fet[ch].on && !u->fet[ch].ac ? 3 : 4;
 	LcMenu *m = g.slot;
 	int &at = cplAt[ch];
 
-	if (order[at] != c.coupling)		// set elsewhere: an overload, a preset
-		at = int(std::find(order, order + 5, c.coupling) - order);
-	const auto go = [this, ch, &at](int d) {
-		return [this, ch, &at, d] {
-			const int to = std::clamp(at + d, 0, 4);
+	if (order[at] != c.coupling || at < first || at > last)	// set elsewhere: an overload, a preset, another probe
+		at = int(std::find(order + first, order + last + 1, c.coupling) - order);
+	const auto go = [this, ch, &at, first, last](int d) {
+		return [this, ch, &at, d, first, last] {
+			const int to = std::clamp(at + d, first, last);
 
 			if (to != at)
 				ui_coupling_set(u, ch, order[at = to]);
@@ -834,8 +891,8 @@ void Scope::couplingMenus(LcGroup &g)
 	g.name = QString("CHANNEL %1").arg(ch + 1);
 	m[0].title = "Coupling";
 	m[0].list = true;
-	m[0].items = QStringList{ "DC 50\u03a9", "Grounded", "DC 1M\u03a9", "Grounded", "AC 1M\u03a9" };
-	m[0].sel = at;
+	m[0].items = QStringList{ "DC 50\u03a9", "Grounded", "DC 1M\u03a9", "Grounded", "AC 1M\u03a9" }.mid(first, last - first + 1);
+	m[0].sel = at - first;
 	m[0].press = go(-1);
 	m[1].press = go(1);
 	m[2].title = "V/div Offset";
@@ -852,17 +909,17 @@ void Scope::couplingMenus(LcGroup &g)
 	};
 	if (c.probe > 0) {
 		m[5].title = "Probe sensed";
-		m[5].value = QString("x%1").arg(double(c.probe));
+		m[5].value = (u->fet[ch].on ? probeName[ch] + " " : QString()) + QString("x%1").arg(double(c.probe));
 		return;
 	}
 	// five lines of the attenuations, with the present one in the middle where there are enough
 	const int now = int(std::find(ui_attens, ui_attens + UI_ATTENS, float(ui_atten(&c))) - ui_attens);
-	const int first = std::clamp(now - 2, 0, UI_ATTENS - 5);
+	const int top = std::clamp(now - 2, 0, UI_ATTENS - 5);
 	m[5].title = "Probe Atten";
 	m[5].list = true;
-	for (int i = first; i < first + 5; i++)
+	for (int i = top; i < top + 5; i++)
 		m[5].items << QString("x%1").arg(double(ui_attens[i]));
-	m[5].sel = now - first;
+	m[5].sel = now - top;
 	m[5].press = [this, ch] { ui_atten_step(u, ch, -1); };
 	m[6].press = [this, ch] { ui_atten_step(u, ch, 1); };
 	m[5].turn = [this, ch](int d) { ui_atten_step(u, ch, d); };
@@ -903,7 +960,6 @@ void Scope::triggerMenus(LcGroup &g)
 	if (const struct ui_limits *q = ui_limits(u)) {
 		// the manual's SMART TRIGGER menus for Glitch, Interval and Dropout; the level and the mode have keys of their own
 		const bool runt = s.trig_type == UI_TRIG_RUNT, slew = s.trig_type == UI_TRIG_SLEW, width = s.trig_type == UI_TRIG_WIDTH;
-		const double vdiv = ui_vdiv(&s.ch[s.trig_src]);
 
 		if (s.trig_type == UI_TRIG_DROPOUT) {
 			m[3].title = "after last";
@@ -920,10 +976,10 @@ void Scope::triggerMenus(LcGroup &g)
 			m[3].press = [this] { trigWith = (trigWith + 1) % 3; };
 			if (trigWith == 0) {
 				m[5].title = "upper level";
-				m[5].value = lcEng(s.trig_upper_div * vdiv, "V");
+				m[5].value = lcEng(ui_level_volts(u, s.trig_upper_div), "V");
 				m[5].turn = [this](int d) { ui_upper_turn(u, d); };
 				m[6].title = "lower level";
-				m[6].value = lcEng(s.trig_level_div * vdiv, "V");
+				m[6].value = lcEng(ui_level_volts(u, s.trig_level_div), "V");
 				m[6].turn = [this](int d) { ui_knob(u, "LEVEL", d); };
 				return;
 			}
@@ -955,7 +1011,7 @@ void Scope::triggerMenus(LcGroup &g)
 		return;
 	}
 	m[5].title = "level";
-	m[5].value = lcEng(s.trig_level_div * ui_vdiv(&s.ch[s.trig_src]), "V");
+	m[5].value = lcEng(ui_level_volts(u, s.trig_level_div), "V");
 	m[5].turn = [this](int d) { ui_knob(u, "LEVEL", d); };
 	m[5].press = [this, &s] {
 		s.trig_level_div = 0;
@@ -977,7 +1033,7 @@ QString Scope::smartText() const
 	const struct ui_limits &q = s.lim[s.trig_type - 1];
 	QString t = s.trig_type == UI_TRIG_WIDTH ? "width" : s.trig_type == UI_TRIG_INTERVAL ? "interval" :
 	    s.trig_type == UI_TRIG_DROPOUT ? "dropout" :
-	    QString(s.trig_type == UI_TRIG_RUNT ? "runt to " : "slew to ") + lcEng(s.trig_upper_div * ui_vdiv(&s.ch[s.trig_src]), "V");
+	    QString(s.trig_type == UI_TRIG_RUNT ? "runt to " : "slew to ") + lcEng(ui_level_volts(u, s.trig_upper_div), "V");
 
 	if (q.lt_on)
 		t += " \u2264 " + lcEng(q.lt_s, "s");

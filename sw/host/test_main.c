@@ -2857,6 +2857,89 @@ static double zero_level(struct mock9304 *m, struct lc584_regs *r, int k)
 	return sum / 200.0;
 }
 
+/* the ProBus probes: records like an AP020's, one that is not known, records that make no sense, the ports */
+static void put_float(uint8_t *p, float f)
+{
+	uint32_t v;
+
+	memcpy(&v, &f, 4);
+	p[0] = (uint8_t)v, p[1] = (uint8_t)(v >> 8), p[2] = (uint8_t)(v >> 16), p[3] = (uint8_t)(v >> 24);
+}
+
+static void test_probus(void)
+{
+	/* made up, but for the numbers of the ports and couplings */
+	uint8_t rom[PROBUS_ROM] = { 0x01, 8, 0, 'A', 'P', '0', '2', '0', 0x04, 6, 0x12, 0x34, 0xab, 0xcd, 0x11, 6, 0, 0, 0, 0,
+	    0x15, 6, 0, 0, 0, 0, 0x21, 10, 0, 0, 0, 0, 0, 0, 0, 0, 0x22, 11, 0, 0, 0, 0, 0, 0, 0, 0, 1,
+	    0x24, 7, 1, 0x46, 0x42, 1, 0, 0x34, 6, 0, 0x10, 0, 0x42, 0x36, 4, 2, 4 };
+	static const struct { double v; unsigned code; } sets[] = {
+		{ 0, 0x8000 }, { 1, 0xb334 }, { -1, 0x4ccd }, { 2.25, 0xe667 }, { -3, 0x199a }, { 0, 0x8000 } };	/* +-2 V is its range */
+	uint8_t got[PROBUS_ROM], bad[PROBUS_ROM];
+	struct mock9304 m;
+	struct bus_port port;
+	struct model_info mi;
+	struct lc584_regs r = { 0 };
+	struct probus p;
+	unsigned i, n, code;
+
+	put_float(rom + 16, 10);
+	put_float(rom + 22, 0.1f);
+	put_float(rom + 28, 2.5f);
+	put_float(rom + 32, 5.0f / 65536);
+	put_float(rom + 38, -2);
+	put_float(rom + 42, 2);
+	lc584_setup(&m, &port);
+	CHECK(lc584_init(&bus, &mi, &r, lc584_delay, &m, log_fn, NULL) == 0);
+	memset(m.pb_port, 0xff, sizeof(m.pb_port));
+	memset(m.pb_high, 0xff, sizeof(m.pb_high));
+	CHECK(probus_read(&bus, 2, got, NULL) != 0 && probus_read(&bus, 4, got, NULL) == -EINVAL);	/* no probe */
+	memcpy(m.pb_rom[2], rom, sizeof(rom));
+	CHECK(probus_read(&bus, 2, got, NULL) == 0 && memcmp(got, rom, sizeof(rom)) == 0);
+	CHECK(probus_read(&bus, 1, got, NULL) != 0 && probus_read(&bus, 2, got, NULL) == 0);
+	CHECK(probus_parse(got, &p) == 0 && p.on && strcmp(p.name, "AP020") == 0 && strcmp(p.serial, "1234ABCD") == 0 &&
+	    p.atten == 10 && p.vdiv_max == 0.1f && p.lo == -2 && p.hi == 2 && p.own == 0 && p.has_ac && p.ctl_dc == 0x10 && p.ctl_ac == 0x42);
+	/* the code reaches the latch and the port whole, and the latch is closed when the low byte comes */
+	for (i = 0; i < sizeof(sets) / sizeof(sets[0]); i++) {
+		CHECK(probus_set(&bus, 2, &p, false, sets[i].v, NULL) == PROBUS_SETTLE_MS && p.set && !p.ac);
+		code = (unsigned)m.pb_high[2] << 8 | m.pb_port[2][0];
+		CHECK(code == sets[i].code && code == p.code);
+		CHECK(fabs((double)p.volts - (sets[i].v > 2 ? 2 : sets[i].v < -2 ? -2 : sets[i].v)) < 5.0 / 65536 + 1e-6);
+		CHECK(m.pb_port[2][1] == 0x10);
+	}
+	n = m.pb_writes;
+	CHECK(probus_set(&bus, 2, &p, false, 0, NULL) == 0 && m.pb_writes == n);	/* nothing new */
+	CHECK(probus_set(&bus, 2, &p, true, 0, NULL) == PROBUS_SETTLE_AC_MS && m.pb_port[2][1] == 0x42 && p.ac);
+	CHECK(probus_set(&bus, 2, &p, true, 0.5, NULL) == PROBUS_SETTLE_MS);
+	CHECK(m.pb_writes == n + 8 && pcd8584_write(&bus, LC584_IIC(2), 0x50, 0, NULL) == -EPERM && m.pb_writes == n + 8);
+	m.pb_rom[2][0] = 0;		/* pulled off: an error, and everything again on the next one */
+	CHECK(probus_set(&bus, 2, &p, true, 0.5, NULL) == 0);
+	CHECK(probus_set(&bus, 2, &p, true, 0.6, NULL) < 0 && !p.set);
+	m.pb_rom[2][0] = 1;
+	CHECK(probus_set(&bus, 2, &p, true, 0.6, NULL) >= 0 && p.set && m.pb_writes == n + 12);
+
+	/* others */
+	memcpy(bad, rom, sizeof(bad));
+	bad[6] = '5';
+	CHECK(probus_parse(bad, &p) == -ENOTSUP && !p.on && strcmp(p.name, "AP050") == 0);
+	CHECK(probus_set(&bus, 2, &p, false, 0, NULL) == -EINVAL);
+	memcpy(bad, rom, sizeof(bad));
+	bad[60] = 0;				/* without the list of couplings: DC only */
+	CHECK(probus_parse(bad, &p) == 0 && !p.has_ac && probus_set(&bus, 2, &p, true, 0, NULL) == -EINVAL);
+	for (i = 1; i < 62; i += rom[i]) {	/* a length of 1, and one beyond the end */
+		memcpy(bad, rom, sizeof(bad));
+		bad[i] = 1;
+		CHECK(probus_parse(bad, &p) == -EINVAL && !p.on);
+		bad[i] = 0xff;
+		CHECK(probus_parse(bad, &p) != 0 && !p.on);
+	}
+	memset(bad, 0xff, sizeof(bad));
+	CHECK(probus_parse(bad, &p) == -EINVAL);
+	memset(bad, 0, sizeof(bad));
+	CHECK(probus_parse(bad, &p) == -EINVAL);
+	CHECK(m.violations == 0);
+	mock9304_free(&m);
+}
+
 static void test_lc584_zero(void)
 {
 	static const int steps[] = { 1, 2, 5 };
@@ -4137,6 +4220,70 @@ static void test_ui_coupling(void)
 	h->ch[2].counts_per_div = 32;
 	CHECK(ui_front_end(&u, h, true) == 0 && c->probe == 0 && ui_atten(c) == 10);
 
+	/* a FET probe: its ring, then what it is; its V/div limit, its couplings; and its end */
+	{
+		static const struct ui_fet ap = { true, true, 10, 0.1f, 2 }, dc = { true, false, 10, 0, 0 };
+
+		h->ch[2].flags = WAVE_CH_SET | WAVE_CH_PROBE | WAVE_PR_BUS << 4;
+		CHECK(ui_front_end(&u, h, true) == 0 && c->probe == 0 && ui_atten(c) == 10);
+		c->range = 9;
+		c->atten = 0;
+		ui_coupling_set(&u, 2, WAVE_CPL_DC50);
+		ui_fet_set(&u, 2, &ap);
+		CHECK(ui_atten(c) == 10 && c->coupling == WAVE_CPL_DC1M && c->range == 5 && fabs(ui_vdiv(c) - 1) < 1e-6);
+		CHECK(w.ch[2].coupling == WAVE_CPL_DC1M && w.ch[2].range == 5);
+		ui_knob(&u, "VOLTS/DIV", -3);
+		CHECK(c->range == 5);
+		/* its offset: -5 V at 1 V/div, kept in volts down to 20 mV/div, by VAR too, and its limit of 20 V */
+		c->offset_div = -5;
+		ui_knob(&u, "VOLTS/DIV", 100);
+		CHECK(c->range == 0 && fabsf(c->offset_div + 250) < 1e-3f && w.ch[2].offset_div == c->offset_div);
+		ui_knob(&u, "OFFSET", 25);
+		CHECK(fabsf(c->offset_div + 249) < 1e-3f);
+		ui_key(&u, "VAR");
+		ui_knob(&u, "VOLTS/DIV", -40);
+		CHECK(c->var_vdiv > 0.003f && fabs(c->offset_div * ui_vdiv(c) + 4.98) < 1e-4);
+		ui_key(&u, "VAR");
+		CHECK(c->var_vdiv == 0 && fabs(c->offset_div * ui_vdiv(c) + 4.98) < 1e-4);
+		ui_knob(&u, "OFFSET", -1000000);
+		CHECK(fabs(c->offset_div * ui_vdiv(c) + 20) < 1e-3);
+		ui_knob(&u, "VOLTS/DIV", -100);
+		CHECK(c->range == 5 && fabsf(c->offset_div + 20) < 1e-3f);
+		/* a trigger level is the source's voltage, unless the coupling takes the offset away */
+		i = u.s.trig_src;
+		u.s.trig_src = 2;
+		c->offset_div = -5;
+		CHECK(fabs(ui_level_volts(&u, 0.5f) - 5.5) < 1e-6);
+		u.s.trig_cpl = UI_TCPL_AC;
+		CHECK(fabs(ui_level_volts(&u, 0.5f) - 0.5) < 1e-6);
+		u.s.trig_cpl = UI_TCPL_DC;
+		u.s.trig_src = i;
+		c->offset_div = -20;
+		ui_coupling_set(&u, 2, WAVE_CPL_AC1M);
+		CHECK(c->coupling == WAVE_CPL_AC1M);
+		CHECK(ui_front_end(&u, h, true) == 0 && ui_atten(c) == 10 && u.fet[2].on);
+		h->ch[2].flags |= WAVE_CH_OVERLOAD;
+		CHECK(ui_front_end(&u, h, false) == 0 && ui_front_end(&u, h, true) == 4 && c->coupling == WAVE_CPL_GND);
+		CHECK(ui_front_end(&u, h, true) == 0);
+		h->ch[2].flags &= (uint8_t)~WAVE_CH_OVERLOAD;
+		ui_fet_set(&u, 2, &dc);
+		ui_coupling_set(&u, 2, WAVE_CPL_AC1M);
+		CHECK(c->coupling == WAVE_CPL_DC1M);
+		ui_knob(&u, "VOLTS/DIV", -100);
+		CHECK(c->range == UI_RANGE_50);
+		h->ch[2].flags = WAVE_CH_SET | WAVE_CH_PROBE;
+		c->offset_div = -15;		/* more than the input alone can: its limit, and the adapter hears of it */
+		CHECK(ui_front_end(&u, h, true) == 0 && !u.fet[2].on && c->probe == 0 && ui_atten(c) == 1);
+		CHECK(c->offset_div == -10 && w.ch[2].offset_div == -10);
+		c->offset_div = 2;		/* without a probe the divisions stay */
+		ui_knob(&u, "VOLTS/DIV", 1);
+		CHECK(c->offset_div == 2);
+		ui_knob(&u, "VOLTS/DIV", -100);
+		CHECK(c->range == 11);
+		u.overload = 0;
+		c->atten = 10;
+	}
+
 	/* ECL, TTL, and back; through the x10 probe */
 	c->range = 5;
 	c->var_vdiv = 0;
@@ -4499,7 +4646,7 @@ static void all_pers(void)
 static void (*const tests[])(void) = {
 	test_bus_basics, test_block_and_trace, test_serial, test_identify, test_identify_lc584,
 	test_clkgen, test_ds3231, test_lc584_bustest, test_lc584_buffer, test_lc584_init, test_lc584_calbnc, test_lc584_cal, test_lc584_acq, test_lc584_trig,
-	test_lc584_coupling, test_lc584_zero, test_lc584_var, test_lc584_rate, test_lc584_use, test_lc584_cross, test_lc584_seq, test_ui_seq, test_ui_peak, test_ui_burst, test_ui_hist, test_ui_cross, test_lc584_ris, test_ui_ris, test_lc584_smart, test_ui_smart, test_lc584_rec_read, test_lc584_edge, test_lc584_vert, test_init,
+	test_lc584_coupling, test_probus, test_lc584_zero, test_lc584_var, test_lc584_rate, test_lc584_use, test_lc584_cross, test_lc584_seq, test_ui_seq, test_ui_peak, test_ui_burst, test_ui_hist, test_ui_cross, test_lc584_ris, test_ui_ris, test_lc584_smart, test_ui_smart, test_lc584_rec_read, test_lc584_edge, test_lc584_vert, test_init,
 	test_mtb_read, test_overload, test_fe, test_acq, test_acq_read, test_trig, test_tcal, test_vcal,
 	test_cal937, test_panel, test_panel_ready, test_panel_init_after_reset, test_panel_map, test_ui,
 	test_ui_var, test_ui_coupling, test_ui_record, test_ui_roll,

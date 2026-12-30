@@ -92,10 +92,12 @@ Full offsets: docs/03 §7.2.
 ## 5. Other buses
 
 - Probe EEPROMs and ProBus devices use the other buses (`e37e4`, `i2c_prom_program_verify` e399c, `eff7c`,
-  `f0788`, `f2190`, `fc3b0`) [read]. Bus-to-net mapping for those [open].
+  `f0788`, `f2190`, `fc3b0`) [read]. Buses 0 to 3 are the ProBus of BNC 1 to 4 (bus 2 = BNC 3 [measured, AP020]), 4 EXT, 5 the CAL
+  connector, 6 the board's EEPROM [read]. What is in an AP020 and how it is set: docs/12 §11.43.
+- Each bus needs the initialisation of §3 before its first use; without it the status register gives a bus error [measured].
 - No firmware access to the second 24LC16 was identified [open].
 
 ## 6. Open questions
 
-- Bus number ↔ SSDA net mapping (A..D, E, P, I, S) [open].
+- Which of SSDA_E, _P, _I and _S are buses 4 to 7 [open]; A to D are 0 to 3 (§5).
 - PCD8584 clock source on the board (to confirm S2 = 0x18) [open].

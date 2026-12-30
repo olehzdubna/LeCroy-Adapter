@@ -412,10 +412,17 @@ static bool iic_access(struct mock9304 *m, unsigned reg, bool write, uint16_t *d
 	const uint8_t v = (uint8_t)*data;
 
 	if (reg == 2 && !write) {
-		*data = m->iic_state == 0 ? 0x81 : 0x00;	/* PIN, bus free; or a byte done and acknowledged */
+		/* PIN, bus free; or a byte done, and whether it was acknowledged */
+		*data = m->iic_state == 0 && !m->iic_nack ? 0x81 : m->iic_nack ? 0x08 : 0x00;
 	} else if (reg == 2) {
 		m->iic_ctl = v;
-		if (v == 0xc5)
+		m->iic_nack = false;
+		if (v == 0xc5 && m->iic_bus >= 0 && (m->pb_rom[m->iic_bus][0] == 0 ||
+		    ((m->iic_out & 0xfe) != 0xa0 && m->iic_out != 0x46 && m->iic_out != 0x42)))
+			m->iic_nack = true;
+		else if (v == 0xc5 && m->iic_bus >= 0 && (m->iic_out & 0xf0) != 0xa0)
+			m->iic_state = 6;
+		else if (v == 0xc5)
 			m->iic_state = (m->iic_out & 0xf0) != 0xa0 ? 0 : (m->iic_out & 1) ? 4 : 1;
 		else if (v == 0xc3)
 			m->iic_state = 0;
@@ -429,7 +436,8 @@ static bool iic_access(struct mock9304 *m, unsigned reg, bool write, uint16_t *d
 		else if (m->iic_state == 5)
 			*data = (uint8_t)m->iic_out, m->iic_state = 3;
 		else
-			*data = m->lc_ee[m->iic_off & 0x7ff], m->iic_off = (m->iic_off + 1) & 0x7ff;
+			*data = m->iic_bus >= 0 ? m->pb_rom[m->iic_bus][m->iic_off & 0xff] : m->lc_ee[m->iic_off & 0x7ff],
+			m->iic_off = (m->iic_off + 1) & 0x7ff;
 	} else if (m->iic_ctl == 0x80) {
 		m->iic_own = v;
 	} else if (m->iic_ctl == 0xa0) {
@@ -440,6 +448,13 @@ static bool iic_access(struct mock9304 *m, unsigned reg, bool write, uint16_t *d
 		if (!m->iic_quirk)
 			m->iic_off = (unsigned)(m->iic_out & 0x0e) << 7 | v;
 		m->iic_state = 2;
+	} else if (m->iic_state == 2 && m->iic_ctl != 0xc3) {
+		violation(m, "data written into an I2C EEPROM", 0x23410000u);
+	} else if (m->iic_state == 6) {
+		m->pb_port[m->iic_bus][m->iic_out == 0x42] = v;
+		m->pb_writes++;
+		if (m->pb_port[m->iic_bus][1] & 1)
+			m->pb_high[m->iic_bus] = m->pb_port[m->iic_bus][0];
 	} else {
 		m->iic_out = v;
 	}
@@ -872,7 +887,11 @@ static bool lc584_access(struct mock9304 *m, uint32_t a, int width, bool write, 
 		if (!(m->calosc & 0x10))
 			nco_off(m);
 		break;
-	case 0x23410600u:						/* PCD8584, bus 6 */
+	case 0x23410000u: case 0x23410100u: case 0x23410200u: case 0x23410300u:	/* PCD8584, the probes' buses */
+		m->iic_bus = (int)(a >> 8 & 3);
+		return iic_access(m, reg, write, data);
+	case 0x23410600u:						/* bus 6 */
+		m->iic_bus = -1;
 		return iic_access(m, reg, write, data);
 	case 0x23420000u:						/* MST429, write only */
 		if (reg > 0x1f)

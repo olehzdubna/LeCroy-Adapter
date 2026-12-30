@@ -194,6 +194,24 @@ int pcd8584_read_stop(struct bus *bus, uint32_t s0, uint8_t dev, uint8_t off, ui
 	return rv;
 }
 
+int pcd8584_write(struct bus *bus, uint32_t s0, uint8_t dev, uint8_t v, void (*delay_us)(unsigned))
+{
+	uint8_t step, s1;
+	int rv;
+
+	if ((dev & 0x78) == 0x50)
+		return -EPERM;
+	rv = start_addr(bus, s0, (uint8_t)(dev << 1), delay_us, &step, &s1);
+	if (rv != 0)
+		return rv;
+	rv = bus_write8(bus, s0, v) != 0 ? -EIO : wait_pin_us(bus, s0, delay_us, &s1);
+	if (rv == 0 && (s1 & S1_LRB))
+		rv = -EIO;
+	if (bus_write8(bus, s0 + 2, CTL_STOP) != 0 && rv == 0)
+		rv = -EIO;
+	return rv;
+}
+
 int m93xx_iic_init(struct bus *bus)
 {
 	return pcd8584_init(bus, M93_IIC + 0x100u * M93_IIC_EEPROM_BUS);

@@ -3631,3 +3631,72 @@ and the adapter's netlist with BCK at 20 MHz (`sim.py`, three delay corners).
   frame of an open input at 2 mV/div is then still 0.10 to 0.16 div from where it settles, against 0.4 div and off the screen.
 - With CAL on input 2, the run that was due came once and first, before plain frames (the picture stands for 0.27 s), a sequence of
   10 segments and a roll, and all three worked [measured]. Not tried: a change of temperature, the hourly run, RIS [open].
+
+### 11.43 ProBus: the AP020 FET probe (2026-12-30)
+
+- **How the probe says what it is:** its coding ring gives ADC0858 code 20, window 13 of the 9.3.0 table, "ask over the bus" [measured, input 3]. The
+  bus is the input's own: PCD8584 bus 0 to 3 for BNC 1 to 4 [read; bus 2 = BNC 3 measured]. The controller answers a bus only
+  after its initialisation there; before that a read of its status gives a bus error [measured].
+- **In the probe:** an EEPROM at address 0x50 (7-bit) with records of type, length and data, and two PCF8574 ports. The records used here:
+
+  | Type | What | This AP020 |
+  |---|---|---|
+  | 0x01, 0x04 | name, serial number | AP020 |
+  | 0x11 | attenuation | 10 |
+  | 0x15 | highest V/div at the BNC | 0.1 (1 V/div at the tip) |
+  | 0x21 | offset DAC: volts at code 0, volts a code | 2.3925, 73.04 µV |
+  | 0x22 | offset range at the BNC | ±2 V (±20 V at the tip) |
+  | 0x24 | offset port: protocol, two addresses, latch open and closed | 1; 0x23 and 0x21 (7-bit); 1, 0 |
+  | 0x34 | control byte by coupling, after one unused byte | DC 0x10, Grounded 0x00, AC 0x42 |
+  | 0x36 | couplings | DC 1 MΩ, AC 1 MΩ |
+  | 0x41 | delay | 7.7 ns (not used here) |
+
+- **Offset and coupling** [read; DC and the offset measured]: the code is (volts at the BNC - zero) / step, its low 16 bits. Four one-byte writes: the
+  high byte to the data port, the control byte with the latch open and with it closed to the other port, the low byte to the data port.
+- **The scope's side** [read]: the input is at 50 Ω for DC and AC, with no offset of its own; Grounded is the input's. ±12 V are always on
+  the connector. After power-up the ports are all ones: the output is then above +2 V at the BNC, so an AP020 needs this to work at all [measured].
+- **First test by a script** (input 3, tip open, 50 mV/div at the BNC): offset 0 gives +1.3 mV at the BNC, +1 V at the tip +101.0 mV, -1 V -98.7 mV: 1 V
+  moves the trace by 99.6 and 100.0 mV. Noise 1.55 mV rms at the BNC, 15 mV at the tip.
+- **In the firmware:** `sw/model/probus.c`. Twice a second the ring is looked at; code 13 twice in a row and the EEPROM is read, the coupling and
+  offset of the last `vert` go into the probe, and the input to 50 Ω. Taken off, the input goes back to 1 MΩ with the same settings. `vert`
+  is as without a probe, `dc50` being DC; a V/div above the probe's highest becomes that. Not during a sequence or roll. Nothing is ever written to the EEPROM:
+  `pcd8584_write()` refuses its address. AP021 and AP022 are the same class in 9.3.0 and are taken too [not tried]; other ProBus
+  probes show their name and are left alone.
+- `probe584` lists the probes, `rom <n>` prints the EEPROM as read, `again` reads them anew (an AP020 changed for another within a second).
+- **On the scope** (fw 1230-1309, `tools/probe584.py`, tip open, 25.9 °C): recognised after the start of the adapter. With offsets of -3, 0 and 3 div the trace is
+  within 0.05 div of its place at DC and AC and 0.09 div Grounded, from 50 mV to 1 V/div at the tip, already in the first frame. Noise in mV rms at the
+  tip:
+
+  | V/div at the tip | 50 mV | 100 mV | 200 mV | 500 mV | 1 V |
+  |---|---|---|---|---|---|
+  | DC | 2.8 | 3.5 | 5.9 | 14.5 | 28.1 |
+  | AC | 3.8 | 3.9 | 6.2 | 14.2 | 28.1 |
+  | Grounded (the scope's part) | 2.3 | 2.9 | 5.6 | 13.4 | 28.0 |
+
+- **With a signal** (fw 1230-1315, `tools/probe584.py HOST 3 --cal`): the tip on the CAL BNC, whose DC level goes up by a known step:
+
+  | V/div at the tip | 1 V | 500 mV | 200 mV | 100 mV |
+  |---|---|---|---|---|
+  | Step of the CAL BNC | 900 mV | 900 mV | 450 mV | 150 mV |
+  | Read | 905.2 mV | 906.0 mV | 452.5 mV | 151.9 mV |
+  | Ratio | 1.006 | 1.007 | 1.006 | 1.013 |
+
+  A 1 kHz square wave of 1 V reads +3 to +1013 mV at DC and -504 to +509 mV at AC. It was in every one of some 3500 frames, among them those right after
+  changes of V/div, offset, coupling and a zero run.
+- **Put on and off while the scope runs** [measured, input 3]: off, the input is back at 1 MΩ and gets its zero (§11.42); on again, the probe is read and set.
+  The screen says "AP020 removed" and "AP020 x10".
+- **On the screen:** the V/div at the tip, COUPLING without 50 Ω, "Probe sensed: AP020 x10".
+- **Offset:** the screen's knob goes to the probe's own ±20 V at the tip, 1000 divisions at 20 mV/div; an input without such a probe ends at ±10 divisions. With the
+  probe the offset keeps its volts when V/div changes, without it its divisions, as before. So a ripple on a supply: -5 V at 1 V/div, then turn V/div
+  up. `probe584` gives the limit as its last number, the header's `offset_div` is what the DAC has (73 µV a step, 0.7 mV at the tip).
+- **The offset against a known level** (fw 1230-1331, scopegui r0.58, the tip on the CAL BNC, an offset of minus its DC level):
+
+  | V/div at the tip | Offset | CAL BNC | Read | Trace off the middle | Offset changed by | Trace moved by |
+  |---|---|---|---|---|---|---|
+  | 100 mV | -10 div | 1000 mV | 1012.4 mV | +0.13 div | 20 mV | 20.5 mV |
+  | 50 mV | -20 div | 1000 mV | 1007.7 mV | +0.17 div | 20 mV | 20.2 mV |
+  | 20 mV | -25 div | 500 mV | 506.6 mV | +0.35 div | 10 mV | 10.2 mV |
+
+  Offsets above 1 V at the tip are not measured: they need a higher known voltage [open].
+- **The trigger level's volts** on the screen now have the offset in them, on every input: `level584.py` found the level at the same place on the screen with
+  offsets of -2.5 to +0.5 div (§11.30), so the source's voltage there is (level - offset) x V/div.

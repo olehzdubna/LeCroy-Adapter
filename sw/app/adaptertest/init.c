@@ -25,6 +25,7 @@
  *   iic init | rd bus dev off n   main-board PCD8584 I2C (93xx; bus 6 = calibration EEPROM)
  *   wdadc              main-board ADC0858: probe sense, CALMON, board temperature (NTC on IN7)
  *   zero584 [now|auto on|off|clear]   LC584: the inputs' zeros by the scope itself (docs/12 §11.42)
+ *   probe584 [again|rom <n>]   LC584: the ProBus probes on its inputs (docs/12 §11.43)
  *   vcal9374 [ch|all] [V/div|all]   937x vertical calibration at 1 Mohm DC (docs/19 §2.15), after init9374
  *   vert <ch|all> <V/div> [dc|ac] [off div]   calibrated range at 1 Mohm (9304 and 937x); cal save keeps it
  *   t16                docs/16 §4 steps 2-3 with expected answers
@@ -125,6 +126,19 @@ static struct {
 	unsigned scans, fails;
 	float temp;		/* the board's by the NTC, over some scans; 0: none yet */
 } probes;
+/* the ProBus probes (docs/12 §11.43), by input; and the last vert, for a probe that comes or goes */
+static struct {
+	struct probus p;
+	uint8_t tries;		/* to read it, since its ring was seen */
+	bool done;		/* read, or given up */
+	uint8_t rom[PROBUS_ROM];
+	bool known;		/* there was a vert: */
+	uint8_t cpl;
+	double vdiv;
+	float off;
+	uint32_t bwl;
+} pb[4];
+#define PROBUS_TRIES	10
 /* the inputs' zeros by the scope itself (l584_zero), by input and the path it is on: 1 Mohm, the other */
 static struct {
 	bool off;		/* zero584 auto off */
@@ -989,6 +1003,7 @@ static unsigned l584_zero_due(void)
 static int l584_zero(unsigned inputs)
 {
 	const uint64_t t0 = rtems_clock_get_uptime_nanoseconds();
+	uint64_t hold_end;
 	unsigned k, done, hold = 0;
 	int rv;
 
@@ -1006,7 +1021,9 @@ static int l584_zero(unsigned inputs)
 		if (p == 0 && hold < ZERO_HOLD_AC_MS)
 			hold = lregs.cpl[k] == CPL_AC1M ? ZERO_HOLD_AC_MS : ZERO_HOLD_DC_MS;
 	}
-	zc.hold_ns = rtems_clock_get_uptime_nanoseconds() + hold * 1000000ull;
+	hold_end = rtems_clock_get_uptime_nanoseconds() + hold * 1000000ull;
+	if (hold_end > zc.hold_ns)	/* a FET probe may still settle (l584_vert) */
+		zc.hold_ns = hold_end;
 	zc.runs++;
 	zc.fails += rv != 0;
 	zc.rv = rv;
@@ -1116,6 +1133,132 @@ static int cmd_zero584(int argc, char **argv)
 	return 0;
 }
 
+/* a line for each input with a ProBus probe: probe <n> <name> <serial> <x> <highest V/div at the BNC> <dc|dc,ac> <offset> <its limit, V at the tip>;
+ * probe <n> <name or -> for one that cannot be set */
+static int cmd_probe584(int argc, char **argv)
+{
+	unsigned k, i;
+
+	if (argc == 2 && strcmp(argv[1], "again") == 0) {
+		for (k = 0; k < 4; k++) {
+			pb[k].done = pb[k].done && probes.code[k] != LPR_BUS;
+			pb[k].tries = 0;
+			pb[k].p.set = false;
+		}
+		return 0;
+	}
+	if (argc == 3 && strcmp(argv[1], "rom") == 0 && argv[2][0] >= '1' && argv[2][0] <= '4' && argv[2][1] == 0) {
+		k = (unsigned)(argv[2][0] - '1');
+		for (i = 0; pb[k].done && i < PROBUS_ROM; i++)
+			printf("%02x%s", pb[k].rom[i], i % 16 == 15 ? "\n" : " ");
+		return pb[k].done ? 0 : 1;
+	}
+	if (argc != 1) {
+		printf("usage: probe584 [again | rom <1..4>]\n");
+		return 1;
+	}
+	for (k = 0; k < 4; k++) {
+		const struct probus *p = &pb[k].p;
+
+		if (pb[k].done && p->on)
+			printf("probe %u %s %s %g %g %s %.4f %g\n", k + 1, p->name, p->serial[0] != 0 ? p->serial : "-", (double)p->atten,
+			    (double)p->vdiv_max, p->has_ac ? "dc,ac" : "dc", (double)(p->volts * p->atten),
+			    (double)((p->hi < -p->lo ? p->hi : -p->lo) * p->atten));
+		else if (pb[k].done)
+			printf("probe %u %s\n", k + 1, p->name[0] != 0 ? p->name : "-");
+	}
+	return 0;
+}
+
+static void l584_delay_us(unsigned us);
+
+/* the highest V/div with a FET probe */
+static double l584_probe_vdiv(const struct probus *p)
+{
+	return p->vdiv_max > 0 && (double)p->vdiv_max < LC584_VDIV_MAX_50 ? (double)p->vdiv_max : LC584_VDIV_MAX_50;
+}
+
+/*
+ * lc584_vert_var() with the probe that is on the input: a FET probe has the coupling and the offset, the input is at
+ * 50 ohm with none. Grounded is the input's own. The caller has the lock.
+ */
+static int l584_vert(int k, double vdiv, enum m93xx_coupling cpl, float off, uint32_t bwl)
+{
+	struct probus *p = &pb[k].p;
+	uint64_t until;
+	int rv, ms;
+
+	if (p->on) {	/* also what then fails: a probe being pulled off gets no answer, and the input has it afterwards */
+		if (vdiv > l584_probe_vdiv(p) * 1.0001) {	/* the screen's first vert comes before it knows the probe */
+			vdiv = l584_probe_vdiv(p);
+			printf("ch%d: the %s goes up to %g V/div, set to that\n", k + 1, p->name, vdiv);
+		}
+		pb[k].known = true;
+		pb[k].cpl = (uint8_t)cpl;
+		pb[k].vdiv = vdiv;
+		pb[k].off = off;
+		pb[k].bwl = bwl;
+	}
+	if (!p->on || cpl == CPL_GND) {
+		rv = lc584_vert_var(&bus, &lregs, k, vdiv, cpl, off, bwl, delay_ms, NULL);
+	} else {
+		ms = probus_set(&bus, k, p, cpl == CPL_AC1M && p->has_ac, off * vdiv, l584_delay_us);
+		if (ms < 0) {
+			printf("ch%d: the probe does not answer (%d)\n", k + 1, ms);
+			return ms;
+		}
+		rv = lc584_vert_var(&bus, &lregs, k, vdiv, CPL_DC50, (float)((double)p->own / vdiv), bwl, delay_ms, NULL);
+		until = rtems_clock_get_uptime_nanoseconds() + (unsigned)ms * 1000000ull;
+		if (ms > 0 && until > zc.hold_ns)
+			zc.hold_ns = until;
+	}
+	if (rv >= 0) {
+		pb[k].known = true;
+		pb[k].cpl = (uint8_t)cpl;
+		pb[k].vdiv = vdiv;
+		pb[k].off = off;
+		pb[k].bwl = bwl;
+	}
+	return rv;
+}
+
+/* a probe on input k was put on, or taken off: with the lock, and no sequence or roll */
+static void l584_probe_new(int k)
+{
+	const bool on = pb[k].p.on;
+	enum m93xx_coupling cpl = (enum m93xx_coupling)pb[k].cpl;
+	int rv;
+
+	if (probes.code[k] != LPR_BUS) {
+		pb[k].done = false;
+		pb[k].tries = 0;
+		memset(&pb[k].p, 0, sizeof(pb[k].p));
+		if (!on)
+			return;
+		printf("ch%d: probe removed\n", k + 1);
+	} else {
+		rv = probus_read(&bus, k, pb[k].rom, l584_delay_us);
+		if (rv == 0)
+			rv = probus_parse(pb[k].rom, &pb[k].p);
+		/* the contacts may still bounce */
+		if (rv != 0 && rv != -ENOTSUP && ++pb[k].tries < PROBUS_TRIES)
+			return;
+		pb[k].done = true;
+		if (!pb[k].p.on) {
+			printf("ch%d: %s\n", k + 1, rv == -ENOTSUP ? pb[k].p.name : "the probe's EEPROM cannot be read");
+			return;
+		}
+		printf("ch%d: probe %s, x%g\n", k + 1, pb[k].p.name, (double)pb[k].p.atten);
+		if (cpl == CPL_DC50)
+			cpl = CPL_DC1M;
+	}
+	/* not one that lc584 fe, gain or offset has set by hand */
+	if (pb[k].known && !(zc.raw & (1u << k)))
+		l584_vert(k, pb[k].vdiv, cpl, pb[k].off, pb[k].bwl);
+	else if (pb[k].p.on)
+		probus_set(&bus, k, &pb[k].p, false, 0, l584_delay_us);
+}
+
 /*
  * The LC584 every 30 ms: the overload of the inputs on 50 ohm, and twice a second the ADC0858 with the probes' rings
  * (about 1 ms), but not into a sequence. It waits up to a second for a moment when nobody has the bus.
@@ -1162,6 +1305,9 @@ static void lc_watch(void)
 				probes.last[k] = c;
 			}
 			probes.known = probes.scans > 1;
+			for (k = 0; k < 4 && l584_acq_free(); k++)
+				if ((probes.code[k] == LPR_BUS) != pb[k].done)
+					l584_probe_new((int)k);
 			if (v[7] > 0 && v[7] < 255) {
 				const float t = (float)ntc_temp(v[7]);
 
@@ -1842,7 +1988,7 @@ static int vert_lc584(int argc, char **argv, double vdiv, double off)
 	zc.set_ns = rtems_clock_get_uptime_nanoseconds();
 	for (k = k0; k <= k1 && rv >= 0; k++) {
 		bwl = argc > 5 ? bits[b] : lregs.fe[k] & (LFE_BWL_200M | LFE_BWL_25M);
-		rv = lc584_vert_var(&bus, &lregs, k, vdiv, cpls[c].cpl, (float)off, bwl, delay_ms, NULL);
+		rv = l584_vert(k, vdiv, cpls[c].cpl, (float)off, bwl);
 		if (rv == 0)
 			zc.raw &= (uint8_t)~(1u << k);
 		if (rv == -ENODATA)
@@ -2788,6 +2934,7 @@ static int l584_init(model_log_fn log)
 		    "no LC584 acquisition board");
 	zc.raw = 0;
 	memset(zc.at_ns, 0, sizeof(zc.at_ns));
+	memset(pb, 0, sizeof(pb));	/* the probes again, by the next scan */
 	l584.rec = 1072;		/* lc584_init: 100 MS/s */
 	l584.ris = 0;
 	l584.std_tried = false;
@@ -4899,12 +5046,17 @@ static void wave_ch_lc584(struct wave_ch *c, int k)
 	    lregs.cpl[k] == CPL_DC50 ? WAVE_CPL_DC50 : WAVE_CPL_DC1M;
 	c->bwl = bwl & LFE_BWL_25M ? WAVE_BWL_25M : bwl ? WAVE_BWL_200M : WAVE_BWL_FULL;
 	_Static_assert((int)WAVE_PR_X10 == LPR_X10 && (int)WAVE_PR_CODES == LPR_CODES, "probe codes");
+	/* a ProBus probe once probe584 knows it */
 	c->flags = (uint8_t)((lregs.overload & (1u << k) ? WAVE_CH_OVERLOAD : 0) |
-	    (probes.known ? WAVE_CH_PROBE | (unsigned)probes.code[k] << 4 : 0));
+	    (probes.known && (probes.code[k] != LPR_BUS || pb[k].done) ? WAVE_CH_PROBE | (unsigned)probes.code[k] << 4 : 0));
 	if (lregs.range[k] == 0)
 		return;
 	c->volts_per_div = lregs.vdiv[k] > 0 ? lregs.vdiv[k] : (float)m93xx_range_vdiv(lregs.range[k]);
 	c->offset_div = lregs.offset_div[k];
+	if (pb[k].p.on && lregs.cpl[k] == CPL_DC50) {	/* the probe has them */
+		c->coupling = pb[k].p.ac ? WAVE_CPL_AC1M : WAVE_CPL_DC1M;
+		c->offset_div = pb[k].p.volts / c->volts_per_div;
+	}
 	c->range = lregs.range[k];
 	c->flags |= WAVE_CH_SET;
 }
@@ -6170,6 +6322,7 @@ LOCKED(cmd_ilv584)
 LOCKED(cmd_level584)
 LOCKED(cmd_lz584)
 LOCKED(cmd_zero584)
+LOCKED(cmd_probe584)
 LOCKED(cmd_vvar584)
 LOCKED(cmd_tb)
 LOCKED(cmd_rec)
@@ -6266,6 +6419,7 @@ static rtems_task Init(rtems_task_argument arg)
 	    "<zero> <kappa>]: LC584 VAR data (cal save keeps it)", cmd_vvar584_locked);
 	rtems_shell_add_cmd("zero584", "adapter", "zero584 [now | auto on|off | clear]: LC584, the inputs' zeros by the scope itself",
 	    cmd_zero584_locked);
+	rtems_shell_add_cmd("probe584", "adapter", "probe584 [again | rom <1..4>]: the LC584's ProBus probes", cmd_probe584_locked);
 	rtems_shell_add_cmd("lz584", "adapter", "lz584 [<1..4> <11 numbers>]: LC584 50 ohm path (cal save keeps it)", cmd_lz584_locked);
 	rtems_shell_add_cmd("mtb", "adapter", "mtb [off [n]]: 9304 MTB411 registers, fixed-time read (docs/16 3.3a)",
 	    cmd_mtb_locked);

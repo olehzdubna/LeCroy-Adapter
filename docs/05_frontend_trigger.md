@@ -355,7 +355,7 @@ keep their last frame. HSY430 routing is via `out3/out1` and the `_TRSY` registe
   "Failure reading the Probe EEPROM.", `FUN_000e3abc`). Probe objects are built in `FUN_000e184c` /
   `FUN_000e5934` (DA18xx), and attenuation in `FUN_000efbe8`. The "Incompatible Probe Version",
   "Probe Gate Array Version" and "DDFA Probe" strings belong to the DDFA disk-drive probe option
-  (`FUN_0005aaec`), not to ProBus.
+  (`FUN_0005aaec`), not to ProBus. The EEPROM's records and the FET probes' offset and coupling: docs/12 §11.43.
 
 ---------------------------------------------------------------------------------------------------
 
