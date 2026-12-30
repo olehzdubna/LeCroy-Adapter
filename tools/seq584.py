@@ -5,12 +5,13 @@ BNC 1; hardware trigger on it.
      the grid through the trigger; the time from a segment's end to the next one's start, and the frames' time
      and plain triggered frames at slow rates
   2. the order: the frequency changes on the way, and the segments show it from one place on
-  3. the triggers' times by the scope's stamps, against the signal's period
+  3. the triggers' times by the scope's stamps, against the signal's period; at the fast rates the edges in the records, too
   4. STOP on the way, AUTO's end without triggers, a new time base
 Needs lc584 init with the V/div table and the wave port free (stop the screen first). Ends with calbnc default."""
 import os, re, socket, statistics as st, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bbbcmd import Adapter  # noqa: E402
+from burst584 import edge  # noqa: E402
 from wavecat import frame, PORT, REQ_AUTO, REQ_FORCE, REQ_SEQ, SEQ_ALL, ST_RETRY  # noqa: E402
 import record584 as rec  # noqa: E402
 
@@ -31,6 +32,49 @@ def off_grid(h, hz):
     if not e or any((round(t / half) % 2 == 0) != r for t, r in e):
         return None
     return max(abs(t - round(t / half) * half) for t, r in e)
+
+
+def stamps(cmd, seq, run, times):
+    """the triggers' times against an even grid. CAL's own edges come up to 1.3 ns late now and then with HBCKC at 32 MHz (docs/12
+    §11.25), so at the fast rates it also looks at the edges in the records of the farthest: they have to be at the trigger as in the nearest"""
+    for ns, hz, use in ((0.5, 10000, '1234'), (0.25, 10000, '12'), (0.125, 10000, '1'), (0.25, 10000, '1'), (2, 5000, '1'),
+                        (10, 10000, '1234'), (100, 1000, '1234'), (10000, 1000, '1234')):
+        cmd(f'calbnc cal square {hz} 1000')
+        cmd('seq584 off')
+        cmd(f'tb584 {ns} 1000 exact 0 {use}')
+        cmd('seq584 100')
+        run(1000)
+        p = times()
+        per = 1e9 / (125e6 * int((2**32 - 1) * hz / 125e6) / 2**32)
+        d = [(q[0] - p[0][0]) * 1e6 for q in p]
+        k = [round(x / per) for x in d]
+        if len(p) != 100 or any(b <= a for a, b in zip(k, k[1:])):
+            verdict(False, f'{use} {ns} ns: {len(p)} stamps, periods {k[:8]}')
+            continue
+        # the grid through most of them: once more without the far ones
+        near = range(100)
+        for _ in range(3):
+            mk, md = st.mean(k[i] for i in near), st.mean(d[i] for i in near)
+            f = sum((k[i] - mk) * (d[i] - md) for i in near) / sum((k[i] - mk) ** 2 for i in near)
+            e = [y - md - f * (x - mk) for x, y in zip(k, d)]
+            near = [i for i in range(100) if abs(e[i]) < 0.6]
+            if len(near) < 80:
+                break
+        ad = [(q[1] - q[0]) * 1000 for q in p]
+        ok = len(near) >= 80 and max(map(abs, e)) < 1.5 and abs(f / per - 1) < 1e-4
+        text = (f'{use:4} {ns} ns, {hz} Hz: period {(f / per - 1) * 1e6:+.1f} ppm, off the grid sd {st.pstdev(e):.3f} ns, '
+                f'at most {max(map(abs, e)):.3f}, {100 - len(near)} over 0.6')
+        if ns <= 0.5:
+            by = sorted(range(100), key=lambda i: abs(e[i]))
+            at = []
+            for i in by[:4] + by[-4:]:
+                h = seq(1000, pos=i + 1)
+                x = edge(h['trig_pos'], h['data'][1]) if h['status'] & 1 and h['seg'] == i + 1 else None
+                at.append(99. if x is None else x * h['sample_ns'] * h['decim'])
+            off = max(abs(x - st.median(at[:4])) for x in at)
+            ok &= off < 0.1
+            text += f'; the edges of the 4 farthest and nearest within {off:.3f} ns of one place from the trigger'
+        verdict(ok, f'{text}; adapter clock off by up to {max(map(abs, ad)):.0f} us')
 
 
 def main():
@@ -118,27 +162,7 @@ def main():
                         f'edges {n[cut - 2:cut + 3]}')
 
             print('3. time stamps')
-            for ns, hz, use in ((0.5, 10000, '1234'), (0.25, 10000, '12'), (0.125, 10000, '1'), (0.25, 10000, '1'), (2, 5000, '1'),
-                                (10, 10000, '1234'), (100, 1000, '1234'), (10000, 1000, '1234')):
-                cmd(f'calbnc cal square {hz} 1000')
-                cmd('seq584 off')
-                cmd(f'tb584 {ns} 1000 exact 0 {use}')
-                cmd('seq584 100')
-                run(1000)
-                p = times()
-                per = 1e9 / (125e6 * int((2**32 - 1) * hz / 125e6) / 2**32)
-                d = [(q[0] - p[0][0]) * 1e6 for q in p]
-                k = [round(x / per) for x in d]
-                if len(p) != 100 or any(b <= a for a, b in zip(k, k[1:])):
-                    verdict(False, f'{use} {ns} ns: {len(p)} stamps, periods {k[:8]}')
-                    continue
-                f = sum(a * b for a, b in zip(k, d)) / sum(a * a for a in k)
-                e = [x - a * f for x, a in zip(d, k)]
-                ad = [(q[1] - q[0]) * 1000 for q in p]
-                lim = 1.0                       # the 10 kHz edge itself: sd 0.2 ns at every rate
-                verdict(max(map(abs, e)) < lim and abs(f / per - 1) < 1e-4, f'{use:4} {ns} ns, {hz} Hz: period '
-                        f'{(f / per - 1) * 1e6:+.1f} ppm, off the grid sd {st.pstdev(e):.3f} ns, at most {max(map(abs, e)):.3f}; '
-                        f'adapter clock off by up to {max(map(abs, ad)):.0f} us')
+            stamps(cmd, seq, run, times)
 
             print('4. ends')
             cmd('calbnc cal square 1000 1000')

@@ -18,4 +18,4 @@ do_install() {
 
 FILES:${PN} += "${systemd_unitdir}/system-shutdown"
 
-RDEPENDS:${PN} = "lc-adapter-net python3-core python3-io python3-threading"
+RDEPENDS:${PN} = "lc-adapter-net python3-core python3-datetime python3-io python3-threading"

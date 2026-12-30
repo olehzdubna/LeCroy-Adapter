@@ -8,9 +8,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "bus.h"
 #include "clkgen.h"
+#include "ds3231.h"
 #include "fp.h"
 #include "fp_map.h"
 #include "mock9304.h"
@@ -416,6 +418,47 @@ static void test_clkgen(void)
 	CHECK(clkgen_window(good, 100, &mid) == 99 && mid == 0);
 }
 
+/* every day of 2000-2099 against the C library's calendar */
+static void test_ds3231(void)
+{
+	static const uint8_t noon[7] = { 0x59, 0x30, 0x72, 3, 0x30, 0x92, 0x26 };	/* 12 h: 12:30:59 PM, 30 Dec 2026 */
+	static const char *const none[] = { "", "26123001470", "2612300147000", "26123O014700", "261301000000", "260001000000",
+		"270229000000", "260431000000", "260400000000", "261230240000", "261230006000", "261230000060" };
+	uint8_t r[7], q[7];
+	unsigned bad = 0;
+	char s[16];
+
+	for (int64_t day = 0; day < 36525; day++) {
+		const time_t t = (time_t)(946684800 + day * 86400 + day * 7919 % 86400);
+		struct tm tm;
+
+		gmtime_r(&t, &tm);
+		strftime(s, sizeof(s), "%y%m%d%H%M%S", &tm);
+		ds3231_registers(t, r);
+		bad += ds3231_seconds(r) != t || ds3231_parse(s) != t || r[3] != (tm.tm_wday + 6) % 7 + 1;
+		snprintf(s, sizeof(s), "%02x%02x%02x%02x%02x%02x", r[6], r[5] & 0x7f, r[4], r[2], r[1], r[0]);
+		bad += ds3231_parse(s) != t;
+	}
+	CHECK(bad == 0);
+
+	CHECK(ds3231_seconds(noon) == ds3231_parse("261230123059"));
+	memcpy(q, noon, 7);
+	q[2] = 0x52;		/* 12 AM */
+	CHECK(ds3231_seconds(q) == ds3231_parse("261230003059"));
+	q[2] = 0x53;		/* 13 AM */
+	CHECK(ds3231_seconds(q) == -1);
+	memcpy(q, noon, 7);
+	q[5] = 0x12;		/* 1926: as the chip starts without a battery, 1 Jan 1900 */
+	CHECK(ds3231_seconds(q) == -1);
+	memcpy(q, noon, 7);
+	q[0] = 0x5a;
+	CHECK(ds3231_seconds(q) == -1);
+	memset(q, 0xff, 7);	/* nobody on the bus */
+	CHECK(ds3231_seconds(q) == -1);
+	for (unsigned i = 0; i < sizeof(none) / sizeof(none[0]); i++)
+		CHECK(ds3231_parse(none[i]) == -1);
+}
+
 static void lc584_setup(struct mock9304 *m, struct bus_port *port)
 {
 	setup(m, port);
@@ -643,6 +686,7 @@ static void test_lc584_cal(void)
 	CHECK(m.nframes == 10 && m.frames[9].dev == 0x12 && m.lc_fe[2] == 0x127600 && r.fe[2] == 0x127600);
 	/* nothing watches the overload: no 50 ohm */
 	CHECK(lc584_fe_set(&bus, &r, 1, LFE_NORMAL(1) | LFE_LZ, lc584_delay, &m) == -EINVAL);
+	CHECK(lc584_fe_set(&bus, &r, 1, lc584_fe_word(1, M93_RANGE_MIN + 3, CPL_DC50, 0), lc584_delay, &m) == -EPERM);
 	CHECK(lc584_fe_set(&bus, &r, 4, LFE_NORMAL(0), lc584_delay, &m) == -EINVAL);
 	CHECK(lc584_fe_set(&bus, &r, -1, LFE_NORMAL(0), lc584_delay, &m) == -EINVAL);
 	CHECK(m.nframes == 10 && r.fe[1] == 0x407600);
@@ -981,7 +1025,7 @@ static void test_lc584_var(void)
 	lc584_setup(&m, &port);
 	memset(&r, 0, sizeof(r));
 	CHECK(lc584_init(&bus, &mi, &r, lc584_delay, &m, log_fn, NULL) == 0);
-	CHECK(lc584_var_point(&r, 0, 0.7, &range, &v) == -ENODATA);		/* no data yet */
+	CHECK(lc584_var_point(&r, 0, 0.7, CPL_DC1M, &range, &v) == -ENODATA);		/* no data yet */
 	for (k = 0; k < 4; k++) {
 		CHECK(lc584_var_att(&r, k, 9.85, 97.0) == 0);
 		for (i = 0; i < 3; i++)
@@ -998,21 +1042,21 @@ static void test_lc584_var(void)
 	CHECK(lc584_var_add(&r, 0, 3, 14000, 4000, 9000, -6e-5) == -EINVAL && lc584_var_add(&r, 0, 1, 14000, 4000,
 	    9000, 6e-5) == -EINVAL);
 	/* the values of the table are its entries */
-	CHECK(lc584_var_point(&r, 1, 0.5, &range, &v) == 0 && range == M93_RANGE_MIN + 7 && v.gain == 1007);
-	CHECK(lc584_var_point(&r, 1, 0.002, &range, &v) == 0 && range == M93_RANGE_MIN && v.gain == 1000);
-	CHECK(lc584_var_point(&r, 1, 5.0, &range, &v) == 0 && range == M93_RANGE_MAX && v.gain == 1010);
+	CHECK(lc584_var_point(&r, 1, 0.5, CPL_DC1M, &range, &v) == 0 && range == M93_RANGE_MIN + 7 && v.gain == 1007);
+	CHECK(lc584_var_point(&r, 1, 0.002, CPL_DC1M, &range, &v) == 0 && range == M93_RANGE_MIN && v.gain == 1000);
+	CHECK(lc584_var_point(&r, 1, 5.0, CPL_DC1M, &range, &v) == 0 && range == M93_RANGE_MAX && v.gain == 1010);
 	/* any other: the path of the table's setting below, the code of 32 counts a division */
 	for (vd = 0.00201; vd < 10; vd *= 1.0137) {
 		const int jj = vd < 0.005 ? 0 : vd < 0.01 ? 1 : vd < 0.1 ? 2 : vd < 1 ? 5 : 8;
 		const double att = vd < 0.1 ? 1 : vd < 1 ? 9.85 : 97.0, want = LC584_COUNTS_PER_DIV * att / vd;
 		const int st = vd < 0.005 ? 5 : vd < 0.01 ? 2 : 1;
 
-		if (lc584_var_point(&r, 2, vd, &range, &v) != 0) {
+		if (lc584_var_point(&r, 2, vd, CPL_DC1M, &range, &v) != 0) {
 			CHECK(0);
 			continue;
 		}
-		CHECK(range >= M93_RANGE_MIN + jj && (lc584_fe_word(2, range, false, 0) & LFE_ATT1M_100) ==
-		    (lc584_fe_word(2, M93_RANGE_MIN + jj, false, 0) & LFE_ATT1M_100));
+		CHECK(range >= M93_RANGE_MIN + jj && (lc584_fe_word(2, range, CPL_DC1M, 0) & LFE_ATT1M_100) ==
+		    (lc584_fe_word(2, M93_RANGE_MIN + jj, CPL_DC1M, 0) & LFE_ATT1M_100));
 		s = var_curve(v.gain, st);
 		/* one code is 0.03 % at most here; the cubic between knots 1024 apart on this smooth curve, 0.5 % */
 		if (fabs(s / want - 1) > worst)
@@ -1022,23 +1066,23 @@ static void test_lc584_var(void)
 	}
 	CHECK(worst < 0.005);
 	/* 10 V: /100, x1; beyond the ends: refused */
-	CHECK(lc584_var_point(&r, 0, 10.0, &range, &v) == 0 && range == M93_RANGE_MAX + 1 &&
-	    (lc584_fe_word(0, range, false, 0) & LFE_ATT1M_100) == LFE_ATT1M_100);
-	CHECK(lc584_var_point(&r, 0, 10.5, &range, &v) == -EINVAL && lc584_var_point(&r, 0, 0.0019, &range, &v) ==
+	CHECK(lc584_var_point(&r, 0, 10.0, CPL_DC1M, &range, &v) == 0 && range == M93_RANGE_MAX + 1 &&
+	    (lc584_fe_word(0, range, CPL_DC1M, 0) & LFE_ATT1M_100) == LFE_ATT1M_100);
+	CHECK(lc584_var_point(&r, 0, 10.5, CPL_DC1M, &range, &v) == -EINVAL && lc584_var_point(&r, 0, 0.0019, CPL_DC1M, &range, &v) ==
 	    -EINVAL);
-	CHECK(lc584_var_point(&r, 0, 0.0999, &range, &v) == 0 && lc584_var_point(&r, 0, 0.051, &range, &v) == 0);
+	CHECK(lc584_var_point(&r, 0, 0.0999, CPL_DC1M, &range, &v) == 0 && lc584_var_point(&r, 0, 0.051, CPL_DC1M, &range, &v) == 0);
 	r.var[0].att[1] = 50;		/* 10 V would need 160 counts/V: below the first knot */
-	CHECK(lc584_var_point(&r, 0, 10.0, &range, &v) == -ENODATA);
+	CHECK(lc584_var_point(&r, 0, 10.0, CPL_DC1M, &range, &v) == -ENODATA);
 	/* the DACs and the front end */
-	CHECK(lc584_vert_var(&bus, &r, 1, 0.7, false, 0.5f, 0, lc584_delay, &m) == 0);
-	CHECK(lc584_var_point(&r, 1, 0.7, &range, &v) == 0);
-	CHECK(m.lc_dac[0][LDAC_GAIN(1)] == v.gain && r.fe[1] == m.lc_fe[1] && r.fe[1] == lc584_fe_word(1, range, false, 0));
+	CHECK(lc584_vert_var(&bus, &r, 1, 0.7, CPL_DC1M, 0.5f, 0, lc584_delay, &m) == 0);
+	CHECK(lc584_var_point(&r, 1, 0.7, CPL_DC1M, &range, &v) == 0);
+	CHECK(m.lc_dac[0][LDAC_GAIN(1)] == v.gain && r.fe[1] == m.lc_fe[1] && r.fe[1] == lc584_fe_word(1, range, CPL_DC1M, 0));
 	CHECK(fabsf(r.vdiv[1] - 0.7f) < 1e-6f && r.range[1] == M93_RANGE_MIN + 7 && fabsf(r.offset_div[1] - 0.5f) < 0.02f);
-	CHECK(lc584_vert_var(&bus, &r, 1, 0.5, false, 0, 0, lc584_delay, &m) == 0 && r.gain[1] == 1007 &&
+	CHECK(lc584_vert_var(&bus, &r, 1, 0.5, CPL_DC1M, 0, 0, lc584_delay, &m) == 0 && r.gain[1] == 1007 &&
 	    fabsf(r.vdiv[1] - 0.5f) < 1e-6f);
-	CHECK(lc584_vert_var(&bus, &r, 1, 10.0, false, 0, 0, lc584_delay, &m) == 0 && r.range[1] == M93_RANGE_MAX);
-	CHECK(lc584_vert_var(&bus, &r, 1, 0.7, false, 0, LFE_DC, lc584_delay, &m) == -EINVAL);
-	CHECK(lc584_vert_set(&bus, &r, 1, M93_RANGE_MIN + 3, false, 0, 0, lc584_delay, &m) == 0 &&
+	CHECK(lc584_vert_var(&bus, &r, 1, 10.0, CPL_DC1M, 0, 0, lc584_delay, &m) == 0 && r.range[1] == M93_RANGE_MAX);
+	CHECK(lc584_vert_var(&bus, &r, 1, 0.7, CPL_DC1M, 0, LFE_DC, lc584_delay, &m) == -EINVAL);
+	CHECK(lc584_vert_set(&bus, &r, 1, M93_RANGE_MIN + 3, CPL_DC1M, 0, 0, lc584_delay, &m) == 0 &&
 	    fabsf(r.vdiv[1] - 0.02f) < 1e-6f);
 	CHECK(m.violations == 0);
 	mock9304_free(&m);
@@ -1342,7 +1386,7 @@ static void test_lc584_use(void)
 		}
 		/* the front ends keep the switchyard's outputs when the vertical settings change */
 		for (k = 0; k < 4; k++)
-			CHECK(lc584_fe_set(&bus, &r, k, lc584_fe_word(k, M93_RANGE_MIN + 6, false, 0), lc584_delay, &m) == 0);
+			CHECK(lc584_fe_set(&bus, &r, k, lc584_fe_word(k, M93_RANGE_MIN + 6, CPL_DC1M, 0), lc584_delay, &m) == 0);
 		CHECK(lc584_acq(&bus, &r, 1000, 0, lc584_delay, &m, &ai) == 0);
 	}
 	/* trims: digitizer 3's own at rest, those of the set and of the input's own digitizer at 8 GS/s on ch3 */
@@ -2416,6 +2460,17 @@ static void test_lc584_seq(void)
 	CHECK(lc584_seq_max(&r, 1) == LC584_ACQ_MAX_32K && lc584_seq_max(&r, 4) == (512 - 5) * 64);
 	r.mam_st |= MAM_ST_256K;
 	CHECK(lc584_seq_arm(&bus, &r, lc584_seq_max(&r, 20) + 1, 0, 20) == -EINVAL);
+
+	/* no answer to one of a segment's accesses (the last one's: nothing starts after it): seen at the end, once, and not again later */
+	{
+		const uint32_t before = bus.berr_count;
+
+		CHECK(lc584_seq_arm(&bus, &r, 1000, 200, 5) == 0);
+		m.lc_mam_absent = 1u << (3 * 8 + 3 * 2);
+		CHECK(lc584_seq_next(&bus, &r, 4, 5, &info[0]) == -EIO && bus.berr_count == before + 1 && !bus.held);
+		m.lc_mam_absent = 0;
+		CHECK(lc584_acq_poll(&bus, &st) == 0 && lc584_acq_stop(&bus, &r, &info[0]) != -EIO && bus.berr_count == before + 1);
+	}
 	for (i = 0; i < sizeof(t) / sizeof(t[0]); i++) {
 		uint32_t n;
 
@@ -2439,8 +2494,11 @@ static void test_lc584_seq(void)
 			at[k] = m.lc_trig_at;
 			ts[k] = m.lc_ts;
 			t0 = m.t_ns;
+			m.status_reads = m.page_writes = m.ctrl_writes = 0;
 			bad += lc584_seq_next(&bus, &r, k, t[i].count, &info[k]) != 0 || info[k].ts != ts[k];
-			bad += m.t_ns - t0 > 30000;			/* the dead time's bus cycles */
+			/* the dead time's bus cycles, 400 ns each here, and the adapter's own; five more for a ring on two chips */
+			bad += m.t_ns - t0 > (r.seglen > LC584_MAM_CHIP ? 48 : 32) * 400u || m.status_reads != 1 || m.page_writes > 9;
+			bad += m.ctrl_writes > (r.seglen > LC584_MAM_CHIP ? 24 : 16) || bus.held;
 			st = 0;
 		}
 		CHECK(bad == 0 && ends == t[i].count && !m.lc_run);
@@ -2562,6 +2620,45 @@ static void test_lc584_rec_read(void)
 	CHECK(lc584_rec_read(&bus, 0, LC584_BUF_WORDS - 10, got, 11, 1, false) == -EINVAL);
 	CHECK(lc584_rec_read(&bus, 0, LC584_BUF_WORDS - 10, got, 10, 1, false) == 0);
 	CHECK(lc584_rec_read(&bus, 0, LC584_BUF_WORDS - 10, got, 10, 1, true) == 0);	/* by blocks at the end */
+
+	/* by the transfer where it pays, a page at a time; one that fails is done again by words, and then there is none */
+	{
+		static const unsigned decims[] = { 1, 2, 7, 19 };
+		unsigned d, way, pts;
+
+		for (d = 0; d < 4; d++)
+			for (way = 0; way < 4; way++)		/* transfer; fails in it; none left; port without one */
+				for (pts = 1; pts <= 1000; pts = pts * 3 + 7) {
+					const unsigned min = decims[d] == 1 ? 100 : 20;
+
+					m.no_dma = way == 2;
+					m.dma_fail = way == 1 ? (pts + 1) / 2 : 0;
+					port.rd_high = way == 3 ? NULL : mock9304_port_template.rd_high;
+					m.dma = 0;
+					memset(got, 0x55, sizeof(got));
+					CHECK(lc584_rec_read(&bus, 2, 333, got, pts, decims[d], decims[d] > 1) == 0);
+					for (bad = 0, i = 0; i < pts; i++)
+						bad += got[i] != mock_lc584_code(2, t0 + 333 + decims[d] * i);
+					CHECK(bad == 0 && got[pts] == 0x55);
+					CHECK(m.dma == (way == 0 && pts >= min ? pts : 0));
+				}
+		port.rd_high = mock9304_port_template.rd_high;
+		m.no_dma = false;
+		/* over a page's end (word 65536) */
+		for (i = 0; i < 70000; i++)
+			m.lbuf[1][i] = (uint16_t)((i * 7 + (i >> 8)) << 8);
+		for (d = 0; d < 4; d++) {
+			m.dma = 0;
+			CHECK(lc584_rec_read(&bus, 1, 65000, got, 250, decims[d], true) == 0);
+			for (bad = 0, i = 0; i < 250; i++)
+				bad += (uint8_t)got[i] != (uint8_t)((65000 + i * decims[d]) * 7 + ((65000 + i * decims[d]) >> 8));
+			CHECK(bad == 0 && m.dma >= 200);
+		}
+		m.lc_fail = 100;			/* a cycle without an answer */
+		CHECK(lc584_rec_read(&bus, 1, 0, got, 500, 2, true) == -EIO);
+		CHECK((bus.ctrl & (CTRL_PP1 | CTRL_PP2)) == CTRL_PP1);
+		CHECK(lc584_rec_read(&bus, 1, 0, got, 500, 2, true) == 0);
+	}
 	CHECK(m.violations == 0);
 	mock9304_free(&m);
 }
@@ -2598,6 +2695,273 @@ static void test_lc584_edge(void)
 	CHECK(!lc584_edge(s, 600, 601, 0, 4, false, &pos));
 }
 
+/* 50 ohm, Grounded, the overload watch, the ADC0858 and the probe codes */
+static void test_lc584_coupling(void)
+{
+	static const struct { uint8_t v, code; } pr[] = {
+		{ 255, LPR_NONE }, { 242, LPR_NONE }, { 241, LPR_X1 }, { 204, LPR_X1 }, { 203, LPR_X10 }, { 196, LPR_X10 },
+		{ 175, LPR_X10 }, { 172, LPR_X100 }, { 118, LPR_X1A }, { 100, LPR_X2 }, { 90, LPR_X5 }, { 70, LPR_X20 },
+		{ 60, LPR_X50 }, { 57, LPR_X50 }, { 50, LPR_X200 }, { 40, LPR_X500 }, { 38, LPR_X1000 }, { 28, LPR_X10A },
+		{ 20, LPR_BUS }, { 10, LPR_BUSINT }, { 5, LPR_SHORT }, { 0, LPR_SHORT },
+	};
+	static const int steps[] = { 1, 2, 5 };
+	const struct lc584_lz lz = { .att = { 0.95f, 9.2f }, .kappa = -0.94f, .zero = { 17000, 17100, 17200 },
+		.slope = { -1.06f, -1.05f, -1.07f }, .shift = { 12, -30 } };
+	struct mock9304 m;
+	struct bus_port port;
+	struct model_info mi;
+	struct lc584_regs r = { 0 };
+	struct lc584_lz bad;
+	struct lc584_vcal v, w;
+	uint8_t adc[8];
+	double vd, s, z1;
+	unsigned i, code;
+	int k, j, range, range2;
+
+	lc584_setup(&m, &port);
+	CHECK(lc584_init(&bus, &mi, &r, lc584_delay, &m, log_fn, NULL) == 0);
+	CHECK(r.cpl[0] == CPL_DC1M && !r.allow_50ohm);
+	for (k = 0; k < 4; k++) {
+		CHECK(lc584_var_att(&r, k, 9.85, 97.0) == 0);
+		for (i = 0; i < 3; i++)
+			for (code = 3072; code <= 13312; code += 1024)
+				CHECK(lc584_var_add(&r, k, steps[i], code, var_curve(code, steps[i]), 9000 - code / 40.0,
+				    -6.2e-5) == 0);
+		for (j = 0; j < LC584_RANGES; j++)
+			r.vcal[k][j] = (struct lc584_vcal){ .gain = (uint16_t)(5000 + 100 * j), .zero = 8000, .per_div = -50,
+				.valid = true };
+	}
+	/* the words */
+	CHECK(lc584_fe_word(0, M93_RANGE_MIN + 2, CPL_DC50, 0) == 0x104d02);
+	CHECK(lc584_fe_word(1, M93_RANGE_MIN + 5, CPL_DC50, LFE_BWL_25M) == 0x422d02);
+	CHECK(lc584_fe_word(0, M93_RANGE_MIN, CPL_DC50, 0) == (0x104d02 | LFE_GAIN_X5));
+	CHECK(lc584_fe_word(3, M93_RANGE_MIN + 8, CPL_GND, 0) == 0x406c02);
+	/* not measured; implausible data */
+	CHECK(lc584_var_point(&r, 0, 0.1, CPL_DC50, &range, &v) == -ENODATA && lc584_var_point(&r, 0, 0.1, CPL_GND, &range, &v) ==
+	    -ENODATA);
+	bad = lz;
+	bad.att[0] = 9.2f;
+	CHECK(lc584_lz_set(&r, 1, &bad) == -EINVAL);
+	bad = lz;
+	bad.kappa = 0.94f;
+	CHECK(lc584_lz_set(&r, 1, &bad) == -EINVAL);
+	bad = lz;
+	bad.slope[2] = NAN;
+	CHECK(lc584_lz_set(&r, 1, &bad) == -EINVAL && lc584_lz_set(&r, 4, &lz) == -EINVAL);
+	for (k = 0; k < 4; k++)
+		CHECK(lc584_lz_set(&r, k, &lz) == 0);
+	/* 50 ohm at every V/div up to 1 V, those of the table too: the sensitivity, the zero and the offset's direction */
+	for (vd = 0.002; vd < 1.0; vd *= 1.0137) {
+		const int st = vd < 0.005 ? 2 : vd < 0.01 ? 1 : 0;
+		const double want = LC584_COUNTS_PER_DIV * (double)lz.att[vd >= 0.1] / vd;
+
+		if (lc584_var_point(&r, 2, vd, CPL_DC50, &range, &v) != 0) {
+			CHECK(0);
+			continue;
+		}
+		CHECK(!(lc584_fe_word(2, range, CPL_DC50, 0) & LFE_ATT50_1) == (vd >= 0.1));
+		s = var_curve(v.gain, steps[st]);
+		CHECK(fabs(s / want - 1) < 0.005);
+		z1 = 9000 - v.gain / 40.0;
+		CHECK(fabs(v.zero - (lz.zero[st] + lz.slope[st] * z1 + (vd >= 0.1 ? lz.shift[0] : 0))) <= 1);
+		CHECK(v.per_div > 0 && fabs(v.per_div * 6.2e-5 * 0.94 * want / LC584_COUNTS_PER_DIV - 1) < 0.01);
+	}
+	CHECK(lc584_var_point(&r, 2, 1.0, CPL_DC50, &range, &v) == 0 && lc584_var_point(&r, 2, 1.01, CPL_DC50, &range, &v) == -EINVAL);
+	/* a little beyond the last knot, no further */
+	r.var[2].n[2] = 7;
+	s = LC584_COUNTS_PER_DIV * (double)lz.att[0] / exp((double)r.var[2].k[2][6].ln_s);
+	CHECK(s > 0.003 && s < 0.004);
+	CHECK(lc584_var_point(&r, 2, s * 0.95, CPL_DC50, &range, &v) == 0 && v.gain > r.var[2].k[2][6].code);
+	CHECK(lc584_var_point(&r, 2, s * 0.85, CPL_DC50, &range, &v) == -ENODATA);
+	r.var[2].n[2] = 11;
+	/* Grounded: the 1 Mohm entry's gain */
+	for (vd = 0.002; vd <= 10; vd *= 1.27)
+		CHECK(lc584_var_point(&r, 1, vd, CPL_DC1M, &range, &v) == 0 && lc584_var_point(&r, 1, vd, CPL_GND, &range2, &w) == 0 &&
+		    range == range2 && v.gain == w.gain && fabsf(w.per_div * lz.kappa / v.per_div - 1) < 1e-5f);
+	CHECK(lc584_var_point(&r, 1, 0.01, CPL_GND, &range, &v) == 0 && v.gain == 5200 &&
+	    abs(v.zero - (int)lround(17000 - 1.06 * (9000 - 130) - 30)) <= 1);
+
+	/* nobody watches: refused, and nothing changes */
+	i = m.nframes;
+	CHECK(lc584_vert_var(&bus, &r, 1, 0.05, CPL_DC50, 0, 0, lc584_delay, &m) == -EPERM && m.nframes == i && r.cpl[1] == CPL_DC1M);
+	CHECK(lc584_vert_set(&bus, &r, 1, M93_RANGE_MIN + 4, CPL_DC50, 0, 0, lc584_delay, &m) == -EINVAL);
+	r.allow_50ohm = true;
+	m.lc_sdrov_hi = 0x8f;
+	CHECK(lc584_overload_poll(&bus, &r) == 0);		/* on 1 Mohm: none */
+	m.lc_sdrov_hi = 0x80;
+	/* the relays first, then the clamp */
+	m.nframes = 0;
+	CHECK(lc584_vert_var(&bus, &r, 1, 0.05, CPL_DC50, 1.5f, LFE_BWL_200M, lc584_delay, &m) == 0 && r.cpl[1] == CPL_DC50);
+	CHECK(m.nframes >= 3 && m.frames[0].val == 0x414d00 && m.frames[1].val == 0x414d04 && m.frames[2].val == 0x414d02 &&
+	    m.lc_fe[1] == 0x414d02);
+	CHECK(lc584_var_point(&r, 1, 0.05, CPL_DC50, &range, &v) == 0 && m.lc_dac[0][LDAC_GAIN(1)] == v.gain &&
+	    m.lc_dac[0][LDAC_OFFSET(1)] == (uint16_t)(v.zero + 1.5f * v.per_div + 0.5f) && fabsf(r.offset_div[1] - 1.5f) < 0.02f);
+	CHECK(lc584_overload_poll(&bus, &r) == 0);
+	/* the 1 Mohm amplifier on the path, or not clamped: not with the termination */
+	CHECK(lc584_fe_set(&bus, &r, 1, 0x414d00, lc584_delay, &m) == -EINVAL && lc584_fe_set(&bus, &r, 1, 0x414f02, lc584_delay, &m) ==
+	    -EINVAL);
+	/* overloads: of an input on 1 Mohm, then of this one */
+	m.lc_sdrov_hi = 0x8d;
+	CHECK(lc584_overload_poll(&bus, &r) == 0);
+	m.lc_sdrov_hi = 0x82;
+	CHECK(lc584_overload_poll(&bus, &r) == 2);
+	m.nframes = 0;
+	CHECK(lc584_overload_ground(&bus, &r, 2, lc584_delay, &m) == 0);
+	CHECK(m.nframes == 1 && m.lc_fe[1] == 0x416c02 && r.cpl[1] == CPL_GND && r.overload == 2 && r.vdiv[1] == 0.05f &&
+	    fabsf(r.offset_div[1] - 1.5f) < 0.02f);
+	CHECK(lc584_overload_poll(&bus, &r) == 0);
+	CHECK(lc584_vert_var(&bus, &r, 0, 0.05, CPL_DC50, 0, 0, lc584_delay, &m) == 0 && r.overload == 2);
+	m.lc_sdrov_hi = 0x80;
+	CHECK(lc584_vert_var(&bus, &r, 1, 0.05, CPL_DC50, 0, 0, lc584_delay, &m) == 0 && r.overload == 0);
+	/* set by hand, without V/div: off all the same */
+	r.vdiv[1] = 0;
+	CHECK(lc584_overload_ground(&bus, &r, 2, lc584_delay, &m) == -ENODATA && m.lc_fe[1] == 0x406c02 && r.overload == 2);
+	/* back to 1 Mohm: the clamp opens last, at /100 */
+	m.nframes = 0;
+	CHECK(lc584_vert_var(&bus, &r, 0, 0.05, CPL_DC1M, 0, 0, lc584_delay, &m) == 0 && m.nframes == 3 && m.lc_fe[0] == 0x107600);
+	CHECK(lc584_init(&bus, &mi, &r, lc584_delay, &m, log_fn, NULL) == 0 && r.overload == 0 && r.cpl[1] == CPL_DC1M && r.allow_50ohm &&
+	    r.lz[1].kappa == lz.kappa);
+
+	/* the ADC */
+	for (i = 0; i < 8; i++)
+		m.lc_adc[i] = (uint8_t)(196 - 23 * i);
+	for (j = 0; j < 3; j++) {
+		memset(adc, 0, sizeof(adc));
+		CHECK(m93xx_wdadc_scan(&bus, LC584_SER_WINDOW, adc) == 0 && memcmp(adc, m.lc_adc, sizeof(adc)) == 0);
+		m.t_ns += 20000;
+	}
+	CHECK(m.lc_adc_scans == 3);
+	m.lc_adc_dead = true;
+	CHECK(m93xx_wdadc_scan(&bus, LC584_SER_WINDOW, adc) == -ETIMEDOUT);
+	for (i = 0; i < sizeof(pr) / sizeof(pr[0]); i++)
+		CHECK(lc584_probe_code(pr[i].v) == pr[i].code);
+	CHECK(m.violations == 0);
+	mock9304_free(&m);
+}
+
+/* the scope finds its inputs' 0 V by itself: lc584_zero_run() */
+static double zero_curve(double code, int step)
+{
+	return var_curve(code, step);
+}
+
+static double zero_level(struct mock9304 *m, struct lc584_regs *r, int k)
+{
+	int8_t s[200];
+	struct lc584_acq_info ai;
+	int i, sum = 0;
+
+	CHECK(lc584_acq(&bus, r, 200, 1, lc584_delay, m, &ai) == 0 && lc584_in_read(&bus, r, k, 0, s, 200, 1, false) == 0);
+	for (i = 0; i < 200; i++)
+		sum += s[i];
+	return sum / 200.0;
+}
+
+static void test_lc584_zero(void)
+{
+	static const int steps[] = { 1, 2, 5 };
+	static const double drift[4][2] = { { 9, -7 }, { 17.4, -15 }, { -231, 240 }, { 23, -20 } };
+	static const enum m93xx_coupling cpls[] = { CPL_DC1M, CPL_AC1M, CPL_DC50, CPL_GND };
+	const struct lc584_lz lz = { .att = { 1, 10 }, .kappa = -1, .zero = { 16500, 16500, 16500 }, .slope = { -1, -1, -1 } };
+	struct mock9304 m;
+	struct bus_port port;
+	struct model_info mi;
+	struct lc584_regs r = { 0 };
+	struct lc584_vcal v;
+	unsigned done, code, i, n;
+	uint32_t fe[4];
+	double vd;
+	int k, c, range;
+
+	lc584_setup(&m, &port);
+	CHECK(lc584_init(&bus, &mi, &r, lc584_delay, &m, log_fn, NULL) == 0);
+	r.allow_50ohm = true;
+	m.lc_curve = zero_curve;
+	m.lc_kappa = -6.2e-5;
+	CHECK(lc584_zero_run(&bus, &r, 0xf, lc584_delay, &m, &done) == -ENODATA && done == 0);
+	for (k = 0; k < 4; k++) {
+		CHECK(lc584_var_att(&r, k, 10, 100) == 0);
+		for (i = 0; i < 3; i++)
+			for (code = 3072; code <= 13312; code += 1024)
+				CHECK(lc584_var_add(&r, k, steps[i], code, var_curve(code, steps[i]), 8000, m.lc_kappa) == 0);
+		CHECK(lc584_lz_set(&r, k, &lz) == 0);
+		/* the table's own zeros: older ones */
+		for (i = 0; i < LC584_RANGES; i++) {
+			CHECK(lc584_var_point(&r, k, m93xx_range_vdiv(M93_RANGE_MIN + (int)i) * 1.001, CPL_DC1M, &range, &v) == 0);
+			v.zero = 7990;
+			r.vcal[k][i] = v;
+		}
+		m.lc_zero[k][0] = 8000 + drift[k][0];
+		m.lc_zero[k][1] = 8500 + drift[k][1];
+		m.lc_volts[k] = 3;			/* kept out by the clamp */
+	}
+	/* no V/div yet: nothing to come back to */
+	CHECK(lc584_zero_run(&bus, &r, 0xf, lc584_delay, &m, &done) == -ENODATA);
+	for (c = 0; c < 4; c++) {
+		const int path = cpls[c] == CPL_DC1M || cpls[c] == CPL_AC1M ? 0 : 1;
+
+		lc584_zero_clear(&r);
+		for (k = 0; k < 4; k++)
+			CHECK(lc584_vert_var(&bus, &r, k, k == 0 ? 0.002 : 0.05, cpls[c], k == 3 ? 1.5f : 0, k == 1 ? LFE_BWL_25M : 0,
+			    lc584_delay, &m) == 0);
+		memcpy(fe, m.lc_fe, sizeof(fe));
+		m.nframes = 0;
+		/* channel 3 stays out */
+		CHECK(lc584_zero_run(&bus, &r, 0xb, lc584_delay, &m, &done) == 0 && done == 0xb);
+		CHECK(!r.zset[2][path] && memcmp(fe, m.lc_fe, sizeof(fe)) == 0 && r.cpl[1] == cpls[c] && r.offset_div[3] > 1.48f &&
+		    r.offset_div[3] < 1.52f);
+		for (i = 0, n = 0; i < m.nframes && i < sizeof(m.frames) / sizeof(m.frames[0]); i++) {
+			const uint32_t w = m.frames[i].val;
+
+			/* the coupling and attenuator relays of the 1 Mohm path rest; nobody terminates meanwhile but at the end */
+			if (m.frames[i].dev >= 0x10 && m.frames[i].dev < 0x14 && (w & LFE_CLAMP) != 0 && (w & LFE_GAIN_X5) != 0) {
+				n++;
+				if (path == 0)
+					CHECK((w & LFE_DC) == (cpls[c] == CPL_AC1M ? 0 : LFE_DC) && (w & LFE_HZ) != 0);
+			}
+		}
+		CHECK(n >= 3);
+		for (k = 0; k < 4; k++)
+			if (k != 2)
+				CHECK(fabs((double)r.zshift[k][path] - drift[k][path]) < 1);
+		m.lc_volts[0] = m.lc_volts[1] = m.lc_volts[2] = m.lc_volts[3] = 0;
+		/* at every setting the trace is where it should be: a code is 1.1 counts at 2 mV/div */
+		CHECK(lc584_zero_run(&bus, &r, 0xf, lc584_delay, &m, &done) == 0 && done == 0xf);
+		for (vd = 0.002; vd <= (cpls[c] == CPL_DC50 ? 1.0 : 10.0); vd *= c == 0 ? 1.26 : 2.7)
+			for (k = 0; k < 4; k++) {
+				CHECK(lc584_vert_var(&bus, &r, k, vd, cpls[c], -1, 0, lc584_delay, &m) == 0);
+				CHECK(fabs(zero_level(&m, &r, k) + LC584_COUNTS_PER_DIV) < 2.5);
+			}
+		CHECK(lc584_vert_var(&bus, &r, 0, 0.01, cpls[c], 0, 0, lc584_delay, &m) == 0);	/* a value of the table */
+		CHECK(fabs(zero_level(&m, &r, 0)) < 1);
+		for (k = 0; k < 4; k++)
+			m.lc_volts[k] = 3;
+	}
+	/* at a slow time base too, and in no time: the rate stays */
+	CHECK(lc584_period_set(&r, 100000000) == 0);
+	i = r.div_n;
+	{
+		const uint64_t t0 = m.t_ns;
+
+		CHECK(lc584_zero_run(&bus, &r, 0xf, lc584_delay, &m, &done) == 0 && r.div_n == i && m.t_ns - t0 < 400000000);
+	}
+	/* an overload's mark stays */
+	r.overload = 2;
+	CHECK(lc584_zero_run(&bus, &r, 0xf, lc584_delay, &m, &done) == 0 && r.overload == 2);
+	/* one that cannot be: the others get theirs, this one keeps what it had */
+	m.lc_zero[1][1] = 13000;
+	m.lc_zero[0][1] += 5;
+	CHECK(lc584_zero_run(&bus, &r, 0xf, lc584_delay, &m, &done) == -ERANGE && done == 0xd);
+	CHECK(fabs((double)r.zshift[1][1] - drift[1][1]) < 1 && fabs((double)r.zshift[0][1] - drift[0][1] - 5) < 1);
+	/* one input on all digitizers */
+	CHECK(lc584_use(&bus, &r, 0x1, lc584_delay, &m) == 0);
+	CHECK(lc584_zero_run(&bus, &r, 0xf, lc584_delay, &m, &done) == 0 && done == 1);
+	lc584_zero_clear(&r);
+	CHECK(lc584_var_point(&r, 0, 0.01, CPL_DC1M, &range, &v) == 0 && v.zero == 7990);
+	CHECK(m.violations == 0);
+	mock9304_free(&m);
+}
+
 /* V/div from the calibration table, the front-end word, the offset, the file image */
 static void test_lc584_vert(void)
 {
@@ -2613,30 +2977,30 @@ static void test_lc584_vert(void)
 	lc584_setup(&m, &port);
 	memset(&r, 0, sizeof(r));
 	CHECK(lc584_init(&bus, &mi, &r, lc584_delay, &m, log_fn, NULL) == 0);
-	CHECK(lc584_fe_word(0, M93_RANGE_MIN, false, 0) == (LFE_NORMAL(0) | LFE_GAIN_X5));
-	CHECK(lc584_fe_word(1, M93_RANGE_MIN + 1, false, 0) == (LFE_NORMAL(1) | LFE_GAIN_X2));
-	CHECK(lc584_fe_word(2, M93_RANGE_MIN + 4, true, LFE_BWL_25M) == ((LFE_NORMAL(2) & ~LFE_DC) | LFE_BWL_25M));
-	CHECK(lc584_fe_word(0, M93_RANGE_MIN + 6, false, 0) == 0x107e00);	/* 200 mV, /10: the calibration's */
-	CHECK(lc584_fe_word(3, M93_RANGE_MIN + 7, false, 0) == (LFE_OUT(3) | 0x7e00));
-	CHECK(lc584_fe_word(3, M93_RANGE_MIN + 8, false, 0) == (LFE_OUT(3) | 0x6e00));	/* 1 V: /100 */
-	CHECK(lc584_fe_word(3, M93_RANGE_MAX, false, LFE_BWL_200M) == (LFE_OUT(3) | 0x6e00 | LFE_BWL_200M));
+	CHECK(lc584_fe_word(0, M93_RANGE_MIN, CPL_DC1M, 0) == (LFE_NORMAL(0) | LFE_GAIN_X5));
+	CHECK(lc584_fe_word(1, M93_RANGE_MIN + 1, CPL_DC1M, 0) == (LFE_NORMAL(1) | LFE_GAIN_X2));
+	CHECK(lc584_fe_word(2, M93_RANGE_MIN + 4, CPL_AC1M, LFE_BWL_25M) == ((LFE_NORMAL(2) & ~LFE_DC) | LFE_BWL_25M));
+	CHECK(lc584_fe_word(0, M93_RANGE_MIN + 6, CPL_DC1M, 0) == 0x107e00);	/* 200 mV, /10: the calibration's */
+	CHECK(lc584_fe_word(3, M93_RANGE_MIN + 7, CPL_DC1M, 0) == (LFE_OUT(3) | 0x7e00));
+	CHECK(lc584_fe_word(3, M93_RANGE_MIN + 8, CPL_DC1M, 0) == (LFE_OUT(3) | 0x6e00));	/* 1 V: /100 */
+	CHECK(lc584_fe_word(3, M93_RANGE_MAX, CPL_DC1M, LFE_BWL_200M) == (LFE_OUT(3) | 0x6e00 | LFE_BWL_200M));
 
-	CHECK(lc584_vert_set(&bus, &r, 1, M93_RANGE_MIN + 6, false, 0, 0, lc584_delay, &m) == -ENODATA);
+	CHECK(lc584_vert_set(&bus, &r, 1, M93_RANGE_MIN + 6, CPL_DC1M, 0, 0, lc584_delay, &m) == -ENODATA);
 	r.vcal[1][6] = (struct lc584_vcal){ .gain = 9503, .zero = 8799, .per_div = 32 / -0.0976f, .valid = true };
-	CHECK(lc584_vert_set(&bus, &r, 4, M93_RANGE_MIN + 6, false, 0, 0, lc584_delay, &m) == -EINVAL);
-	CHECK(lc584_vert_set(&bus, &r, 1, M93_RANGE_MIN + 6, false, 0, 3, lc584_delay, &m) == -EINVAL);
-	CHECK(lc584_vert_set(&bus, &r, 1, M93_RANGE_MIN + 6, false, 0, 0, lc584_delay, &m) == 0);
-	CHECK(m.lc_fe[1] == lc584_fe_word(1, M93_RANGE_MIN + 6, false, 0) && r.fe[1] == m.lc_fe[1]);
+	CHECK(lc584_vert_set(&bus, &r, 4, M93_RANGE_MIN + 6, CPL_DC1M, 0, 0, lc584_delay, &m) == -EINVAL);
+	CHECK(lc584_vert_set(&bus, &r, 1, M93_RANGE_MIN + 6, CPL_DC1M, 0, 3, lc584_delay, &m) == -EINVAL);
+	CHECK(lc584_vert_set(&bus, &r, 1, M93_RANGE_MIN + 6, CPL_DC1M, 0, 0, lc584_delay, &m) == 0);
+	CHECK(m.lc_fe[1] == lc584_fe_word(1, M93_RANGE_MIN + 6, CPL_DC1M, 0) && r.fe[1] == m.lc_fe[1]);
 	CHECK(m.lc_dac[0][LDAC_GAIN(1)] == 9503 && m.lc_dac[0][LDAC_OFFSET(1)] == 8799);
-	CHECK(r.range[1] == M93_RANGE_MIN + 6 && !r.ac[1] && r.offset_div[1] == 0);
+	CHECK(r.range[1] == M93_RANGE_MIN + 6 && r.cpl[1] == CPL_DC1M && r.offset_div[1] == 0);
 	/* 2 div up: the code goes down by 2 x 328 */
-	CHECK(lc584_vert_set(&bus, &r, 1, M93_RANGE_MIN + 6, true, 2, LFE_BWL_200M, lc584_delay, &m) == 0);
-	CHECK(m.lc_dac[0][LDAC_OFFSET(1)] == 8799 - 656 && fabs(r.offset_div[1] - 2) < 0.01 && r.ac[1]);
+	CHECK(lc584_vert_set(&bus, &r, 1, M93_RANGE_MIN + 6, CPL_AC1M, 2, LFE_BWL_200M, lc584_delay, &m) == 0);
+	CHECK(m.lc_dac[0][LDAC_OFFSET(1)] == 8799 - 656 && fabs(r.offset_div[1] - 2) < 0.01 && r.cpl[1] == CPL_AC1M);
 	CHECK(m.lc_fe[1] == ((LFE_OUT(1) | 0x7a00) | LFE_BWL_200M));
 	/* the DAC's end */
-	CHECK(lc584_vert_set(&bus, &r, 1, M93_RANGE_MIN + 6, false, 100, 0, lc584_delay, &m) == 0);
+	CHECK(lc584_vert_set(&bus, &r, 1, M93_RANGE_MIN + 6, CPL_DC1M, 100, 0, lc584_delay, &m) == 0);
 	CHECK(m.lc_dac[0][LDAC_OFFSET(1)] == 0 && r.offset_div[1] < 27 && r.offset_div[1] > 26);
-	CHECK(lc584_vert_set(&bus, &r, 1, M93_RANGE_MIN + 6, false, -100, 0, lc584_delay, &m) == 0);
+	CHECK(lc584_vert_set(&bus, &r, 1, M93_RANGE_MIN + 6, CPL_DC1M, -100, 0, lc584_delay, &m) == 0);
 	CHECK(m.lc_dac[0][LDAC_OFFSET(1)] == LDAC_CODE_MAX);
 	/* init forgets the setting, not the table */
 	CHECK(lc584_init(&bus, &mi, &r, lc584_delay, &m, log_fn, NULL) == 0);
@@ -2667,6 +3031,7 @@ static void test_lc584_vert(void)
 		for (k = 0; k < 4; k++)
 			r.fe[k] = r3.fe[k];
 	}
+	CHECK(lc584_lz_set(&r, 3, &(struct lc584_lz){ .att = { 0.945f, 9.1f }, .kappa = -0.94f }) == 0);
 	n = lc584_cal_pack(&r, img, sizeof(img));
 	CHECK(n > 0 && lc584_cal_pack(&r, img, (unsigned)n - 1) == -ENOSPC);
 	memset(&r2, 0, sizeof(r2));
@@ -2678,9 +3043,29 @@ static void test_lc584_vert(void)
 		CHECK(r2.level[k].scale == r.level[k].scale && r2.level[k].centre == r.level[k].centre &&
 		    lc584_level_hyst(&r2, k) == lc584_level_hyst(&r, k));
 	CHECK(r2.level[3].hyst == 0.29f && r2.level[1].scale == 0);
+	CHECK(memcmp(r2.lz, r.lz, sizeof(r.lz)) == 0 && r2.lz[3].att[1] == 9.1f);
+	{	/* a version-6 file: all but the 50 ohm path */
+		static uint8_t v6[M93_CAL_IMAGE_MAX];
+		unsigned t = (unsigned)n - 4 - (unsigned)sizeof(r.lz), j;
+		uint32_t sum = 0;
+
+		memcpy(v6, img, t);
+		v6[4] = 6;
+		v6[6] = (uint8_t)((t - 8) >> 8);
+		v6[7] = (uint8_t)(t - 8);
+		for (j = 0; j < t; j++)
+			sum += v6[j];
+		for (j = 0; j < 4; j++)
+			v6[t + j] = (uint8_t)(sum >> (24 - 8 * j));
+		memset(&r2, 0x5a, sizeof(r2));
+		CHECK(lc584_cal_unpack(&r2, v6, t + 4) == 0 && memcmp(r2.level, r.level, sizeof(r.level)) == 0 &&
+		    memcmp(r2.ref_offset, r.ref_offset, sizeof(r.ref_offset)) == 0 && r2.lz[0].att[0] == 0 && r2.lz[3].kappa == 0);
+		v6[4] = 7;
+		CHECK(lc584_cal_unpack(&r2, v6, t + 4) == -EINVAL);
+	}
 	{	/* a version-5 file, as on the card now: the levels without their hysteresis */
 		static uint8_t v5[M93_CAL_IMAGE_MAX];
-		unsigned t = (unsigned)n - 4 - (unsigned)sizeof(r.level), j;
+		unsigned t = (unsigned)n - 4 - (unsigned)(sizeof(r.level) + sizeof(r.lz)), j;
 		uint32_t sum = 0;
 
 		memcpy(v5, img, t);
@@ -2695,14 +3080,14 @@ static void test_lc584_vert(void)
 			v5[t + j] = (uint8_t)(sum >> (24 - 8 * j));
 		memset(&r2, 0x5a, sizeof(r2));
 		CHECK(lc584_cal_unpack(&r2, v5, t + 4) == 0 && memcmp(r2.ref_offset, r.ref_offset, sizeof(r.ref_offset)) == 0);
-		CHECK(r2.level[0].scale == 1.06f && r2.level[0].centre == -0.04f && r2.level[3].scale == 1.053f &&
+		CHECK(r2.lz[3].att[0] == 0 && r2.level[0].scale == 1.06f && r2.level[0].centre == -0.04f && r2.level[3].scale == 1.053f &&
 		    r2.level[3].centre == -0.01f && r2.level[1].scale == 0);
 		for (j = 0; j < 4; j++)
 			CHECK(lc584_level_hyst(&r2, (int)j) == LC584_HYST_DIV);
 	}
 	{	/* a version-4 file: all but the levels, which go back to nominal */
 		static uint8_t v4[M93_CAL_IMAGE_MAX];
-		unsigned t = (unsigned)n - 4 - (unsigned)sizeof(r.level), j;
+		unsigned t = (unsigned)n - 4 - (unsigned)(sizeof(r.level) + sizeof(r.lz)), j;
 		uint32_t sum = 0;
 
 		memcpy(v4, img, t);
@@ -3666,6 +4051,139 @@ static void test_ui_roll(void)
 	CHECK(!(u.hdr.status & WAVE_ST_ROLL) && u.hdr.points == req.points);
 }
 
+/* COUPLING: 50 ohm's V/div, Grounded, the probe's attenuation, ECL and TTL, what the adapter says of the inputs */
+static void test_ui_coupling(void)
+{
+	static struct ui u;
+	static struct wave_sim w;
+	static uint8_t frame[WAVE_FRAME_MAX];
+	struct ui_host host = { &w, wave_sim_vert, wave_sim_timebase, wave_sim_trigger, NULL, NULL };
+	struct wave_hdr *h = (struct wave_hdr *)frame;
+	const int8_t *d;
+	struct wave_req req;
+	struct ui_channel *c, was;
+	unsigned bad;
+	int i;
+
+	wave_sim_init(&w);
+	ui_init(&u, &host);
+	u.range_max = UI_RANGES - 1;
+	u.var_ok = true;
+	ui_apply_all(&u);
+	u.active_ch = 2;
+	c = &u.s.ch[2];
+	/* 50 ohm: 1 V at the BNC at most, by the range, VAR and the knob */
+	ui_knob(&u, "VOLTS/DIV", -100);
+	CHECK(c->range == 11);
+	ui_coupling_set(&u, 2, WAVE_CPL_DC50);
+	CHECK(c->range == UI_RANGE_50 && ui_vdiv_bnc(c) == 1.0 && w.ch[2].coupling == WAVE_CPL_DC50 && w.ch[2].range == UI_RANGE_50);
+	ui_knob(&u, "VOLTS/DIV", -3);
+	CHECK(c->range == UI_RANGE_50);
+	ui_key(&u, "VAR");
+	ui_knob(&u, "VOLTS/DIV", -100);
+	CHECK(c->var_vdiv == 1.0f);
+	ui_knob(&u, "VOLTS/DIV", 10);
+	was = *c;
+	ui_coupling_set(&u, 2, WAVE_CPL_GND);
+	CHECK(c->var_vdiv == was.var_vdiv && c->range == was.range);
+	ui_knob(&u, "VOLTS/DIV", -200);
+	CHECK(c->var_vdiv == 10.0f);
+	ui_key(&u, "VAR");
+	CHECK(c->range == 11);
+	/* Grounded: a line at the offset */
+	c->offset_div = 1.5f;
+	ui_coupling_set(&u, 2, WAVE_CPL_GND);
+	wave_req_init(&req);
+	req.flags = WAVE_REQ_FORCE;
+	req.points = 100;
+	req.ch_mask = 4;
+	CHECK(wave_sim_frame(&w, &req, 0, frame, sizeof(frame)) > 0 && h->ch_mask == 4 && h->ch[2].coupling == WAVE_CPL_GND);
+	d = (const int8_t *)(frame + sizeof(*h));
+	for (bad = 0, i = 0; i < 100; i++)
+		bad += fabs(d[i] - 1.5 * (double)h->ch[2].counts_per_div) > 3;
+	CHECK(bad == 0);
+
+	/* the attenuation: at the tip only; the BNC and the adapter stay as they are */
+	c->range = 4;
+	c->var_vdiv = 0;
+	CHECK(ui_atten(c) == 1);
+	ui_atten_step(&u, 2, -1);
+	CHECK(ui_atten(c) == 1);
+	ui_atten_step(&u, 2, 3);
+	CHECK(ui_atten(c) == 10 && ui_vdiv(c) == 10 * ui_vdiv_bnc(c) && fabs(ui_vdiv_bnc(c) - 0.05) < 1e-6);
+	ui_atten_step(&u, 2, 100);
+	CHECK(ui_atten(c) == 10000);
+	ui_atten_step(&u, 2, -9);
+	CHECK(ui_atten(c) == 10);
+	ui_changed(&u, UI_CHG_VERT, 2);
+	CHECK(ui_vdiv_bnc(&w.ch[2]) == ui_vdiv_bnc(c));
+	wave_sim_frame(&w, &req, 0, frame, sizeof(frame));
+	CHECK(h->ch[2].volts_per_div == 0.05f);
+	/* a ring goes before what is chosen, and gives it back */
+	for (i = 0; i < 4; i++)
+		h->ch[i].counts_per_div = 32;
+	h->ch[2].flags = WAVE_CH_SET | WAVE_CH_PROBE | WAVE_PR_X100 << 4;
+	h->ch[1].flags = WAVE_CH_SET | WAVE_CH_PROBE | WAVE_PR_X10 << 4;
+	h->ch[0].flags = WAVE_CH_SET | WAVE_CH_PROBE | WAVE_PR_NONE << 4;
+	h->ch[3].flags = WAVE_CH_SET | WAVE_CH_PROBE | (unsigned)WAVE_PR_SHORT << 4;
+	CHECK(ui_front_end(&u, h, true) == 0);
+	CHECK(ui_atten(c) == 100 && ui_atten(&u.s.ch[1]) == 10 && u.s.ch[0].probe == 0 && u.s.ch[3].probe == 0);
+	ui_atten_step(&u, 2, 1);
+	CHECK(c->atten == 10 && ui_atten(c) == 100);
+	h->ch[2].counts_per_div = 0;		/* an answer without the channels: nothing new */
+	h->ch[2].flags = 0;
+	h->ch[1].flags = WAVE_CH_SET;
+	CHECK(ui_front_end(&u, h, true) == 0 && ui_atten(c) == 100 && u.s.ch[1].probe == 0);
+	h->ch[2].counts_per_div = 32;
+	CHECK(ui_front_end(&u, h, true) == 0 && c->probe == 0 && ui_atten(c) == 10);
+
+	/* ECL, TTL, and back; through the x10 probe */
+	c->range = 5;
+	c->var_vdiv = 0;
+	c->offset_div = -0.5f;
+	c->coupling = WAVE_CPL_AC1M;
+	was = *c;
+	CHECK(ui_preset(&u, 2) == UI_PRESET_NORMAL);
+	ui_preset_next(&u, 2);
+	CHECK(ui_preset(&u, 2) == UI_PRESET_ECL && fabs(ui_vdiv(c) - 0.2) < 1e-6 && c->var_vdiv == 0 && c->range == 3 &&
+	    fabsf(c->offset_div - 6.25f) < 1e-4f && c->coupling == WAVE_CPL_DC1M && w.ch[2].range == 3);
+	ui_preset_next(&u, 2);
+	CHECK(ui_preset(&u, 2) == UI_PRESET_TTL && fabs(ui_vdiv(c) - 1) < 1e-6 && c->range == 5 && fabsf(c->offset_div + 3) < 1e-4f);
+	ui_preset_next(&u, 2);
+	CHECK(ui_preset(&u, 2) == UI_PRESET_NORMAL && memcmp(c, &was, sizeof(was)) == 0);
+	ui_preset_next(&u, 2);
+	ui_knob(&u, "OFFSET", 5);		/* by hand: NORMAL again, and the next press is ECL */
+	CHECK(ui_preset(&u, 2) == UI_PRESET_NORMAL);
+	was = *c;
+	ui_preset_next(&u, 2);
+	CHECK(ui_preset(&u, 2) == UI_PRESET_ECL && fabsf(c->offset_div - 6.25f) < 1e-4f);
+	ui_preset_next(&u, 2);
+	ui_preset_next(&u, 2);
+	CHECK(memcmp(c, &was, sizeof(was)) == 0);
+	c->atten = 5;				/* 40 mV at the BNC: VAR */
+	ui_preset_next(&u, 2);
+	CHECK(fabs(ui_vdiv(c) - 0.2) < 1e-6 && fabsf(c->var_vdiv - 0.04f) < 1e-7f && c->range == 3);
+	c->atten = 1000;			/* 0.2 mV: the most sensitive range */
+	ui_preset_next(&u, 2);
+	ui_preset_next(&u, 2);
+	ui_preset_next(&u, 2);
+	CHECK(c->range == 0 && c->var_vdiv == 0 && fabsf(c->offset_div - 1.25f / 2) < 1e-4f);
+
+	/* an overload: only of 50 ohm, and only from a frame of the settings of now */
+	c->atten = 0;
+	h->ch[2].flags = WAVE_CH_SET | WAVE_CH_OVERLOAD;
+	ui_coupling_set(&u, 2, WAVE_CPL_DC1M);
+	CHECK(ui_front_end(&u, h, true) == 0 && c->coupling == WAVE_CPL_DC1M && u.overload == 0);
+	ui_coupling_set(&u, 2, WAVE_CPL_DC50);
+	CHECK(ui_front_end(&u, h, false) == 0 && c->coupling == WAVE_CPL_DC50);
+	CHECK(ui_front_end(&u, h, true) == 4 && c->coupling == WAVE_CPL_GND && u.overload == 4);
+	CHECK(ui_front_end(&u, h, true) == 0 && u.overload == 4);
+	ui_coupling_set(&u, 1, WAVE_CPL_AC1M);
+	CHECK(u.overload == 4);
+	ui_coupling_set(&u, 2, WAVE_CPL_DC50);
+	CHECK(u.overload == 0);
+}
+
 /* VAR: the key, the fine steps, the way back to 1-2-5, the 10 V range of the LC584 */
 static void test_ui_var(void)
 {
@@ -3980,12 +4498,11 @@ static void all_pers(void)
 
 static void (*const tests[])(void) = {
 	test_bus_basics, test_block_and_trace, test_serial, test_identify, test_identify_lc584,
-	test_clkgen, test_lc584_bustest, test_lc584_buffer, test_lc584_init, test_lc584_calbnc, test_lc584_cal, test_lc584_acq, test_lc584_trig,
-	test_lc584_var, test_lc584_rate, test_lc584_use, test_lc584_cross, test_lc584_seq, test_ui_seq, test_ui_peak, test_ui_hist, test_ui_cross, test_lc584_ris, test_ui_ris, test_lc584_smart, test_ui_smart, test_lc584_rec_read, test_lc584_edge, test_lc584_vert, test_init,
-	test_lc584_var, test_lc584_rate, test_lc584_use, test_lc584_cross, test_lc584_seq, test_ui_seq, test_ui_burst, test_ui_hist, test_ui_cross, test_lc584_ris, test_ui_ris, test_lc584_smart, test_ui_smart, test_lc584_rec_read, test_lc584_edge, test_lc584_vert, test_init,
+	test_clkgen, test_ds3231, test_lc584_bustest, test_lc584_buffer, test_lc584_init, test_lc584_calbnc, test_lc584_cal, test_lc584_acq, test_lc584_trig,
+	test_lc584_coupling, test_lc584_zero, test_lc584_var, test_lc584_rate, test_lc584_use, test_lc584_cross, test_lc584_seq, test_ui_seq, test_ui_peak, test_ui_burst, test_ui_hist, test_ui_cross, test_lc584_ris, test_ui_ris, test_lc584_smart, test_ui_smart, test_lc584_rec_read, test_lc584_edge, test_lc584_vert, test_init,
 	test_mtb_read, test_overload, test_fe, test_acq, test_acq_read, test_trig, test_tcal, test_vcal,
 	test_cal937, test_panel, test_panel_ready, test_panel_init_after_reset, test_panel_map, test_ui,
-	test_ui_var, test_ui_record, test_ui_roll,
+	test_ui_var, test_ui_coupling, test_ui_record, test_ui_roll,
 	all_math, all_meas, all_demod, all_pers,
 };
 

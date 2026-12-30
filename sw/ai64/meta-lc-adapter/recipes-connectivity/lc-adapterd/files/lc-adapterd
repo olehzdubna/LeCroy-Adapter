@@ -6,12 +6,14 @@
 - Whenever the BBB (re)appears on USB with its bus off, that is freshly booted, it runs the start commands. A BBB
   whose bus is already on is left alone.
 - It logs the BBB's serial console, with times.
+- It keeps the adapter's clock chip right by the network's time, and takes the time from there when there is no network.
 - "lc-adapterd --off-now" is another program: the last step of the AI-64's shutdown (lc-poweroff.shutdown). It tells a
   BBB that the scope screen's POWER OFF has armed to switch the supply off.
 
 Messages go to stdout (the journal). Nothing is sent to the BBB apart from the above.
 """
 import argparse
+import calendar
 import glob
 import os
 import re
@@ -35,6 +37,7 @@ START = (
 START_TRIES = 3
 UP_S = 60  # a reboot takes about 11 s
 LOG_MAX = 4 << 20
+CLOCK_S, CLOCK_AGAIN_S = 86400, 600  # the clock chip is set once a day; after a failure
 
 
 def say(*a):
@@ -133,6 +136,7 @@ class Console(threading.Thread):
 class Adapter:
     def __init__(self, a, console):
         self.a, self.console = a, console
+        self.clock_link, self.clock_next = None, 0
 
     def link(self):
         """The USB link's interface index, None without one. The BBB comes back from a reboot with a new one."""
@@ -236,16 +240,59 @@ class Adapter:
                 time.sleep(self.a.retry)
         say(f'start: given up after {START_TRIES} tries; reboot the BBB to start again')
 
+    def take_time(self):
+        """Without the network's time (yet): the clock chip's, which the BBB took as its date at boot. The network's
+        corrects it when it comes."""
+        if os.path.exists(self.a.synced):
+            return
+        (_, _, out), = self.commands([('about', 5)])
+        m = re.search(r'^time (\d+-\d+-\d+ \d+:\d+:\d+) (chip|set)$', out, re.M)
+        if not m:
+            say('clock: no network time yet, and none in the adapter')
+            return
+        t = calendar.timegm(time.strptime(m[1], '%Y-%m-%d %H:%M:%S')) + 0.5
+        off = t - time.time()
+        if abs(off) > 2:
+            self.a.settime(t)
+        say(f'clock: no network time yet, the adapter\'s is {m[1]} UTC, this clock was {-off:+.0f} s off')
+
+    def give_time(self, link):
+        """With the network's time: the clock chip gets it after each BBB boot and once a day."""
+        now = time.monotonic()
+        if not os.path.exists(self.a.synced) or (link == self.clock_link and now < self.clock_next):
+            return
+        self.clock_link, self.clock_next = link, now + CLOCK_AGAIN_S
+        try:
+            for _ in range(5):
+                time.sleep(1 - time.time() % 1)  # the chip starts a second when it is set
+                t, t0 = time.time() + 0.01, time.monotonic()
+                (_, rc, out), = self.commands([(time.strftime('rtc set %y%m%d%H%M%S', time.gmtime(t)), 10)])
+                late = time.monotonic() - t0
+                if rc != 0 or late < 0.5:  # else it waited for an acquisition: once more
+                    break
+        except OSError as e:
+            say(f'clock: not set in the adapter: {e}')
+            return
+        if rc != 0:
+            say(f'clock: not set in the adapter, rc {rc}: {out.strip()}')
+            return
+        self.clock_next = now + CLOCK_S
+        say(f'clock: set in the adapter, within {late:.2f} s')
+
     def run(self):
         need_reboot = self.a.reboot and not os.path.exists(self.a.mark)
         handled, last_err = None, None
         while True:
             i = self.link()
             if i is None or i == handled:
+                if i is not None:
+                    self.give_time(i)
                 time.sleep(1)
                 continue
             try:
                 on = self.bus_on() if not need_reboot else None
+                if not need_reboot:
+                    self.take_time()
                 last_err = None
             except OSError as e:
                 if str(e) != last_err:
@@ -289,6 +336,7 @@ def main():
     p.add_argument('--log', default='/var/lib/lc-adapter/bbb-console.log')
     p.add_argument('--mark', default='/run/lc-adapterd.rebooted', help='made at the reboot: one per AI-64 boot')
     p.add_argument('--off-now', action='store_true', help='only: an armed BBB switches the supply off (at shutdown)')
+    p.add_argument('--synced', default='/run/systemd/timesync/synchronized', help='there once the time is the network\'s')
     # for tests on a desktop
     p.add_argument('--off-s', type=float, default=5, help=argparse.SUPPRESS)
     p.add_argument('--cmd-port', type=int, default=5000, help=argparse.SUPPRESS)
@@ -297,6 +345,8 @@ def main():
     p.add_argument('--settle', type=float, default=3, help=argparse.SUPPRESS)
     p.add_argument('--telnet-s', type=float, default=20, help=argparse.SUPPRESS)
     p.add_argument('--retry', type=float, default=10, help=argparse.SUPPRESS)
+    p.add_argument('--settime', action='store_const', help=argparse.SUPPRESS, default=lambda t: time.clock_settime(
+        time.CLOCK_REALTIME, t), const=lambda t: say(f'settime {t}'))
     a = p.parse_args()
     if a.off_now:
         return off_now(a)

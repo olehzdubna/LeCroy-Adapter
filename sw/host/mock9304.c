@@ -1,18 +1,22 @@
 /*
  * Simulated 9304 main board (see mock9304.h).
  */
+#include <errno.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "mock9304.h"
+#include "model.h"
 
 #define DEV_STATUS	0x04	/* 0x0140_4000 -> BA16..12 */
 #define DEV_OVERLOAD	0x05	/* 0x0140_5000, 1 bit on SDRA */
 #define DEV_594		0x10	/* 0x0141_0000: FE ch1..4, trigger, TV/EXT */
 /* LC584 */
 #define DEV_SDROV	0x04	/* 0x3440_4000, 16 bits */
+#define DEV_EOC		0x02	/* 0x3440_2000: the ADC0858's end of conversion */
+#define DEV_WDADC	0x17	/* 0x3441_7000 */
 #define DEV_TRAD	0x08	/* 0x3440_8000: digitizer trims, 4 x 80 bits */
 #define DEV_TRFE	0x10	/* 0x3441_0000: front ends, 4 x 24 bits */
 #define DEV_TRCTL	0x14	/* 0x3441_4000: trigger comparators, 80 bits */
@@ -128,6 +132,23 @@ int8_t mock_lc584_code(int ch, uint64_t t)
 	return (int8_t)((int)((t * 37u + (t >> 6) * 11u) % 97u) - 48 + 5 * ch);
 }
 
+/* a front end's level and a little noise, by its record */
+static int8_t lc_level_code(const struct mock9304 *m, int rec, uint32_t p)
+{
+	const int k = rec == 0 ? 0 : rec == 1 ? 2 : rec == 2 ? 1 : 3;		/* LC584_FE_REC() the other way */
+	const uint32_t fe = m->lc_fe[k];
+	const bool other = !(fe & LFE_HZ);
+	const double att = other ? (fe & LFE_ATT50_NONE) == LFE_ATT50_10 ? 10 : 1 :
+	    (fe & LFE_ATT1M) == LFE_ATT1M_1 ? 1 : (fe & LFE_ATT1M) == LFE_ATT1M_10 ? 10 : 100;
+	const double c = m->lc_curve(m->lc_dac[k / 2][LDAC_GAIN(k)], fe & LFE_GAIN_X5 ? 5 : fe & LFE_GAIN_X2 ? 2 : 1);
+	double v = (m->lc_dac[k / 2][LDAC_OFFSET(k)] - m->lc_zero[k][other]) * m->lc_kappa * (other ? -1 : 1);
+
+	if (other ? (fe & LFE_LZ) != 0 : !(fe & LFE_CLAMP))
+		v += m->lc_volts[k] / att;
+	v = v * c + (int)(p % 5) - 2;
+	return (int8_t)(v < -128 ? -128 : v > 127 ? 127 : lround(v));
+}
+
 /* the code at sample p of the memory: the last one the acquisition that wrote the block put there */
 static int8_t lc_ring_code(const struct mock9304 *m, int ch, uint32_t p)
 {
@@ -137,6 +158,8 @@ static int8_t lc_ring_code(const struct mock9304 *m, int ch, uint32_t p)
 	if (q == NULL || p - q->base >= q->samples)
 		return -128;					/* never written */
 	p -= q->base;
+	if (m->lc_curve != NULL)
+		return lc_level_code(m, m->lc_sig[ch], p);
 	return mock_lc584_code(m->lc_sig[ch], (q->samples - 1 - (q->samples - 1 - p) % q->ring) * m->lc_comb +
 	    m->lc_turn[ch] + q->off);
 }
@@ -742,7 +765,7 @@ static bool lc584_access(struct mock9304 *m, uint32_t a, int width, bool write, 
 	if ((m->ctrl & CTRL_PP1) == 0)
 		return false;
 	if (m->ctrl & CTRL_PP2) {
-		if (r >= 0x22000000u || width != 2 || m->mtc_left != 0)
+		if (r >= 0x22000000u || (width != 2 && write) || m->mtc_left != 0)
 			return false;
 		if (!write && m->lc_fail != 0 && --m->lc_fail == 0)
 			return false;
@@ -756,6 +779,8 @@ static bool lc584_access(struct mock9304 *m, uint32_t a, int width, bool write, 
 			m->latch = *w;
 			if (m->lc_flip != 0 && --m->lc_flip == 0)
 				*data ^= 0x1000;
+			if (width == 1)			/* BD15..8 */
+				*data >>= 8;
 		}
 		return true;
 	}
@@ -1064,6 +1089,18 @@ static void ctrl_write(void *ctx, uint16_t ctrl)
 	if ((ctrl & CTRL_SER_N) == 0 && m->lc584) {
 		if ((fall & CTRL_STRA_N) && m->ser_dev == DEV_SDROV)
 			m->ser_shift = (uint16_t)(m->lc_sdrov_hi << 8 | m->lc_sdrov_lo);
+		if ((fall & CTRL_STRA_N) && m->ser_dev == DEV_EOC) {
+			m->ser_shift = m->t_ns < m->lc_adc_end || m->lc_adc_dead ? 0 : 0x8000;
+		}
+		if ((fall & CTRL_STRA_N) && m->ser_dev == DEV_WDADC) {
+			unsigned b;
+
+			m->lc_adc_early = m->t_ns < m->lc_adc_end;	/* a new mode may come then, a result not */
+			/* a bit for the start, then the result from its lowest bit on */
+			for (m->lc_adc_out = 0, b = 0; b < 8; b++)
+				if (m->lc_adc[m->lc_adc_ch] & (1u << b))
+					m->lc_adc_out |= 0x40000000u >> b;
+		}
 		if (rise & CTRL_STRA_N)
 			lc_ser_strobe(m);
 		if ((rise & CTRL_SCKA_N) && m->ser_dev == DEV_LDAC && m->ser_sub == SUB_NCO && (m->calosc & 0x10)) {
@@ -1090,6 +1127,7 @@ static void ctrl_write(void *ctx, uint16_t ctrl)
 			m->ser_buf[m->ser_frame / 8] |= 0x80u >> (m->ser_frame % 8);
 		m->ser_in = (m->ser_in << 1) | ((ctrl & CTRL_SDWA) ? 1 : 0);
 		m->ser_shift <<= 1;
+		m->lc_adc_out <<= 1;
 		m->ser_clocks++;
 		m->ser_frame++;
 	}
@@ -1101,12 +1139,16 @@ static uint8_t status_read(void *ctx)
 	struct mock9304 *m = ctx;
 	uint8_t st = STATUS_FPBOOT_N;
 
+	m->status_reads++;
 	if (m->berr)
 		st |= STATUS_BERR;
 	/* _ITMB: the MTB411's INT at the end of a triggered acquisition, OR the roll flip-flop A431 (RMIE) */
 	if (!(m->mtb[0x01] == 1 && (m->triggered || (m->mst[6] & 0x01))))
 		st |= STATUS_ITMB;
-	if ((m->ctrl & CTRL_SER_N) == 0 &&
+	if ((m->ctrl & CTRL_SER_N) == 0 && m->lc584 && m->ser_dev == DEV_WDADC) {
+		if (m->lc_adc_out & 0x80000000u)
+			st |= STATUS_SDRA;
+	} else if ((m->ctrl & CTRL_SER_N) == 0 &&
 	    (m->ser_dev == DEV_OVERLOAD && !m->lc584 ? m->overload : (m->ser_shift & 0x8000) != 0))
 		st |= STATUS_SDRA;
 	return st;
@@ -1120,6 +1162,18 @@ static void cs0(struct mock9304 *m, uint32_t off, int width, bool write, uint16_
 	if ((m->ctrl & CTRL_SER_N) == 0) {			/* serial mode: latch the device address only */
 		if (!write)
 			violation(m, "read in serial mode", off);
+		if (m->lc584 && m->ser_dev == DEV_WDADC && m->ser_frame != 0) {	/* the ADC's _CS goes high */
+			if (m->ser_frame == 16) {
+				m->lc_adc_auto = (m->ser_in & 0xffff) == 0xe000;
+				m->lc_adc_ch = 0;
+				m->lc_adc_scans++;
+			} else if (m->lc_adc_auto) {
+				if (m->lc_adc_early)
+					violation(m, "ADC read during a conversion", 0);
+				m->lc_adc_ch = (m->lc_adc_ch + 1) & 7;
+			}
+			m->lc_adc_end = m->lc_adc_auto ? m->t_ns + 18000 : 0;
+		}
 		m->ser_dev = (off >> 12) & 0x1f;
 		m->ser_sub = (off >> 10) & 3;
 		m->ser_frame = 0;
@@ -1161,6 +1215,26 @@ static void rd16_words(void *ctx, uint32_t off, uint16_t *buf, unsigned words)
 	m->multi += words;
 }
 
+static int rd_high(void *ctx, uint32_t off, uint32_t stride, uint8_t *buf, size_t n)
+{
+	struct mock9304 *m = ctx;
+	size_t i;
+
+	if (m->no_dma)
+		return -ENODEV;
+	if (n == 0 || (off & 1) || (stride & 1) || off + stride * (n - 1) >= BUS_WINDOW)
+		m->violations++;
+	for (i = 0; i < n; i++) {
+		if (m->dma_fail != 0 && --m->dma_fail == 0) {
+			m->no_dma = true;
+			return -EIO;
+		}
+		buf[i] = rd8(ctx, off + stride * (uint32_t)i);
+	}
+	m->dma += (unsigned)n;
+	return 0;
+}
+
 static void wr8(void *ctx, uint32_t off, uint8_t val)
 {
 	uint16_t d = val;
@@ -1192,7 +1266,7 @@ static int read_fixed(void *ctx, unsigned ns)
 }
 
 const struct bus_port mock9304_port_template = {
-	page_write, ctrl_write, status_read, rd8, rd16, wr8, wr16, busen, now_ns, read_fixed, rd16_words, NULL,
+	page_write, ctrl_write, status_read, rd8, rd16, wr8, wr16, busen, now_ns, read_fixed, rd16_words, rd_high, NULL,
 };
 
 void mock9304_port(struct mock9304 *m, struct bus_port *port)

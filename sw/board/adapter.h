@@ -58,6 +58,8 @@ int adapter_read_fixed(unsigned ns);
  * each other (docs/12 §3.1). Ends adapter_read_fixed(). Returns the pause used or -EINVAL.
  */
 int adapter_gap(unsigned ns);
+/* the samples of the LC584's buffer memory by the DMA controller, 1, or by the processor, 0 (< 0 asks); on from adapter_init(). What it is. */
+int adapter_dma(int on);
 
 /* GPMC error status after a bus timeout backstop (GPMC_ERR_TYPE), 0 = none; clears it. */
 uint32_t adapter_gpmc_error(uint32_t *addr);

@@ -39,6 +39,12 @@ struct mock9304 {
 	 */
 	bool lc_s2edge;			/* MCG426 ST bit 4: base period 250 ps, not 500 ps */
 	bool lc_mtb_a;			/* MTB411A: CD bit 7 stays set */
+	uint8_t lc_adc[8];		/* ADC0858: its inputs; */
+	bool lc_adc_auto, lc_adc_dead, lc_adc_early;	/* converting by turns; no EOC; selected before it */
+	uint64_t lc_adc_end;		/* EOC is low until then */
+	uint8_t lc_adc_ch;
+	uint32_t lc_adc_out;
+	unsigned lc_adc_scans;
 	uint8_t lc_sdrov_hi, lc_sdrov_lo;	/* SDROV; on the instrument the low byte follows the frame before it */
 	uint32_t lc_mam_absent;		/* MAMs that do not answer: bit ch * 8 + path * 2 + chip */
 	struct mock_mam {
@@ -81,6 +87,13 @@ struct mock9304 {
 	uint8_t lc_di[4][10];		/* 80-bit digitizer trim frames, first bit = top bit of [0] */
 	uint8_t lc_delay[2][8];		/* delay trims by sub-address */
 	uint16_t lc_dac[3][9];		/* MP7610 A/B, C/D, E by address 1..8 */
+	/*
+	 * With lc_curve (counts per volt behind the attenuator, by gain code and step 1, 2, 5) the digitizers show the front ends' levels: an
+	 * offset code is lc_kappa of a volt there, and the other way round off the 1 Mohm path; lc_zero is the code of 0 V by front end
+	 * on the 1 Mohm path and on the other one, lc_volts what is on the BNC, which a clamp keeps out.
+	 */
+	double (*lc_curve)(double code, int step);
+	double lc_kappa, lc_zero[4][2], lc_volts[4];
 	uint8_t calosc;			/* 0x2346_0000 */
 	bool nco_serial;
 	unsigned nco_clocks;		/* since the last strobe */
@@ -181,8 +194,12 @@ struct mock9304 {
 
 	/* checks */
 	unsigned violations;		/* protocol errors seen by the board */
-	unsigned multi;		/* words read by rd16_words */
+	unsigned multi;			/* words read by rd16_words */
+	unsigned dma;			/* bytes read by rd_high */
+	unsigned dma_fail;		/* rd_high fails at this byte, and is gone then */
+	bool no_dma;
 	unsigned page_writes, ctrl_writes;
+	unsigned status_reads;
 	uint64_t t_ns;
 };
 

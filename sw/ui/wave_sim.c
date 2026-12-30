@@ -150,7 +150,9 @@ static double to_div(const struct wave_sim *w, int ch, double v)
 
 	if (c->coupling == WAVE_CPL_AC1M)
 		v -= mean_v(ch);
-	return v / ui_vdiv(c) + c->offset_div;
+	else if (c->coupling == WAVE_CPL_GND)
+		v = 0;
+	return v / ui_vdiv_bnc(c) + c->offset_div;
 }
 
 void wave_sim_init(struct wave_sim *w)
@@ -285,7 +287,7 @@ static void sim_channels(const struct wave_sim *w, struct wave_hdr *h)
 	int ch;
 
 	for (ch = 0; ch < UI_CHANNELS; ch++) {
-		h->ch[ch].volts_per_div = (float)ui_vdiv(&w->ch[ch]);
+		h->ch[ch].volts_per_div = (float)ui_vdiv_bnc(&w->ch[ch]);
 		h->ch[ch].offset_div = w->ch[ch].offset_div;
 		h->ch[ch].counts_per_div = CPD;
 		h->ch[ch].coupling = (uint8_t)w->ch[ch].coupling;

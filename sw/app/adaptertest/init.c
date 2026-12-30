@@ -12,6 +12,8 @@
  *   ad rdfix ns|off    diagnostic: reads without WAIT, sampled ns (decimal, 160..600) into the cycle
  *   ad gap [ns]        the pause between two bus cycles, 70..150 ns (docs/12 §3.1)
  *   ad words [passes]  the buffer memory read with 1 to 16 words an instruction: time and errors, after lc584 init
+ *   ad dma [passes]    the same by the DMA controller, against the processor's reads: every sample, every 2nd, every 10th
+ *   ad dma on | off    traces from the buffer memory by the DMA controller (default) or by the processor
  *   rb|rh addr [n]     read n bytes (8-bit port) / halfwords
  *   wb|wh addr val     write
  *   probe addr [1|2]   answered or BERR
@@ -22,6 +24,7 @@
  *   init9374           9350/9370/9380 setup for an acquisition, inputs 1 Mohm DC /100 (docs/19 §2.10)
  *   iic init | rd bus dev off n   main-board PCD8584 I2C (93xx; bus 6 = calibration EEPROM)
  *   wdadc              main-board ADC0858: probe sense, CALMON, board temperature (NTC on IN7)
+ *   zero584 [now|auto on|off|clear]   LC584: the inputs' zeros by the scope itself (docs/12 §11.42)
  *   vcal9374 [ch|all] [V/div|all]   937x vertical calibration at 1 Mohm DC (docs/19 §2.15), after init9374
  *   vert <ch|all> <V/div> [dc|ac] [off div]   calibrated range at 1 Mohm (9304 and 937x); cal save keeps it
  *   t16                docs/16 §4 steps 2-3 with expected answers
@@ -62,13 +65,16 @@
 
 #include <rtems.h>
 #include <rtems/counter.h>
+#include <rtems/libcsupport.h>
 #include <rtems/shell.h>
 #include <rtems/thread.h>
 
 #include "adapter.h"
 #include "bus.h"
 #include "clkgen.h"
+#include "ds3231.h"
 #include "display.h"
+#include "edma.h"
 #include "fp.h"
 #include "fp_board.h"
 #include "fp_map.h"
@@ -79,6 +85,13 @@
 #include "ui.h"
 #include "update.h"
 #include "wmeas.h"
+
+/* the build (sw/Makefile): date, time, commit; mk-uimage.sh finds it by its first word and names the image after it */
+#ifndef FW_BUILD
+#define FW_BUILD "unknown"
+#endif
+#define FW_BUILD_TAG "fw-build "
+static const char fw_build[] __attribute__((used)) = FW_BUILD_TAG FW_BUILD;
 
 static struct bus bus;
 static bool bus_ready;
@@ -105,6 +118,31 @@ static struct m93xx_regs regs = { .swreg = SWREG_NORMAL, .fd = MTB_FD_IDLE, .rec
 /* the LC584 acquisition board (lc584 init) */
 static struct lc584_regs lregs;
 static bool lc584_ready;
+/* what sits on its inputs by the ADC0858 (lc_watch) */
+static struct {
+	uint8_t raw[8], last[4], code[4];	/* enum lc584_probe: of the last scan, and after two alike */
+	bool known;
+	unsigned scans, fails;
+	float temp;		/* the board's by the NTC, over some scans; 0: none yet */
+} probes;
+/* the inputs' zeros by the scope itself (l584_zero), by input and the path it is on: 1 Mohm, the other */
+static struct {
+	bool off;		/* zero584 auto off */
+	uint8_t raw;		/* front ends set by hand since their last vert: left alone */
+	uint64_t set_ns;	/* the last vert */
+	uint64_t at_ns[4][2];	/* the last try */
+	float temp[4][2];	/* the board's then */
+	uint64_t hold_ns;	/* no acquisitions until then */
+	unsigned runs, fails, ms;
+	int rv;
+} zc;
+#define ZERO_QUIET_NS	500000000u		/* not while a V/div knob turns */
+#define ZERO_AGAIN_NS	60000000000ull		/* no sooner for the temperature, or after a failure */
+#define ZERO_LONG_NS	3600000000000ull
+#define ZERO_TEMP	1.0f			/* degrees */
+/* an input with nothing on it needs this long after the clamp, a driven one no time (docs/12 §11.42) */
+#define ZERO_HOLD_DC_MS	100u
+#define ZERO_HOLD_AC_MS	150u
 
 static void delay_ms(void *arg, unsigned ms)
 {
@@ -147,6 +185,7 @@ static int clock_start(void);
 static int clock_check(void);
 
 static int words_test(unsigned passes);
+static int dma_test(unsigned passes);
 
 static int cmd_ad(int argc, char **argv)
 {
@@ -203,18 +242,21 @@ static int cmd_ad(int argc, char **argv)
 			return 1;
 		}
 		printf("%d ns between two bus cycles\n", rv);
-	} else if (argc >= 2 && strcmp(argv[1], "words") == 0) {
+	} else if (argc > 2 && strcmp(argv[1], "dma") == 0 && argv[2][0] == 'o') {
+		rv = adapter_dma(strcmp(argv[2], "on") == 0);
+		printf("samples from the buffer memory %s\n", rv ? "by DMA" : "by the processor");
+	} else if (argc >= 2 && (strcmp(argv[1], "words") == 0 || strcmp(argv[1], "dma") == 0)) {
 		const unsigned passes = argc > 2 ? (unsigned)strtoul(argv[2], NULL, 10) : 20;
 
 		if (!lc584_ready || passes == 0 || passes > 200) {
-			printf("ad words [<passes, 1..200>], after lc584 init\n");
+			printf("ad %s [<passes, 1..200>], after lc584 init\n", argv[1]);
 			return 1;
 		}
-		return words_test(passes);
+		return argv[1][0] == 'w' ? words_test(passes) : dma_test(passes);
 	} else if (argc >= 2 && strcmp(argv[1], "status") == 0) {
 		print_status(bus_status(&bus));
 	} else {
-		printf("usage: ad init | reset 0|1 | ctrl [mask val] | status | gpmcto on|off | rdfix ns|off | gap [ns] | words [passes]\n");
+		printf("usage: ad init | reset 0|1 | ctrl [mask val] | status | gpmcto on|off | rdfix ns|off | gap [ns] | words [passes] | dma [passes|on|off]\n");
 		return 1;
 	}
 	return 0;
@@ -587,7 +629,6 @@ static int cmd_trace(int argc, char **argv)
 }
 
 #define I2C_ADAPTER	2
-#define RTC_ADDR	0x68
 #define EE_ADDR		0x54
 #define PMIC_ADDR	0x24
 
@@ -676,61 +717,81 @@ static int cmd_i2c(int argc, char **argv)
 	return 0;
 }
 
-static unsigned bcd(uint8_t v)
+/*
+ * The BBB has no clock of its own that runs without power: its date comes from the adapter's DS3231 at boot, and from rtc set, which
+ * the AI-64's start service sends when it has the network's time (lc-adapterd). Always UTC. Without a battery at J8 the chip loses
+ * the time with the scope's power, and says so.
+ */
+#define DATE_MIN	1767225600	/* 2026-01-01: an earlier date was never set */
+static const char *date_from = "none";	/* the BBB's date is from the "chip" at boot, or "set" since */
+
+static const char *utc_text(time_t t, char buf[20])
 {
-	return (v >> 4) * 10u + (v & 0x0f);
+	struct tm tm;
+
+	gmtime_r(&t, &tm);
+	strftime(buf, 20, "%Y-%m-%d %H:%M:%S", &tm);
+	return buf;
 }
 
-static uint8_t to_bcd(unsigned v)
+static int date_set(int64_t t, const char *from)
 {
-	return (uint8_t)(((v / 10) << 4) | (v % 10));
+	const struct timespec ts = { .tv_sec = (time_t)t };
+
+	if (t < DATE_MIN || clock_settime(CLOCK_REALTIME, &ts) != 0)
+		return -EINVAL;
+	date_from = from;
+	return 0;
+}
+
+static void date_from_chip(void)
+{
+	uint8_t r[DS3231_STATUS + 1], reg = 0;
+	char s[20];
+
+	if (need_i2c(I2C_ADAPTER) != 0 || i2c_xfer(I2C_ADAPTER, DS3231_ADDR, &reg, 1, r, sizeof(r)) != 0)
+		printf("date: not set, no DS3231\n");
+	else if (r[DS3231_STATUS] & DS3231_OSF || date_set(ds3231_seconds(r), "chip") != 0)
+		printf("date: not set, the DS3231 has lost its time (no battery?)\n");
+	else
+		printf("date: %s UTC from the DS3231\n", utc_text(time(NULL), s));
 }
 
 static int cmd_rtc(int argc, char **argv)
 {
-	static const char *const wd[] = { "?", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun" };
 	uint8_t r[0x13], w[8], reg = 0;
-	const char *s;
-	unsigned v[6], hr;
-	int i;
+	char s[20];
+	int64_t t;
 
 	if (need_i2c(I2C_ADAPTER) != 0)
 		return 1;
-	if (argc >= 3 && strcmp(argv[1], "set") == 0) {
-		s = argv[2];
-		if (strlen(s) != 12) {
-			printf("rtc set yymmddhhmmss\n");
+	if (argc > 1) {
+		t = argc == 3 && strcmp(argv[1], "set") == 0 ? ds3231_parse(argv[2]) : -1;
+		if (t < 0 || date_set(t, "set") != 0) {
+			printf("rtc set yymmddhhmmss, UTC, from 2026 on\n");
 			return 1;
 		}
-		for (i = 0; i < 6; i++)
-			v[i] = (unsigned)(s[2 * i] - '0') * 10u + (unsigned)(s[2 * i + 1] - '0');
 		w[0] = 0;
-		w[1] = to_bcd(v[5]);
-		w[2] = to_bcd(v[4]);
-		w[3] = to_bcd(v[3]);		/* 24 h */
-		w[4] = 1;			/* weekday not kept */
-		w[5] = to_bcd(v[2]);
-		w[6] = to_bcd(v[1]) | 0x80;	/* century bit: 20xx */
-		w[7] = to_bcd(v[0]);
-		if (i2c_xfer(I2C_ADAPTER, RTC_ADDR, w, 8, NULL, 0) != 0)
+		ds3231_registers(t, w + 1);
+		if (i2c_xfer(I2C_ADAPTER, DS3231_ADDR, w, 8, NULL, 0) != 0)
 			goto nack;
-		/* clear OSF (status bit 7): the time is valid from now */
-		if (i2c_xfer(I2C_ADAPTER, RTC_ADDR, (uint8_t[]){ 0x0f }, 1, r, 1) != 0)
+		/* clear OSF: the time is valid from now */
+		w[0] = DS3231_STATUS;
+		if (i2c_xfer(I2C_ADAPTER, DS3231_ADDR, w, 1, r, 1) != 0)
 			goto nack;
-		w[0] = 0x0f;
-		w[1] = r[0] & 0x7f;
-		if (i2c_xfer(I2C_ADAPTER, RTC_ADDR, w, 2, NULL, 0) != 0)
+		w[1] = r[0] & (uint8_t)~DS3231_OSF;
+		if (i2c_xfer(I2C_ADAPTER, DS3231_ADDR, w, 2, NULL, 0) != 0)
 			goto nack;
 	}
-	if (i2c_xfer(I2C_ADAPTER, RTC_ADDR, &reg, 1, r, sizeof(r)) != 0)
+	if (i2c_xfer(I2C_ADAPTER, DS3231_ADDR, &reg, 1, r, sizeof(r)) != 0)
 		goto nack;
-	hr = r[2] & 0x40 ? bcd(r[2] & 0x1f) % 12 + (r[2] & 0x20 ? 12 : 0) : bcd(r[2] & 0x3f);
-	printf("DS3231 %s %u%02u-%02u-%02u %02u:%02u:%02u", wd[r[3] & 7], r[5] & 0x80 ? 20 : 19, bcd(r[6]),
-	    bcd(r[5] & 0x1f), bcd(r[4]), hr, bcd(r[1]), bcd(r[0] & 0x7f));
-	printf("  %d.%02u C\n", (int8_t)r[0x11], (r[0x12] >> 6) * 25u);
-	printf("control %02x  status %02x%s%s%s\n", r[0x0e], r[0x0f],
-	    r[0x0f] & 0x80 ? "  OSF: oscillator stopped since last set (no battery?), time invalid" : "",
-	    r[0x0f] & 0x08 ? "  EN32kHz (CK32K on)" : "", r[0x0e] & 0x80 ? "  EOSC_N: osc. off on battery" : "");
+	t = ds3231_seconds(r);
+	printf("DS3231 %s UTC  %d.%02u C\n", t < 0 ? "no time" : utc_text((time_t)t, s), (int8_t)r[0x11], (r[0x12] >> 6) * 25u);
+	printf("control %02x  status %02x%s%s%s\n", r[0x0e], r[DS3231_STATUS],
+	    r[DS3231_STATUS] & DS3231_OSF ? "  OSF: oscillator stopped since last set (no battery?), time invalid" : "",
+	    r[DS3231_STATUS] & 0x08 ? "  EN32kHz (CK32K on)" : "", r[0x0e] & 0x80 ? "  EOSC_N: osc. off on battery" : "");
+	printf("BBB    %s UTC, %s\n", utc_text(time(NULL), s), strcmp(date_from, "none") == 0 ? "never set" :
+	    strcmp(date_from, "chip") == 0 ? "from the DS3231 at boot" : "set since the boot");
 	return 0;
 nack:
 	printf("DS3231 at i2c2 0x68: no answer\n");
@@ -741,29 +802,35 @@ nack:
  * wdadc: the main-board ADC0858 inputs, and the board temperature from the NTC on IN7, assuming a ratiometric
  * reading (VREF about VCCADC), 47 k at 25 C with a nominal B = 4000 K and 22 k to ground: a rough figure.
  */
+static double ntc_temp(uint8_t v)
+{
+	return 1.0 / (1.0 / 298.15 + log(22e3 * (256.0 / v - 1.0) / 47e3) / 4000.0) - 273.15;
+}
+
 static int cmd_wdadc(int argc, char **argv)
 {
 	static const char *const name[8] = { "PRG_A", "PRG_B", "PRG_C", "PRG_D", "PRG_T", "PRG_P", "CALMON", "NTC" };
+	static const char *const probe[LPR_CODES] = { "none", "x1", "x10", "x100", "x1 A", "x2", "x5", "x20", "x50", "x200",
+		"x500", "x1000", "x10 A", "bus", "bus, internal", "short" };
+	const bool lc = mi.family == FAMILY_LC584;
 	uint8_t v[8];
-	double r, t;
 	int i, rv;
 
 	(void)argc;
 	(void)argv;
 	if (!need_bus())
 		return 1;
-	rv = m93xx_wdadc_scan(&bus, v);
+	rv = m93xx_wdadc_scan(&bus, lc ? LC584_SER_WINDOW : M93_SER_WINDOW, v);
 	if (rv != 0) {
 		printf("wdadc: %d (EOC never came)\n", rv);
 		return 1;
 	}
 	for (i = 0; i < 8; i++)
-		printf("IN%d %-6s %3u\n", i, name[i], v[i]);
-	if (v[7] > 0 && v[7] < 255) {
-		r = 22e3 * (256.0 / v[7] - 1.0);
-		t = 1.0 / (1.0 / 298.15 + log(r / 47e3) / 4000.0) - 273.15;
-		printf("NTC %.1f kohm: about %.0f C (nominal NTC, B 4000)\n", r / 1e3, t);
-	}
+		printf("IN%d %-6s %3u%s%s\n", i, name[i], v[i], lc && i < 6 ? "  " : "", lc && i < 6 ? probe[lc584_probe_code(v[i])] : "");
+	if (lc)
+		printf("watch: %u scans, %u failed\n", probes.scans, probes.fails);
+	if (v[7] > 0 && v[7] < 255)
+		printf("NTC %.1f kohm: about %.0f C (nominal NTC, B 4000)\n", 22 * (256.0 / v[7] - 1.0), ntc_temp(v[7]));
 	return 0;
 }
 
@@ -888,14 +955,234 @@ static int cmd_beep(int argc, char **argv)
  * 1 Mohm and the external trigger loses 50 ohm, as in 3d3a8. init9304 turns it on, as 6.7.0 starts it in init
  * step 18; 50 ohm is allowed only while it runs.
  */
+static bool l584_seq_runs(void);
+static bool l584_acq_free(void);
+
+/*
+ * The inputs' zeros again (lc584_zero_run), as 9.3.0 does it: once an input has its V/div, on each path it is switched to, then when the
+ * board is a degree warmer or colder than the last time, and every hour. Some 0.1 s, in which nothing is acquired. The
+ * caller has the lock.
+ */
+static unsigned l584_zero_due(void)
+{
+	const uint64_t now = rtems_clock_get_uptime_nanoseconds();
+	unsigned k, in = 0, first = 0;
+	bool due = false;
+
+	if (!lc584_ready || !(probes.temp != 0))
+		return 0;
+	for (k = 0; k < 4; k++) {
+		const unsigned p = lregs.fe[k] & LFE_HZ ? 0 : 1;
+		const uint64_t age = now - zc.at_ns[k][p];
+
+		if (!(lregs.inputs & ~zc.raw & (1u << k)) || !(lregs.vdiv[k] > 0) || (p == 1 && !(lregs.lz[k].att[0] > 0)))
+			continue;
+		in |= 1u << k;
+		if (!lregs.zset[k][p])
+			first |= zc.at_ns[k][p] == 0 || age > ZERO_AGAIN_NS ? 1u << k : 0;
+		else if (age > ZERO_LONG_NS || (age > ZERO_AGAIN_NS && fabsf(probes.temp - zc.temp[k][p]) >= ZERO_TEMP))
+			due = true;
+	}
+	return due ? in : first;
+}
+
+static int l584_zero(unsigned inputs)
+{
+	const uint64_t t0 = rtems_clock_get_uptime_nanoseconds();
+	unsigned k, done, hold = 0;
+	int rv;
+
+	rv = lc584_zero_run(&bus, &lregs, inputs, delay_ms, NULL, &done);
+	if (rv == -ENODATA)
+		return rv;
+	for (k = 0; k < 4; k++) {
+		const unsigned p = lregs.fe[k] & LFE_HZ ? 0 : 1;
+
+		if (!(inputs & (1u << k)))
+			continue;
+		zc.at_ns[k][p] = t0;
+		if (done & (1u << k))
+			zc.temp[k][p] = probes.temp;
+		if (p == 0 && hold < ZERO_HOLD_AC_MS)
+			hold = lregs.cpl[k] == CPL_AC1M ? ZERO_HOLD_AC_MS : ZERO_HOLD_DC_MS;
+	}
+	zc.hold_ns = rtems_clock_get_uptime_nanoseconds() + hold * 1000000ull;
+	zc.runs++;
+	zc.fails += rv != 0;
+	zc.rv = rv;
+	zc.ms = (unsigned)((rtems_clock_get_uptime_nanoseconds() - t0) / 1000000u);
+	return rv;
+}
+
+/* waits until the inputs have settled, without the lock, which the caller has: how long, for its own clock */
+static uint64_t l584_zero_hold(void)
+{
+	const uint64_t t0 = rtems_clock_get_uptime_nanoseconds();
+
+	if (t0 >= zc.hold_ns)
+		return 0;
+	while (rtems_clock_get_uptime_nanoseconds() < zc.hold_ns) {
+		rtems_recursive_mutex_unlock(&cmd_lock);
+		rtems_task_wake_after(RTEMS_MILLISECONDS_TO_TICKS(5));
+		rtems_recursive_mutex_lock(&cmd_lock);
+	}
+	return rtems_clock_get_uptime_nanoseconds() - t0;
+}
+
+static void l584_zero_check(void)
+{
+	const unsigned in = zc.off ? 0 : l584_zero_due();
+
+	if (in != 0)
+		l584_zero(in);
+}
+
+/* before a sequence or roll, which has no time for it once it runs */
+static void l584_zero_before(void)
+{
+	l584_zero_check();
+	while (rtems_clock_get_uptime_nanoseconds() < zc.hold_ns)
+		delay_ms(NULL, 5);		/* with the lock: nobody changes what the caller has checked */
+}
+
+static void l584_zero_watch(void)
+{
+	static unsigned waits;
+
+	if (zc.off || !l584_acq_free() || rtems_clock_get_uptime_nanoseconds() - zc.set_ns < ZERO_QUIET_NS || l584_zero_due() == 0) {
+		waits = 0;
+		return;
+	}
+	if (++waits > 30)
+		rtems_recursive_mutex_lock(&cmd_lock);
+	else if (rtems_recursive_mutex_try_lock(&cmd_lock) != 0)
+		return;
+	waits = 0;
+	if (l584_acq_free())
+		l584_zero_check();
+	rtems_recursive_mutex_unlock(&cmd_lock);
+}
+
+/*
+ * zero584 [now | auto on|off | clear]: the inputs' zeros by the scope itself; now does it at once, clear goes back to the calibration
+ * tables' zeros (from each input's next vert) and stops the automatic runs, for the tools that measure those tables.
+ */
+static int cmd_zero584(int argc, char **argv)
+{
+	const uint64_t now = rtems_clock_get_uptime_nanoseconds();
+	int rv = 0;
+	unsigned k, p;
+
+	/* the setting is taken with any scope: the screen sends it whatever it is on */
+	if (argc == 3 && strcmp(argv[1], "auto") == 0 && (strcmp(argv[2], "on") == 0 || strcmp(argv[2], "off") == 0)) {
+		zc.off = strcmp(argv[2], "off") == 0;
+		return 0;
+	}
+	if (!lc584_ready) {
+		printf("zero584: after lc584 init\n");
+		return 1;
+	}
+	if (argc == 2 && strcmp(argv[1], "now") == 0) {
+		if (!l584_acq_free())
+			printf("zero584: a sequence or roll is running\n");
+		else
+			rv = l584_zero(0xf & ~zc.raw);
+		if (rv != 0 || !l584_acq_free()) {
+			if (rv != 0)
+				printf("zero584: %s\n", rv == -ENODATA ? "no input with a V/div and VAR data" :
+				    rv == -ERANGE ? "an input's zero was not found" : "bus error");
+			return 1;
+		}
+	} else if (argc == 2 && strcmp(argv[1], "clear") == 0) {
+		zc.off = true;
+		lc584_zero_clear(&lregs);
+		memset(zc.at_ns, 0, sizeof(zc.at_ns));
+	} else if (argc != 1) {
+		printf("usage: zero584 [now | auto on|off | clear]\n");
+		return 1;
+	}
+	printf("zero584: automatic %s, %u runs, %u failed, the last %u ms; board %.1f C\n", zc.off ? "off" : "on", zc.runs, zc.fails, zc.ms,
+	    (double)probes.temp);
+	for (k = 0; k < 4; k++) {
+		printf("ch%u:", k + 1);
+		for (p = 0; p < 2; p++)
+			if (lregs.zset[k][p])
+				printf(" %s %+.1f codes, %.1f C, %lu s ago%s", p == 0 ? "1 Mohm" : "50 ohm and grounded",
+				    (double)lregs.zshift[k][p], (double)zc.temp[k][p],
+				    (unsigned long)((now > zc.at_ns[k][p] ? now - zc.at_ns[k][p] : 0) / 1000000000u),
+				    p == 0 && lregs.zset[k][1] ? ";" : "");
+		printf("%s\n", lregs.zset[k][0] || lregs.zset[k][1] ? "" : " the table's");
+	}
+	return 0;
+}
+
+/*
+ * The LC584 every 30 ms: the overload of the inputs on 50 ohm, and twice a second the ADC0858 with the probes' rings
+ * (about 1 ms), but not into a sequence. It waits up to a second for a moment when nobody has the bus.
+ */
+static void lc_watch(void)
+{
+	static unsigned since, dead;
+	unsigned hit, k, on = 0;
+	uint8_t v[8], c;
+
+	for (k = 0; k < 4; k++)
+		on |= lregs.fe[k] & LFE_LZ;
+	if (on != 0) {
+		rtems_recursive_mutex_lock(&cmd_lock);
+		hit = lc584_overload_poll(&bus, &lregs);
+		if (hit != 0)
+			lc584_overload_ground(&bus, &lregs, hit, delay_ms, NULL);
+		rtems_recursive_mutex_unlock(&cmd_lock);
+		for (k = 0; k < 4; k++)
+			if (hit & (1u << k))
+				printf("OVERLOAD on ch%u: grounded\n", k + 1);
+	}
+	l584_zero_watch();
+	if (++since < (dead < 3 ? 16 : 330) || l584_seq_runs())
+		return;
+	if (since > (dead < 3 ? 50 : 364))
+		rtems_recursive_mutex_lock(&cmd_lock);
+	else if (rtems_recursive_mutex_try_lock(&cmd_lock) != 0)
+		return;
+	since = 0;
+	if (lc584_ready) {
+		probes.scans++;
+		if (m93xx_wdadc_scan(&bus, LC584_SER_WINDOW, v) != 0) {
+			probes.fails++;
+			if (++dead == 3)
+				probes.known = false;
+		} else {
+			dead = 0;
+			memcpy(probes.raw, v, sizeof(v));
+			for (k = 0; k < 4; k++) {
+				c = (uint8_t)lc584_probe_code(v[k]);
+				if (c == probes.last[k])
+					probes.code[k] = c;
+				probes.last[k] = c;
+			}
+			probes.known = probes.scans > 1;
+			if (v[7] > 0 && v[7] < 255) {
+				const float t = (float)ntc_temp(v[7]);
+
+				probes.temp = probes.temp != 0 ? probes.temp + (t - probes.temp) / 16 : t;
+			}
+		}
+	}
+	rtems_recursive_mutex_unlock(&cmd_lock);
+}
+
 static rtems_task ovl_task(rtems_task_argument arg)
 {
 	static const char *const name[5] = { "ch1", "ch2", "ch3", "ch4", "the external trigger" };
 	unsigned fresh, done, i;
 
 	(void)arg;
+	lregs.allow_50ohm = true;
 	for (;;) {
 		rtems_task_wake_after(RTEMS_MILLISECONDS_TO_TICKS(30));
+		if (lc584_ready)
+			lc_watch();
 		if (!ovl_on)
 			continue;
 		rtems_recursive_mutex_lock(&cmd_lock);
@@ -1524,16 +1811,22 @@ static int cmd_tcal(int argc, char **argv)
 /* vert <1..4|all> <V/div> [dc|ac] [offset div]: a calibrated range at 1 Mohm (9304: fe; 937x: m937x_vert_set) */
 /*
  * vert on the LC584 (docs/12 §11.14): the gain calibration's table (vcal584, cal load) for its 1-2-5 values, and any
- * other V/div from 2 mV to 10 V through VAR (lc584_vert_var, vvar584; "0.62" or "620m"). A fifth argument sets the
+ * other V/div from 2 mV to 10 V through VAR (lc584_vert_var, vvar584; "0.62" or "620m"); dc50 up to 1 V, from the data of
+ * lz584, as gnd, which keeps the BNC on 1 Mohm. A fifth argument sets the
  * bandwidth limit; without it the limit stays.
  */
-static int vert_lc584(int argc, char **argv, double vdiv, bool dc, double off)
+static int vert_lc584(int argc, char **argv, double vdiv, double off)
 {
+	static const struct { const char *arg, *name; enum m93xx_coupling cpl; } cpls[] = {
+		{ "dc", "DC", CPL_DC1M }, { "ac", "AC", CPL_AC1M }, { "gnd", "Grounded", CPL_GND }, { "dc50", "DC 50 ohm", CPL_DC50 },
+	};
 	static const char *const names[] = { "full", "200m", "25m" };
 	static const uint32_t bits[] = { 0, LFE_BWL_200M, LFE_BWL_25M };
-	int k, k0, k1, b, rv = 0;
+	int k, k0, k1, b, c, rv = 0;
 	uint32_t bwl;
 
+	for (c = 0; argc > 3 && c < 4 && strcmp(argv[3], cpls[c].arg) != 0; c++)
+		;
 	for (b = 0; argc > 5 && b < 3 && strcmp(argv[5], names[b]) != 0; b++)
 		;
 	k0 = k1 = (int)strtol(argv[1], NULL, 10) - 1;
@@ -1541,21 +1834,25 @@ static int vert_lc584(int argc, char **argv, double vdiv, bool dc, double off)
 		k0 = 0;
 		k1 = 3;
 	}
-	if (!lc584_ready || b == 3 || k0 < 0 || k1 > 3 || !(vdiv >= LC584_VDIV_MIN * 0.9999 &&
-	    vdiv <= LC584_VDIV_MAX * 1.0001)) {
-		printf("usage: vert <1..4|all> <V/div 2m..10> [dc|ac] [offset div] [full|200m|25m] (after lc584 init)\n");
+	if (!lc584_ready || b == 3 || c == 4 || k0 < 0 || k1 > 3 || !(vdiv >= LC584_VDIV_MIN * 0.9999 &&
+	    vdiv <= (cpls[c].cpl == CPL_DC50 ? LC584_VDIV_MAX_50 : LC584_VDIV_MAX) * 1.0001)) {
+		printf("usage: vert <1..4|all> <V/div 2m..10, dc50 ..1> [dc|ac|gnd|dc50] [offset div] [full|200m|25m] (after lc584 init)\n");
 		return 1;
 	}
+	zc.set_ns = rtems_clock_get_uptime_nanoseconds();
 	for (k = k0; k <= k1 && rv >= 0; k++) {
 		bwl = argc > 5 ? bits[b] : lregs.fe[k] & (LFE_BWL_200M | LFE_BWL_25M);
-		rv = lc584_vert_var(&bus, &lregs, k, vdiv, !dc, (float)off, bwl, delay_ms, NULL);
+		rv = lc584_vert_var(&bus, &lregs, k, vdiv, cpls[c].cpl, (float)off, bwl, delay_ms, NULL);
+		if (rv == 0)
+			zc.raw &= (uint8_t)~(1u << k);
 		if (rv == -ENODATA)
-			printf("ch%d: %s V/div not calibrated (vcal584, vvar584, or cal load)\n", k + 1, argv[2]);
+			printf("ch%d: %s V/div %s not calibrated (vcal584, vvar584, lz584, or cal load)\n", k + 1, argv[2],
+			    cpls[c].name);
 		else if (rv < 0)
 			printf("ch%d: error %d\n", k + 1, rv);
 		else
 			printf("ch%d: %s/div %s %s, offset %+.2f div: front end %06x, gain %04x offset %04x\n", k + 1,
-			    argv[2], dc ? "DC" : "AC", names[bwl & LFE_BWL_25M ? 2 : bwl ? 1 : 0],
+			    argv[2], cpls[c].name, names[bwl & LFE_BWL_25M ? 2 : bwl ? 1 : 0],
 			    (double)lregs.offset_div[k], (unsigned)lregs.fe[k], lregs.gain[k], lregs.offset[k]);
 	}
 	return rv < 0;
@@ -1583,8 +1880,7 @@ static int cmd_vert(int argc, char **argv)
 	if (!need_bus())
 		return 1;
 	if (mi.family == FAMILY_LC584 && argc > 2)	/* vert_lc584 gives the usage for a wrong V/div or coupling */
-		return vert_lc584(argc, argv, argc == 3 || strcmp(argv[3], "dc") == 0 || strcmp(argv[3], "ac") == 0 ?
-		    vdiv_arg(argv[2]) : -1, dc, off);
+		return vert_lc584(argc, argv, vdiv_arg(argv[2]), off);
 	range = argc > 2 ? fe_range(argv[2]) : -1;
 	if (argc < 3 || range < M93_RANGE_MIN || (argc > 3 && strcmp(argv[3], "dc") != 0 && strcmp(argv[3], "ac") != 0)) {
 		printf("usage: vert <1..4|all> <2m 5m 10m 20m 50m 100m 200m 500m 1 2 5> [dc|ac] [offset div]\n");
@@ -1723,6 +2019,24 @@ static int cmd_vcal(int argc, char **argv)
 #define CAL_FILE_584	SD_MOUNT "/cal584.bin"	/* LC584: lc584_cal_pack() */
 
 
+/* the calibration in use as its file has it: name, version (the LC584's), last 32 bits (the checksum), date; NULL: none */
+static struct {
+	const char *file;
+	unsigned version;
+	uint32_t sum;
+	time_t date;
+} cal_used;
+
+static void cal_note(const char *name, const uint8_t *img, int n)
+{
+	struct stat st;
+
+	cal_used.date = stat(name, &st) == 0 ? st.st_mtime : 0;
+	cal_used.file = strrchr(name, '/') + 1;
+	cal_used.version = mi.family == FAMILY_LC584 ? img[4] : 0;
+	cal_used.sum = (uint32_t)img[n - 4] << 24 | (uint32_t)img[n - 3] << 16 | (uint32_t)img[n - 2] << 8 | img[n - 1];
+}
+
 /* the calibrations (tcal, vcal) to or from the µSD card */
 static int cal_file(bool save, bool quiet)
 {
@@ -1743,6 +2057,8 @@ static int cal_file(bool save, bool quiet)
 			rv = -1;
 		if (rv == 0 && sd_flush() != 0)
 			rv = -1;
+		if (rv == 0)
+			cal_note(name, img, n);
 		printf("calibration %s %s (%d bytes)\n", rv == 0 ? "saved to" : "NOT saved to", name, n);
 		return rv;
 	}
@@ -1757,6 +2073,8 @@ static int cal_file(bool save, bool quiet)
 	rv = lc ? lc584_cal_unpack(&lregs, img, n > 0 ? (unsigned)n : 0) :
 	    is937x() ? m937x_cal_unpack(&regs, img, n > 0 ? (unsigned)n : 0) :
 	    m93xx_cal_unpack(&regs, img, n > 0 ? (unsigned)n : 0);
+	if (rv == 0)
+		cal_note(name, img, n);
 	printf("calibration %s %s\n", rv == 0 ? "loaded from" : "NOT loaded (wrong or damaged file):", name);
 	return rv;
 }
@@ -2137,10 +2455,13 @@ static int lc584_set(int argc, char **argv)
 			if (*end != 0 || end == argv[3])
 				return -EINVAL;
 		}
+		zc.raw |= (uint8_t)(1u << k);
 		return lc584_fe_set(&bus, &lregs, k, v[1], delay_ms, NULL);
 	}
-	if ((strcmp(what, "gain") == 0 || strcmp(what, "offset") == 0) && argc == 4 && k >= 0)
+	if ((strcmp(what, "gain") == 0 || strcmp(what, "offset") == 0) && argc == 4 && k >= 0 && k < 4) {
+		zc.raw |= (uint8_t)(1u << k);
 		return lc584_dac(&bus, LC584_SER_DAC(k), what[0] == 'g' ? LDAC_GAIN(k) : LDAC_OFFSET(k), code16(v[1]));
+	}
 	if (strcmp(what, "dac") == 0 && argc == 5 && v[0] < 3)
 		return lc584_dac(&bus, dacs[v[0]], v[1], code16(v[2]));
 	if (strcmp(what, "trim") == 0 && (argc == 5 || argc == 11)) {
@@ -2251,6 +2572,17 @@ static struct {
 	struct lc584_acq_info info[LC584_SEQ_MAX];
 } l584s = { .auto_ms = 1000 };
 
+/* no sequence or roll, and no segments that somebody may still ask for */
+static bool l584_acq_free(void)
+{
+	return l584s.state == SEQ_NONE && !l584r.on;
+}
+
+static bool l584_seq_runs(void)
+{
+	return l584s.state == SEQ_RUN;
+}
+
 /* a roll or a sequence ends: before every other acquisition, buffer read and time base change */
 static void l584_bg_stop(void)
 {
@@ -2276,6 +2608,7 @@ static int l584_roll_start(uint32_t decim)
 	/* a trigger would end the acquisition: wave_frame_lc584() connects it again */
 	if (lregs.trig.on && lc584_trig_off(&bus, &lregs, delay_ms, NULL) != 0)
 		return -EIO;
+	l584_zero_before();
 	if (lc584_acq_arm(&bus, &lregs, L584_REC_TARGET) != 0 || lc584_roll_on(&bus) != 0) {
 		struct lc584_acq_info ai;
 
@@ -2453,6 +2786,8 @@ static int l584_init(model_log_fn log)
 	if (log != NULL || rv != 0)
 		printf("lc584 init: %s\n", rv == 0 ? "done" : rv == -EIO ? "done, with failed steps" :
 		    "no LC584 acquisition board");
+	zc.raw = 0;
+	memset(zc.at_ns, 0, sizeof(zc.at_ns));
 	l584.rec = 1072;		/* lc584_init: 100 MS/s */
 	l584.ris = 0;
 	l584.std_tried = false;
@@ -2744,6 +3079,7 @@ static int seq_start(unsigned points, unsigned pct)
 		return -ENOTSUP;
 	if (!lregs.trig.on && l584_trig_apply() != 0)
 		return -EIO;
+	l584_zero_before();
 	l584s.points = points;
 	l584s.pct = pct;
 	l584s.decim = l584.rec / points;
@@ -3517,6 +3853,99 @@ static int words_test(unsigned passes)
 	return berr != 0 || first != 0;
 }
 
+/*
+ * ad dma: samples of the buffer memory, every one, every 2nd and every 10th, by the processor's reads and by the DMA
+ * controller, as words and as bytes (the sample's half of the word alone, which come packed). Time a sample, with the set-up,
+ * and whether they are right. Overwrites a block of each channel's buffer memory.
+ */
+#define DMA_N		1024u
+#define DMA_STEP	10u
+static int dma_test(unsigned passes)
+{
+	static const unsigned step[] = { 1, 2, DMA_STEP }, count[] = { DMA_N, 104 };
+	static uint16_t want[DMA_N * DMA_STEP + 1], got[DMA_N];
+	static uint16_t *dma;
+	static uint32_t seed = 1;
+	const uint32_t at = 32 * 1024 - 1;		/* all of it in one page: 128 KB */
+	unsigned bad[2][3][3] = { { { 0 } } }, berr = 0, first = 0, p, ch, c, s, m, i;
+	uint64_t ns[2][3][3] = { { { 0 } } }, t0;
+	uint16_t stale;
+	uint8_t v;
+	int rv;
+
+	rv = edma_init();
+	if (rv != 0) {
+		printf("ad dma: no DMA controller: %s\n", strerror(-rv));
+		return 1;
+	}
+	if (dma == NULL && (dma = rtems_cache_coherent_allocate(DMA_N * sizeof(*dma), 64, 0)) == NULL) {
+		printf("ad dma: no memory\n");
+		return 1;
+	}
+	l584_bg_stop();
+	for (p = 0; p < passes; p++)
+		for (ch = 0; ch < 4; ch++) {
+			const uint32_t a = LC584_BUF(ch) + 2 * at;
+
+			for (i = 0; i < sizeof(want) / sizeof(want[0]); i++) {
+				seed = seed * 1664525u + 1013904223u;
+				want[i] = (uint16_t)(seed >> 16);
+			}
+			lc584_window(&bus, LC584_WIN_BUF);
+			if (bus_write16_block(&bus, a, want, sizeof(want) / sizeof(want[0])) != 0)
+				berr++;
+			for (c = 0; c < 2; c++)
+				for (s = 0; s < 3; s++)
+					for (m = 0; m < 3; m++) {
+						const uint32_t from = a + 2 * step[s];	/* each read gives the word of the one before */
+						const uintptr_t cs0 = ADAPTER_CS0 + (from & (BUS_WINDOW - 1));
+
+						memset(dma, 0, DMA_N * sizeof(*dma));
+						memset(got, 0, sizeof(got));
+						if (bus_read16(&bus, a, &stale) != 0)
+							berr++;
+						t0 = rtems_clock_get_uptime_nanoseconds();
+						if (m == 0)
+							rv = step[s] == 1 ? bus_read16_burst(&bus, from, got, count[c]) :
+							    bus_read16_stride(&bus, from, 2 * step[s], got, count[c]);
+						else
+							rv = edma_read(cs0, dma, m == 1 ? 2 : 1, (int)(2 * step[s]), count[c]);
+						ns[c][s][m] += rtems_clock_get_uptime_nanoseconds() - t0;
+						if (rv != 0 && m != 0) {
+							lc584_window(&bus, LC584_WIN_REGS);
+							printf("ad dma: ch%u, %u samples, every %u.: %s; no more DMA until the next start\n",
+							    ch + 1, count[c], step[s], strerror(-rv));
+							return 1;
+						}
+						if (rv != 0 || bus_read16(&bus, a, &stale) != 0)	/* (finds a BERR of the DMA, too) */
+							berr++;
+						for (i = 0; i < count[c]; i++) {
+							/* the high byte of the board's word is the low one of the GPMC's */
+							v = m == 0 ? (uint8_t)(got[i] >> 8) : m == 1 ? (uint8_t)dma[i] : ((uint8_t *)dma)[i];
+							if (v == want[i * step[s]] >> 8)
+								continue;
+							if (first++ == 0)
+								printf("ch%u, every %u., %s, sample %u: %02x and not %02x\n", ch + 1, step[s],
+								    m == 0 ? "processor" : m == 1 ? "DMA words" : "DMA bytes", i, v,
+								    want[i * step[s]] >> 8);
+							bad[c][s][m]++;
+						}
+					}
+			lc584_window(&bus, LC584_WIN_REGS);
+		}
+	printf("%d ns between two bus cycles, %u times each; ns a sample by the processor, by DMA in words, in bytes; wrong ones\n",
+	    adapter_gap(0), passes * 4);
+	for (c = 0; c < 2; c++)
+		for (s = 0; s < 3; s++) {
+			printf("%4u samples, every %2u.: ", count[c], step[s]);
+			for (m = 0; m < 3; m++)
+				printf(" %4u", (unsigned)(ns[c][s][m] / (passes * 4 * count[c])));
+			printf(";  %u %u %u\n", bad[c][s][0], bad[c][s][1], bad[c][s][2]);
+		}
+	printf("%u cycles without an answer; traces %s\n", berr, adapter_dma(-1) ? "by DMA" : "by the processor");
+	return berr != 0 || first != 0;
+}
+
 static void clock_bck_print(void)
 {
 	int cycle;
@@ -4190,6 +4619,46 @@ static int cmd_vvar584(int argc, char **argv)
 	return 0;
 }
 
+/*
+ * lz584 <1..4> <att /1> <att /10> <kappa> <zero x1 x2 x5> <slope x1 x2 x5> <shift /10> <shift gnd>: an input's 50 ohm path
+ * against its 1 Mohm one (struct lc584_lz), from tools/lz584.py; lz584 alone shows them. cal save keeps them.
+ */
+static int cmd_lz584(int argc, char **argv)
+{
+	struct lc584_lz z;
+	float v[11];
+	char *end;
+	int k, i;
+
+	if (argc == 13) {
+		for (i = 0; i < 11; i++) {
+			v[i] = strtof(argv[i + 2], &end);
+			if (*end != 0)
+				break;
+		}
+		z = (struct lc584_lz){ .att = { v[0], v[1] }, .kappa = v[2], .zero = { v[3], v[4], v[5] },
+			.slope = { v[6], v[7], v[8] }, .shift = { v[9], v[10] } };
+		if (i == 11 && lc584_lz_set(&lregs, (int)strtol(argv[1], NULL, 10) - 1, &z) == 0)
+			argc = 1;
+	}
+	if (argc != 1) {
+		printf("usage: lz584 [<1..4> <att /1> <att /10> <kappa> <zero x1 x2 x5> <slope x1 x2 x5> <shift /10> <shift gnd>]\n");
+		return 1;
+	}
+	for (k = 0; k < 4; k++) {
+		const struct lc584_lz *l = &lregs.lz[k];
+
+		if (l->att[0] > 0)
+			printf("ch%d: att %.4f %.4f, kappa %.4f, zero %.1f %.1f %.1f, slope %.4f %.4f %.4f, shift %.1f %.1f\n", k + 1,
+			    (double)l->att[0], (double)l->att[1], (double)l->kappa, (double)l->zero[0], (double)l->zero[1],
+			    (double)l->zero[2], (double)l->slope[0], (double)l->slope[1], (double)l->slope[2], (double)l->shift[0],
+			    (double)l->shift[1]);
+		else
+			printf("ch%d: not measured\n", k + 1);
+	}
+	return 0;
+}
+
 static int cmd_sd(int argc, char **argv)
 {
 	if (argc >= 2 && strcmp(argv[1], "mount") == 0)
@@ -4210,11 +4679,19 @@ static int cmd_update(int argc, char **argv)
 static int cmd_reboot(int argc, char **argv)
 {
 	bool cold = argc < 2 || strcmp(argv[1], "cold") == 0;
+	unsigned k, lz = 0;
 
 	if (argc > 2 || (argc == 2 && !cold && strcmp(argv[1], "warm") != 0)) {
 		printf("usage: reboot [cold|warm]\n");
 		return 1;
 	}
+	/* the relays keep their places through the reset, and until the next start nobody watches for an overload */
+	rtems_recursive_mutex_lock(&cmd_lock);
+	for (k = 0; k < 4; k++)
+		lz |= lregs.fe[k] & LFE_LZ ? 1u << k : 0;
+	if (lz != 0 && lc584_ready)
+		lc584_overload_ground(&bus, &lregs, lz, delay_ms, NULL);
+	rtems_recursive_mutex_unlock(&cmd_lock);
 	printf("rebooting in 0.5 s (%s software reset)\n", cold ? "cold" : "warm");
 	update_reboot(500, cold);
 	return 0;
@@ -4319,25 +4796,96 @@ static int cmd_poweroff(int argc, char **argv)
 	return 1;
 }
 
-/* The reset sources since the previous boot, from PRM_RSTST (read and cleared at boot). */
-static int cmd_resetcause(int argc, char **argv)
+/* The reset sources since the previous boot, from PRM_RSTST (read and cleared at boot), with commas */
+static void reset_cause_print(void)
 {
 	static const struct { uint32_t bit; const char *name; } src[] = {
 		{ 1u << 0, "cold" }, { 1u << 1, "warm software" }, { 1u << 4, "watchdog 1" },
 		{ 1u << 5, "external warm" }, { 1u << 9, "ICEPick" },
 	};
-	uint32_t v = update_reset_cause();
-	const char *sep = ": ";
+	const uint32_t v = update_reset_cause();
+	const char *sep = "";
 
-	(void)argc;
-	(void)argv;
-	printf("PRM_RSTST at boot 0x%03lx", (unsigned long)v);
 	for (size_t i = 0; i < sizeof(src) / sizeof(src[0]); i++)
 		if (v & src[i].bit) {
 			printf("%s%s", sep, src[i].name);
 			sep = ", ";
 		}
+}
+
+static int cmd_resetcause(int argc, char **argv)
+{
+	(void)argc;
+	(void)argv;
+	printf("PRM_RSTST at boot 0x%03lx: ", (unsigned long)update_reset_cause());
+	reset_cause_print();
 	printf("\n");
+	return 0;
+}
+
+/*
+ * about: what this adapter is and how it does, a line "name value ..." each, for the scope screen's SHOW STATUS (docs/26).
+ * From memory and the adapter's clock chip, nothing on the scope's bus. Without the lock, so that a sequence or a long command
+ * does not wait for it, nor it for them; only the temperature needs it, and is an earlier one when it is taken.
+ */
+static int cmd_about(int argc, char **argv)
+{
+	static bool have_temp;
+	static double temp;
+	Heap_Information_block heap;
+	uint8_t reg = 0x11, t[2];
+	char s[20];
+	unsigned i;
+	const unsigned done = l584s.done;
+
+	(void)argc;
+	(void)argv;
+	printf("firmware %s\n", fw_build + sizeof(FW_BUILD_TAG) - 1);
+	printf("system %s\n", rtems_get_version_string());
+	printf("uptime %lu\n", (unsigned long)rtems_clock_get_uptime_seconds());
+	printf("reset ");
+	reset_cause_print();
+	printf("\nboard %s %s\n", mi.name[0] != '\0' ? mi.name : "-", !bus_ready ? "off" : mi.family != FAMILY_LC584 || lc584_ready ?
+	    "ready" : "waiting");
+	printf("time %s %s\n", utc_text(time(NULL), s), date_from);
+	if (cal_used.file != NULL)
+		printf("calibration %s %u %08lx%s%.10s\n", cal_used.file, cal_used.version, (unsigned long)cal_used.sum,
+		    cal_used.date < DATE_MIN ? "" : " ", cal_used.date < DATE_MIN ? "" : utc_text(cal_used.date, s));
+	if (clk.rate != NULL)
+		printf("clock %g %g %.3f\n", (double)CLKGEN_VCO_MHZ / clk.rate->bck_div, (double)CLKGEN_VCO_MHZ / clk.rate->hbckc_div,
+		    clk.delay * CLKGEN_STEP_NS);
+	if (probes.known)
+		printf("probes %u %u %u %u\n", probes.raw[0], probes.raw[1], probes.raw[2], probes.raw[3]);
+	if (lc584_ready && zc.runs != 0) {
+		uint64_t at = 0;
+		float t = 0;
+
+		for (i = 0; i < 8; i++)
+			if (zc.at_ns[i / 2][i % 2] > at) {
+				at = zc.at_ns[i / 2][i % 2];
+				t = zc.temp[i / 2][i % 2];
+			}
+		printf("zero %s %lu %.1f %.1f\n", zc.rv != 0 ? "failed" : zc.off ? "off" : "on",
+		    (unsigned long)((rtems_clock_get_uptime_nanoseconds() - at) / 1000000000u), (double)t, (double)probes.temp);
+	}
+	printf("gap %d\n", adapter_gap(0));
+	printf("dma %d\n", adapter_dma(-1));
+	printf("silent %lu\n", (unsigned long)bus.berr_count);
+	if (lc584_ready)
+		printf("memory %lu %lu\n", (unsigned long)l584.rec, (unsigned long)lc584_acq_max(&lregs));
+	if (l584s.count != 0 && done != 0)
+		printf("dead %.1f %.1f\n", (double)l584s.dead_sum / done * 1e-3, l584s.dead_max * 1e-3);
+	if (malloc_info(&heap) == 0)
+		printf("heap %lu %lu\n", (unsigned long)heap.Free.total, (unsigned long)(heap.Free.total + heap.Used.total));
+	if (l584s.state != SEQ_RUN && rtems_recursive_mutex_try_lock(&cmd_lock) == 0) {
+		if (need_i2c(I2C_ADAPTER) == 0 && i2c_xfer(I2C_ADAPTER, DS3231_ADDR, &reg, 1, t, 2) == 0) {
+			temp = (int8_t)t[0] + (t[1] >> 6) * 0.25;
+			have_temp = true;
+		}
+		rtems_recursive_mutex_unlock(&cmd_lock);
+	}
+	if (have_temp)
+		printf("temperature %.2f\n", temp);
 	return 0;
 }
 
@@ -4347,14 +4895,18 @@ static void wave_ch_lc584(struct wave_ch *c, int k)
 	uint32_t bwl = lregs.fe[k] & (LFE_BWL_200M | LFE_BWL_25M);
 
 	c->counts_per_div = LC584_COUNTS_PER_DIV;
-	c->coupling = lregs.ac[k] ? WAVE_CPL_AC1M : WAVE_CPL_DC1M;
+	c->coupling = lregs.cpl[k] == CPL_AC1M ? WAVE_CPL_AC1M : lregs.cpl[k] == CPL_GND ? WAVE_CPL_GND :
+	    lregs.cpl[k] == CPL_DC50 ? WAVE_CPL_DC50 : WAVE_CPL_DC1M;
 	c->bwl = bwl & LFE_BWL_25M ? WAVE_BWL_25M : bwl ? WAVE_BWL_200M : WAVE_BWL_FULL;
+	_Static_assert((int)WAVE_PR_X10 == LPR_X10 && (int)WAVE_PR_CODES == LPR_CODES, "probe codes");
+	c->flags = (uint8_t)((lregs.overload & (1u << k) ? WAVE_CH_OVERLOAD : 0) |
+	    (probes.known ? WAVE_CH_PROBE | (unsigned)probes.code[k] << 4 : 0));
 	if (lregs.range[k] == 0)
 		return;
 	c->volts_per_div = lregs.vdiv[k] > 0 ? lregs.vdiv[k] : (float)m93xx_range_vdiv(lregs.range[k]);
 	c->offset_div = lregs.offset_div[k];
 	c->range = lregs.range[k];
-	c->flags = WAVE_CH_SET;
+	c->flags |= WAVE_CH_SET;
 }
 
 /*
@@ -4697,7 +5249,7 @@ static size_t wave_ris_lc584(const struct wave_req *req, uint32_t seq, uint8_t *
 	const unsigned points = req->points != 0 ? req->points : WAVE_POINTS_DEFAULT;
 	const unsigned pct = req->trig_pct != 0 ? req->trig_pct : 50;
 	const uint64_t tmo = (uint64_t)(req->timeout_ms != 0 ? req->timeout_ms : 1) * 1000000u;
-	const uint64_t t0 = rtems_clock_get_uptime_nanoseconds();
+	uint64_t t0 = rtems_clock_get_uptime_nanoseconds();
 	struct lc584_acq_info ai;
 	unsigned decim, count, k, i, ch, nch = 0;
 	int64_t q0, delay;
@@ -4711,6 +5263,7 @@ static size_t wave_ris_lc584(const struct wave_req *req, uint32_t seq, uint8_t *
 	h->status = WAVE_ST_ERROR;
 	rtems_recursive_mutex_lock(&cmd_lock);
 again:
+	t0 += l584_zero_hold();
 	l584_bg_stop();
 	if (!bus_ready || !lc584_ready || !l584.hw || l584.ris == 0 || points < 16 || points > WAVE_POINTS_MAX ||
 	    points > l584.rec || pct > 100 || sizeof(*h) + 4 * points > max ||
@@ -4967,6 +5520,7 @@ static size_t wave_frame_lc584(const struct wave_req *req, uint32_t seq, uint8_t
 	rtems_recursive_mutex_unlock(&cmd_lock);
 	for (;;) {
 		rtems_recursive_mutex_lock(&cmd_lock);
+		t0 += l584_zero_hold();
 		if (!bus_ready || !lc584_ready || points < 16 || points > wave_points_max(req->ch_mask) ||
 		    points > l584.rec || pct > 100 || sizeof(*h) + nch * points > max)
 			goto fail;
@@ -5614,6 +6168,8 @@ LOCKED(cmd_roll584)
 LOCKED(cmd_vcal584)
 LOCKED(cmd_ilv584)
 LOCKED(cmd_level584)
+LOCKED(cmd_lz584)
+LOCKED(cmd_zero584)
 LOCKED(cmd_vvar584)
 LOCKED(cmd_tb)
 LOCKED(cmd_rec)
@@ -5645,9 +6201,11 @@ static rtems_task Init(rtems_task_argument arg)
 	(void)arg;
 	leds_init();			/* first: from here on the LEDs show how far the boot got */
 	update_reset_cause_init();
-	printf("\nadaptertest: rev C/D GPMC adapter bring-up (docs/16 §4). 'help adapter' lists commands.\n"
+	printf("\nadaptertest, build %s\n", fw_build + sizeof(FW_BUILD_TAG) - 1);
+	printf("rev C/D GPMC adapter bring-up (docs/16 §4). 'help adapter' lists commands.\n"
 	    "Start with: ad init, ad reset 0, t16, fp init, fp watch\n");
-	rtems_shell_add_cmd("ad", "adapter", "ad init|reset 0|1|ctrl [mask val]|status|gpmcto on|off|rdfix ns|off|gap [ns]|words [passes]",
+	date_from_chip();
+	rtems_shell_add_cmd("ad", "adapter", "ad init|reset 0|1|ctrl [mask val]|status|gpmcto on|off|rdfix ns|off|gap [ns]|words [passes]|dma [passes|on|off]",
 	    cmd_ad_locked);
 	rtems_shell_add_cmd("clock", "adapter", "clock [<MHz> [<ns after BCK>] | scan [<MHz> [<step ns>]] | test [<passes>] | save | forget]: "
 	    "BCK and HBCKC from the I2C clock generator (docs/12 11.38)", cmd_clock_locked);
@@ -5665,9 +6223,9 @@ static rtems_task Init(rtems_task_argument arg)
 	rtems_shell_add_cmd("fp", "adapter", "fp init|poll|watch [s]|reset|raw b..", cmd_fp_locked);
 	rtems_shell_add_cmd("trace", "adapter", "trace on|off|dump [n]", cmd_trace_locked);
 	rtems_shell_add_cmd("i2c", "adapter", "i2c scan [bus] | rd bus addr reg [n] | wr bus addr b..", cmd_i2c_locked);
-	rtems_shell_add_cmd("rtc", "adapter", "rtc [set yymmddhhmmss]: DS3231", cmd_rtc_locked);
+	rtems_shell_add_cmd("rtc", "adapter", "rtc [set yymmddhhmmss]: DS3231 and the BBB's date, UTC", cmd_rtc_locked);
 	rtems_shell_add_cmd("init9374", "adapter", "init9374: 9350/9370/9380 setup, inputs 1 Mohm DC /100 (docs/19)", cmd_init9374_locked);
-	rtems_shell_add_cmd("vert", "adapter", "vert <1..4|all> <V/div> [dc|ac] [offset div]: calibrated range, 1 Mohm", cmd_vert_locked);
+	rtems_shell_add_cmd("vert", "adapter", "vert <1..4|all> <V/div> [dc|ac] [offset div]: calibrated range, 1 Mohm; LC584 also gnd, dc50", cmd_vert_locked);
 	rtems_shell_add_cmd("bwl9374", "adapter", "bwl9374 <1..4> <full|200m|25m>: 937x bandwidth limit", cmd_bwl9374_locked);
 	rtems_shell_add_cmd("vcal9374", "adapter", "vcal9374 [1..4|all] [V/div|all]: 937x vertical calibration (docs/19)", cmd_vcal9374_locked);
 	rtems_shell_add_cmd("wdadc", "adapter", "wdadc: main-board ADC0858 inputs and the board temperature (NTC)", cmd_wdadc_locked);
@@ -5706,6 +6264,9 @@ static rtems_task Init(rtems_task_argument arg)
 	    "table (cal save keeps it)", cmd_vcal584_locked);
 	rtems_shell_add_cmd("vvar584", "adapter", "vvar584 [<1..4> att <a10> <a100> | <1..4> <1|2|5> <code> <counts/V> "
 	    "<zero> <kappa>]: LC584 VAR data (cal save keeps it)", cmd_vvar584_locked);
+	rtems_shell_add_cmd("zero584", "adapter", "zero584 [now | auto on|off | clear]: LC584, the inputs' zeros by the scope itself",
+	    cmd_zero584_locked);
+	rtems_shell_add_cmd("lz584", "adapter", "lz584 [<1..4> <11 numbers>]: LC584 50 ohm path (cal save keeps it)", cmd_lz584_locked);
 	rtems_shell_add_cmd("mtb", "adapter", "mtb [off [n]]: 9304 MTB411 registers, fixed-time read (docs/16 3.3a)",
 	    cmd_mtb_locked);
 	rtems_shell_add_cmd("ovl", "adapter", "ovl [on|off|clear]: 93xx 50 ohm overload watch, 30 ms (docs/18 part 6)",
@@ -5741,6 +6302,7 @@ static rtems_task Init(rtems_task_argument arg)
 	    cmd_poweroff_locked);
 	rtems_shell_add_cmd("resetcause", "system", "resetcause: reset sources before this boot (PRM_RSTST)",
 	    cmd_resetcause);
+	rtems_shell_add_cmd("about", "system", "about: versions and state, for the scope screen's SHOW STATUS", cmd_about);
 	rtems_shell_add_cmd("iperf3", "net", "iperf3 [port]: iperf3 server task for link tests (default 5201)",
 	    net_iperf3_cmd);
 
@@ -5749,7 +6311,7 @@ static rtems_task Init(rtems_task_argument arg)
 		rtems_id id;
 
 		/* above the shells (100): the watch keeps its 30 ms while a command is typed */
-		if (rtems_task_create(rtems_build_name('O', 'V', 'L', 'D'), 90, 8 * 1024, RTEMS_DEFAULT_MODES,
+		if (rtems_task_create(rtems_build_name('O', 'V', 'L', 'D'), 90, 16 * 1024, RTEMS_DEFAULT_MODES,
 		    RTEMS_DEFAULT_ATTRIBUTES, &id) == RTEMS_SUCCESSFUL)
 			rtems_task_start(id, ovl_task, 0);
 		/* above the watch and the network: a roll block waits 3 ms at least (L584_ROLL_MIN_PS) */

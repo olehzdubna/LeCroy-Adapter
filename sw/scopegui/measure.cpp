@@ -68,13 +68,13 @@ QString measText(double v, const char *unit, int dec, int chars)
 
 // --- a source as the screen has it ---
 
-// the scale the channel's frame was taken with: volts/div and the ground's place
+// the scale the channel's frame was taken with, at the tip of the probe that is chosen now: volts/div and the ground's place
 void Scope::frameScale(int ch, double *vdiv, double *off) const
 {
 	const struct wave_ch &hc = u->hdr.ch[ch];
 	const bool known = hc.volts_per_div > 0;
 
-	*vdiv = known ? hc.volts_per_div : ui_vdiv(&u->s.ch[ch]);
+	*vdiv = (known ? double(hc.volts_per_div) : ui_vdiv_bnc(&u->s.ch[ch])) * ui_atten(&u->s.ch[ch]);
 	*off = known ? hc.offset_div : u->s.ch[ch].offset_div;
 }
 

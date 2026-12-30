@@ -51,12 +51,25 @@ static void trace(struct bus *bus, enum bus_op op, uint32_t addr, uint32_t data,
 /* Check and clear the BERR latch after an access. */
 static bool berr_check(struct bus *bus)
 {
+	if (bus->held)
+		return false;			/* it stays latched for bus_release() */
 	if ((bus->port->status_read(bus->port->ctx) & STATUS_BERR) == 0)
 		return false;
 	bus->berr_count++;
 	ctrl_write(bus, bus->ctrl & ~CTRL_BERR_CLR_N);
 	ctrl_write(bus, bus->ctrl | CTRL_BERR_CLR_N);
 	return true;
+}
+
+void bus_hold(struct bus *bus)
+{
+	bus->held = true;
+}
+
+int bus_release(struct bus *bus)
+{
+	bus->held = false;
+	return berr_check(bus) ? -EIO : 0;
 }
 
 void bus_init(struct bus *bus, const struct bus_port *port, uint16_t extra_ctrl)
@@ -213,6 +226,50 @@ int bus_read16_burst(struct bus *bus, uint32_t addr, uint16_t *buf, size_t n)
 	berr = berr_check(bus);
 	trace(bus, BUS_RD16, addr, (uint32_t)n, berr, 0, 0);
 	return berr ? -EIO : 0;
+}
+
+/* from here on rd_high is faster than words, its set-up included: 2.2 us against 124 ns a word, 22 where bursts do (docs/12 §11.40) */
+#define HIGH_MIN	20u
+#define HIGH_MIN_BURST	100u
+
+int bus_read_high(struct bus *bus, uint32_t addr, uint32_t stride, uint8_t *buf, size_t n)
+{
+	const size_t min = stride == 2 ? HIGH_MIN_BURST : HIGH_MIN;
+	uint16_t w[128];
+	uint32_t a;
+	size_t i, k, run;
+	bool berr;
+	int rv;
+
+	if (((addr | stride) & 1) || stride == 0)
+		return -EINVAL;
+	for (i = 0; i < n; i += run) {
+		a = addr + stride * (uint32_t)i;
+		run = (BUS_WINDOW - 1 - OFF_OF(a)) / stride + 1;	/* to the end of the page */
+		run = run < n - i ? run : n - i;
+		rv = -ENODEV;
+		if (bus->port->rd_high != NULL && run >= min) {
+			word_lane(bus);
+			select_page(bus, a);
+			rv = bus->port->rd_high(bus->port->ctx, OFF_OF(a), stride, buf + i, run);
+			berr = rv != -ENODEV && berr_check(bus);
+			if (rv != 0 && rv != -ENODEV)
+				return -EAGAIN;
+			if (rv == 0) {
+				trace(bus, BUS_RD16, a, (uint32_t)run, berr, 0, 0);
+				if (berr)
+					return -EIO;
+				continue;
+			}
+		}
+		run = run < sizeof(w) / sizeof(w[0]) ? run : sizeof(w) / sizeof(w[0]);
+		rv = stride == 2 ? bus_read16_burst(bus, a, w, run) : bus_read16_stride(bus, a, stride, w, run);
+		if (rv != 0)
+			return rv;
+		for (k = 0; k < run; k++)
+			buf[i + k] = (uint8_t)(w[k] >> 8);
+	}
+	return 0;
 }
 
 int bus_read16_stride(struct bus *bus, uint32_t addr, uint32_t stride, uint16_t *buf, size_t n)

@@ -2913,6 +2913,38 @@ Firmware 1224-1426, `lc584_use()`; the CAL output on BNC 1, the other inputs ope
   most 72, but once 5.3 ms at 20 µs a sample (that segment and the next ones were right; not explained). The order of
   the segments, STOP on the way and AUTO's end work. The triggers of a 1 to 10 kHz square wave by the stamps: within
   0.8 ns of an even grid, sd 0.16 to 0.27 ns at every rate.
+- **With HBCKC at 32 MHz** (fw 1229-1940, 2026-12-30, 1000 segments of 1000 samples at 1 ns and 4000 of 130 at 10 ns, twice in turn): from a
+  segment's end to the next start 48.3 and 48.4 µs, at 16 MHz 52.0 to 52.2. The most in a sequence is 58 to 66 µs with either. Between two
+  segments there are 35 bus cycles (one or two more for the status), all single ones to registers: §11.40's DMA does not touch them.
+- **Dead time 30 µs** (fw 1229-1953, 2026-12-30; the manual's typical value). Between two segments 9.3.0's fast handler runs a prepared list of
+  reads that ends with one clear of MTB411 and MCG426, then the writes for the MAM424s and the two starts, and checks nothing (`b8478`, `b8fcc`).
+  `lc584_seq_next()` now does much the same: one look at the BERR latch at the end instead of one after each access
+  (`bus_hold()`, `bus_release()`), one clear instead of two, no second read of the status, and the times' odd bytes before the even ones, as each
+  change of BA0F is a cycle of its own on CS5. 32 bus cycles instead of 35. [measured, 32 MHz]:
+
+  | Segments | Before, typical / most | Now |
+  |---|---|---|
+  | 1000 of 1000 samples at 1 ns | 48.3 / 65.5 µs | 29.8 / 46.6 µs |
+  | 4000 of 130 samples at 10 ns | 48.4 / 58.3 µs | 30.0 / 38.3 µs |
+
+  With an access that gets no answer the next segment may have started before it is noticed; the sequence is then stopped as before. RIS and the
+  bursts of §11.37 go from one record to the next the same way: `tools/ris584.py` and `tools/burst584.py` 0 bad, one input with 104
+  points 4640 sweeps a second (4190 to 4340 before).
+- **CAL's edges are late now and then at 32 MHz.** `tools/seq584.py` found triggers up to 1.1 ns off the even grid of a 10 kHz CAL signal (its limit was
+  1.0). 9600 triggers each, at 0.125 to 10 ns a sample [measured]:
+
+  | HBCKC | Over 0.75 ns late, fw 1229-1953 | fw 1229-1940, with the old dead time |
+  |---|---|---|
+  | 32 MHz | 250 (2.6 %), around +1.05 ns | 117 (1.2 %) |
+  | 16 MHz | 0 | 1; a small group around +0.55 ns with either firmware |
+
+  All of them are late, at any value of the interpolator, and with fw 1229-1953 they go with the phase of a clock that runs freely against the trigger. In
+  the records of 41 such segments the edge is at +0.236 ns from the trigger, in 59 others at +0.235 ns, sd 0.013 in both: the trigger is right
+  and the edge itself was late. So it is the CAL output that is disturbed [likely by HBCKC; how is not known, nor why it is more often with the new
+  firmware]. `seq584.py` now allows 1.5 ns on the grid and compares the edges in the records.
+- **A generator's signal is not late** (2026-12-30, fw 1229-1953): 10 kHz, square, 5.07 V p-p on BNC 1, the same measurement with 6000 triggers at 32 MHz and
+  6000 at 16 MHz, 0.125 to 10 ns a sample: sd 0.06 ns, at most 0.24 ns off the grid, no difference between the two clocks. The 0.06 ns are the
+  scope's and the generator's together.
 - **All segments on the grid** (corrected 2026-12-27, firmware 1227-2022; not measured on the scope): each has WAVE_POINTS_MAX / count points. Until
   then these were every n-th point with n rounded down, so 10 segments of 1024 points showed only the first 818 of each,
   and a fast signal was undersampled. Now the whole segment is divided into pairs of extremes in their order
@@ -3460,7 +3492,7 @@ and the adapter's netlist with BCK at 20 MHz (`sim.py`, three delay corners).
   probe]**. So 100 ns, and not the 80 that may do.
 - **In use since fw 1229-1856:** 100 ns, and `bus_read16_burst()` in `lc584_buf_read()`, so for records and traces read sample by sample. It
   takes as many words, up to 16, as the address and the rest allow. Traces that skip samples, registers and the other models still read
-  one word at a time.
+  one word at a time (the LC584's traces by DMA since then, §11.40).
 - `ad gap [<ns>]` shows or sets the pause (70 to 150 ns, until the next start), `ad words [<passes>]` measures the table above.
 - **The clock's delay once more** (`clock scan 32`, no probes): good from 27.5 (= −3.75) to 8.75 ns; 27.5 was once bad in §11.38. 3.125 ns stays.
   A read in blocks takes 603 ns there, 700 before.
@@ -3479,3 +3511,123 @@ and the adapter's netlist with BCK at 20 MHz (`sim.py`, three delay corners).
 
   One run each; the same case differs by several per cent from run to run. The first case of the run (1 input, 2 MHz) gave 3205, against 4130 to
   4150 in two earlier runs that day and 3669 in a third [not looked into].
+
+### 11.40 The samples by the DMA controller (2026-12-30)
+
+- **Why:** §11.39's reads of several words an instruction only help where every sample is read. A trace that skips samples still took 691 ns
+  each: the processor's own way from one read to the next.
+- **How:** one channel of the AM335x's EDMA3 (`sw/board/edma.c`), started by hand, one transfer of n elements at a fixed distance on TPTC0.
+  A sample is the high byte of its word (BD15..8), and that is the GPMC's even byte: elements of one byte come out packed, as signed
+  codes. The first, stale word is read by the processor before (§11.18), the destination is uncached memory.
+- **ns a sample** [measured, `ad dma`, 32 MHz, 100 ns pause, set-up included; bytes and words alike, none wrong]:
+
+  | Samples | Which | Processor | DMA |
+  |---|---|---|---|
+  | 1024 | every one | 589 | 567 |
+  | 1024 | every 2nd, every 10th | 691 | 567 |
+  | 104 | every one | 598 | 586 |
+  | 104 | every 2nd, every 10th | 697 | 586 |
+
+  So the controller has its next read waiting before the last one ends, also for single bytes at a distance. 567 ns is 9 periods of BCK, and
+  §11.39's netlist gives 558: what is left is the adapter's and the board's own time. The set-up costs 2 µs.
+- **In use since fw 1229-1940:** `lc584_rec_read()`, so every trace and record of the LC584, by `bus_read_high()`: a page of 128 KB at a time,
+  from 100 samples on when every one is read and from 20 when some are skipped; fewer, and all of the other models, by the processor.
+  When the controller reports an error or 200 ms pass, the read is done again by the processor, and so are all after it until the
+  next start. The processor waits for the transfer; it is not free for other work yet.
+- `ad dma [<passes>]` measures the table above, `ad dma off` and `on` choose the way for traces. `lc584 rec` compares words with DMA on one
+  record: 4000 points each of every 2nd, 7th, 10th and 100th sample, all the same. `clock test` and `clock scan` read half of their blocks by DMA.
+- **The clock's delay with DMA** (`clock scan 32`): good from 27.5 (= −3.75) to 8.75 ns, as in §11.39.
+- **Sweeps a second** on the scope, DMA off and on in turn, twice 0.7 s each (2026-12-30, bursts of 20 ms):
+
+  | ns a sample | Samples a point | Points | Inputs | Processor | DMA |
+  |---|---|---|---|---|---|
+  | 0.5 | 1 | 104 | 1 | 4377, 4532 | 3332, 4537 |
+  | 0.5 | 1 | 104 | 4 | 2175, 2187 | 2196, 2269 |
+  | 0.5 | 1 | 1024 | 1 | 1055, 1060 | 1020, 1031 |
+  | 0.5 | 1 | 1024 | 4 | 317, 311 | 326, 325 |
+  | 0.5 | 10 | 1072 | 1 | 505, 504 | 510, 554 |
+  | 0.5 | 10 | 1072 | 4 | 192, 218 | 236, 250 |
+  | 10 | 1 | 1072 | 1 | 928, 955 | 982, 929 |
+  | 10 | 1 | 1072 | 4 | 309, 307 | 317, 322 |
+  | 10 | 10 | 1072 | 1 | 418, 413 | 444, 443 |
+  | 10 | 10 | 1072 | 4 | 202, 191 | 226, 226 |
+
+  Four inputs with skipped samples gain some 15 %, four with every sample 2 to 4 %, one input with every sample nothing that stands out from
+  the runs' own differences. The 3332 is one slow run early in the test; §11.39 had one too (3205), without DMA [not looked into].
+  `tools/burst584.py`: all checks good.
+
+### 11.41 50 Ω, Grounded and the probes' coding rings (2026-12-30)
+
+- **Settings:** `vert <n> <V/div> dc50|gnd` besides `dc` and `ac` (docs/20 §2). 50 Ω goes from 2 mV to 1 V/div, /10 from 100 mV/div on.
+  Front-end words of input 1: `104d02` (50 Ω /1), `102d02` (/10), `106c02` (Grounded: neither path connected, the 1 MΩ amplifier clamped).
+- **Overload:** the overload word is read every 30 ms while an input is at 50 Ω. A hit grounds that input, and the screen shows OVERLOAD.
+  The watch needs the command lock, so a long command delays it. The `reboot` command grounds inputs that are at 50 Ω before the reset.
+  No false alarm in the measurements below. A real one was not tried: it takes more than 5 V into 50 Ω. That the board drops the path by
+  itself is from the manuals of the LC554/LC564 and the 9374 (chips/lc584/max549.md), not measured here [open].
+- **Zero and offset** [measured, `tools/lz584.py`, 8 gain codes on each input, nothing driving them]:
+  - An offset code moves the trace as far as at 1 MΩ, the other way: ratio -0.974 to -0.990 against the 1 MΩ path measured in the same
+    run with the BNC open, -0.988 to -1.004 against the table of §11.20. The two differ by 1.3 % [cause open].
+  - zero(50 Ω) = K + zero(1 MΩ) / ratio, with one K for an input: within 11 codes over all three gain steps, with the 1 MΩ zeros measured
+    in the same run. /10 and Grounded move it by less than 1.5 codes on average, 3.5 at most.
+  - The word 9.3.0 uses for Grounded (ctrl9 and ctrl1 on) keeps the offset DAC's effect and the zero of the 1 MΩ path, within 1 count at
+    50 mV/div. So the scope can find its 1 MΩ zeros by itself, whatever is on the BNC (§11.42).
+  - Sensitivity: the EEPROM has volts per offset code for both paths, so the ratio gives the 50 Ω path's factor: 0.955 to 0.957 at /1, 9.25 to
+    9.27 at /10. It moved by 0.3 % between two runs.
+- **With a signal** [measured, input 2, `lz584.py HOST --cal 2`]: the CAL BNC's DC step at 50 Ω over the same step at 1 MΩ, both with the same
+  number of divisions. A source of 50.0 Ω would give 0.5:
+
+  | 50 Ω V/div | Step, open | Path | Ratio |
+  |---|---|---|---|
+  | 1 V | 0.9 V | /10 | 0.4943 (a step of 14 counts only) |
+  | 500 mV | 0.9 V | /10 | 0.5038 |
+  | 200 mV | 0.9 V | /10 | 0.5047 |
+  | 110 mV | 0.9 V | /10 | 0.5066 |
+  | 95 mV | 0.9 V | /1 | 0.5083 |
+  | 50 mV | 0.4 V | /1 | 0.5046 |
+  | 20 mV | 0.15 V | /1 | 0.5045 |
+  | 10 mV | 0.05 V | /1 | 0.5032 |
+
+  So 50 Ω reads some 1 % more than half, 1 V/div apart. That is the source's or the path's: a source of 49.1 Ω would do it, its own
+  tolerance is not known. Left as it is. Inputs 1, 3 and 4 have the same data by the same method, not checked with a signal.
+- **Grounded holds:** a 0.9 V step at the BNC moves the trace by 0.02 mV at 2 mV/div, and 1 V of 1 MHz square wave adds nothing to the noise.
+- **Kept** by `lz584` and `cal save`, file version 7. Older firmware does not read it; `/sd/cal584.v5` is the file from before.
+- **Where the trace lands** (`lz584.py HOST --check`): 23 settings on each input, offsets -2.5, 0 and 2.5 div: at most 0.10 div off.
+- **The 1 MΩ zeros of the table are old:** 0 V was up to 20 codes from them. A code is a count at 2 mV/div, so input 4's 15 codes are 0.47 div
+  there; nothing at 50 mV/div and up. §11.42 corrects them.
+- **Coding rings:** ADC0858 inputs 0 to 3 are BNC 1 to 4 for input 1 [measured; the others by order]. Read twice a second. A PP006 on input 1 reads
+  194 or 195 (x10: 174 to 204), an empty BNC 253. Two equal readings set the attenuation; the screen's V/div, offset, level and measurements are
+  then those at the probe's tip. 90 scans, none failed. Noise at 2 mV/div is the same with the scans as before them: 2.7 to 3.1 counts rms.
+
+### 11.42 The inputs' zeros by the scope itself (2026-12-30)
+
+- **The drift** [measured, all inputs shut off by the clamp, against the VAR table of 2026-12-14, 8 gain codes at x1, x2 and x5]: 0 V has moved
+  by about the same number of offset codes at every gain: +9, +17, +13 and +23 for inputs 1 to 4, within some 3 codes at x5. Where a code
+  is less than 0.1 count the figures scatter more, which does not matter there. The attenuator (/1, /10, /100) makes no difference.
+- With the clamp the zero is 2 to 4 codes from that of an open input at DC 1 MΩ: 0.1 div at 2 mV/div. A driven input was not compared [open].
+- **How:** `lc584_zero_run()` closes the clamp of the inputs' 1 MΩ amplifiers and leaves their coupling and attenuator relays alone; an input at 50 Ω or
+  Grounded goes to our Grounded. At x5 it looks for the offset code of 0 counts at three gain codes, for all inputs at a time, and
+  keeps the mean of the last two against the table: `zshift`, one number for an input and path. Then every setting comes back with it.
+  It is not kept in the calibration file. The 1-2-5 settings now take the VAR table's zeros too, once there is a shift.
+- **When** (as OM 12-19, "Automatic Recalibration"): an input's first time on a path, 0.5 s after its last `vert`; when the board's NTC is a degree
+  from the last time, a minute later at the soonest; every hour. Not during a sequence or roll, but before one that begins. An input set
+  by hand (`lc584 fe`, `gain`, `offset`) is left alone until its next `vert`. A trigger in those 0.1 to 0.2 s is missed.
+- `zero584` shows the shifts, `now`, `auto on|off`; `clear` goes back to the tables' zeros, for the tools that measure those tables (`lz584.py` does it).
+  On the screen: UTILITIES > SPECIAL MODES > Auto Recal, and the System status page.
+- **On the scope** (fw 1230-1215, `tools/zero584.py`, 25.9 °C): ten runs agree within 1.6 codes; 39 to 207 ms each. Inputs 3 and 4 open, the trace's
+  distance from its place in div, with the tables' zeros and with those found:
+
+  | V/div | 2 mV | 3.1 mV | 5 mV | 10 mV | 50 mV | 100 mV | 1 V | worst of 13 |
+  |---|---|---|---|---|---|---|---|---|
+  | 3, DC 1 MΩ, tables | -0.017 | +0.142 | +0.048 | +0.031 | +0.013 | +0.065 | +0.060 | 0.142 |
+  | 3, DC 1 MΩ, found | +0.005 | -0.126 | -0.103 | -0.053 | -0.005 | -0.017 | -0.020 | 0.126 |
+  | 4, DC 1 MΩ, tables | +0.546 | +0.422 | +0.202 | +0.092 | +0.015 | +0.108 | +0.113 | 0.546 |
+  | 4, DC 1 MΩ, found | -0.011 | -0.092 | -0.030 | -0.048 | -0.016 | -0.043 | -0.034 | 0.092 |
+
+  At 50 Ω nothing to gain on that day: worst 0.060 div before, 0.074 after (the table was half a day old). An open input needs 0.15 s after
+  the attenuator's relays before it can be measured at 2 mV/div; without that wait it read 0.28 and 0.41 div there.
+- **After the clamp opens** [measured, fw 1230-1205]: a driven input (the CAL BNC, 10 mV/div) is back at once, within 0.01 div at DC and
+  0.07 div AC coupled. An open one at 2 mV/div is 0.4 div off at DC, 0.1 div after 60 ms, and off the screen AC coupled, 0.1 div after
+  100 ms. So nothing is acquired for 100 ms after a run with an input at DC 1 MΩ, 150 ms with one at AC 1 MΩ (fw 1230-1215). The first
+  frame of an open input at 2 mV/div is then still 0.10 to 0.16 div from where it settles, against 0.4 div and off the screen.
+- With CAL on input 2, the run that was due came once and first, before plain frames (the picture stands for 0.27 s), a sequence of
+  10 segments and a roll, and all three worked [measured]. Not tried: a change of temperature, the hourly run, RIS [open].

@@ -67,6 +67,12 @@ struct bus_port {
 	 * without the processor in between. NULL if the port cannot.
 	 */
 	void (*rd16_words)(void *ctx, uint32_t off, uint16_t *buf, unsigned words);
+	/*
+	 * The high bytes (BD15..8) of n words at CS0 + off, off + stride, ..., all in the window, by a transfer without the
+	 * processor. 0; -ENODEV if there is none, and nothing was read; another error if it failed, and from then on there is none.
+	 * May be NULL.
+	 */
+	int (*rd_high)(void *ctx, uint32_t off, uint32_t stride, uint8_t *buf, size_t n);
 	void *ctx;
 };
 
@@ -91,6 +97,7 @@ struct bus {
 	uint32_t page;		/* BA31..17 currently in PAGE, UINT32_MAX = unknown */
 	uint16_t ctrl;		/* shadow of the write-only CTRL register */
 	uint32_t berr_count;
+	bool held;		/* bus_hold() */
 	bool trace_on;
 	uint32_t trace_head;	/* entries written, the ring keeps the last BUS_TRACE_SIZE */
 	struct bus_trace_entry trace[BUS_TRACE_SIZE];
@@ -118,6 +125,13 @@ int bus_read16(struct bus *bus, uint32_t addr, uint16_t *val);
 int bus_write16(struct bus *bus, uint32_t addr, uint16_t val);
 
 /*
+ * For short runs of accesses that have to be quick: from bus_hold() on none of them looks for a BERR, all return 0, and what was
+ * read may be worth nothing. bus_release() looks once for all of them: 0 or -EIO. No pairs within each other.
+ */
+void bus_hold(struct bus *bus);
+int bus_release(struct bus *bus);
+
+/*
  * n 8-bit reads from addr upwards, each sampled ns into the cycle instead of after _DSACK: for slaves whose data
  * comes after their _DSACK. On the 9304 PERSIL acknowledges from _BWT1, about 60 ns after _BAS, and the MTB411's
  * data follows only at 120-135 ns (docs/16 §3.3a). A silent address is not detected (no BERR). Falls back to
@@ -134,6 +148,11 @@ int bus_read16_block(struct bus *bus, uint32_t addr, uint16_t *buf, size_t n);
 int bus_read16_stride(struct bus *bus, uint32_t addr, uint32_t stride, uint16_t *buf, size_t n);
 /* bus_read16_block() by rd16_words, some 15 % faster: for memory that keeps up with cycles close to each other (docs/12 §11.39) */
 int bus_read16_burst(struct bus *bus, uint32_t addr, uint16_t *buf, size_t n);
+/*
+ * The high bytes of n words from addr, addr + stride, ... (even): the samples of the LC584's buffer memory. By rd_high where that
+ * is the faster way, else by words. 0, -EINVAL, -EIO, or -EAGAIN: rd_high failed on the way, and the next try does without it.
+ */
+int bus_read_high(struct bus *bus, uint32_t addr, uint32_t stride, uint8_t *buf, size_t n);
 int bus_write16_block(struct bus *bus, uint32_t addr, const uint16_t *buf, size_t n);
 
 /* read until (*val & mask) == want or timeout; 0, -EIO or -ETIMEDOUT */

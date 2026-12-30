@@ -67,7 +67,7 @@ Status 2026-11-13: phase 0 started. **RTEMS 7 `hello` boots on a bare BBB from �
 - **Network command and control (2026-11-13, built, not yet run):** `adaptertest` brings up libbsd + DHCP,
   telnet port 23 (telnetd vendored from rtems-net-services ddf1eec, which RTEMS 6+ no longer ships in cpukit)
   and the script port 5000 (one command per line, `.rc <n>`; client `tools/bbbcmd.py`). Adapter commands are
-  serialized by one lock. The DTB `am335x-boneblack-adapter.dts` disables eMMC and the P9_41 clkout2 hog.
+  serialized by one lock (`about`, the versions and state for the scope screen, does without it: docs/26 §3). The DTB `am335x-boneblack-adapter.dts` disables eMMC and the P9_41 clkout2 hog.
   - **Finding:** the GPMC time-out must stay off with the 8 µs adapter timeout; see the note in
     docs/12 §3.1. This replaces the Linux software stack of docs/07 §6.2 and
 docs/14 §5 ("one Linux image"). The layer split in docs/14 §5 still holds.
@@ -197,7 +197,8 @@ The board init also:
   - frames of 8, 16, 24, 32, 40 or 80 bits, MSB- or LSB-first;
   - write-then-strobe, strobe-then-read, and exchange.
 - `bus_poll(addr, mask, value, timeout)` and `bus_block_read16()` for waveform readout. The first version
-  is a CPU loop; an EDMA memory-to-memory transfer from CS0 comes later and needs the 128 KB page stepping.
+  was a CPU loop; the LC584's samples come by an EDMA memory-to-memory transfer from CS0 since 2026-12-30, a 128 KB page
+  at a time (docs/12 §11.40).
   Speed is bounded by `_DSACK`: at about 0.3–0.5 µs per word, that is 4–6 MB/s, so a full 2 M-point
   LC584 channel takes about 1 s. Read out only the displayed span, as the original firmware did.
 - **One bus mutex** with priority inheritance. The panel control bits (FPRT, RESET, SLED) and the LED are in
@@ -259,7 +260,7 @@ Network, via libbsd:
 ### 4.6 Storage and housekeeping
 - **µSD (FAT):** boot files, `lecroy.cfg` (forced model, display mode), saved setups, screenshots and
   waveforms. The 24LC256 cape EEPROM keeps a copy of the last setup.
-- **DS3231 on I2C2:** wall clock, read into RTEMS time at boot.
+- **DS3231 on I2C2:** wall clock, read into RTEMS time at boot (docs/26 §4).
 - **Shell commands:** RTEMS shell plus the LC584 monitor command set (`rb/rh/rw`, `wb/wh/ww`, `probe`,
   `ser`, `page`, `ctrl`, `trace`, `fp`). The docs/16 §4 test list then runs as typed commands or as
   host-side scripts.

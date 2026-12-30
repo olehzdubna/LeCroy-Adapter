@@ -22,6 +22,12 @@
 #define UI_RANGES	12
 extern const float ui_ranges[UI_RANGES];
 extern const char *const ui_range_names[UI_RANGES];	/* "2m" .. "10": the shell's vert names */
+#define UI_RANGE_50	8	/* 1 V: the least sensitive one at 50 ohm */
+
+/* the probes' attenuations to choose from */
+#define UI_ATTENS	13
+extern const float ui_attens[UI_ATTENS];
+enum ui_preset { UI_PRESET_NORMAL, UI_PRESET_ECL, UI_PRESET_TTL, UI_PRESETS };
 
 enum ui_trig_mode { UI_TRIG_AUTO, UI_TRIG_NORM, UI_TRIG_SINGLE, UI_TRIG_STOP };
 /* the LC584's Channel Use: all four inputs, channels 2 and 3, channel 2 alone, or by what is shown */
@@ -41,9 +47,11 @@ struct ui_channel {
 	bool on;
 	int range;			/* index into ui_ranges */
 	float var_vdiv;			/* VAR: V/div in fine steps (u->var_ok), 0 = the range */
-	int coupling;			/* WAVE_CPL_DC1M or WAVE_CPL_AC1M */
+	int coupling;			/* WAVE_CPL_*; ui_coupling_set() */
 	int bwl;			/* WAVE_BWL_* */
 	float offset_div;		/* + moves the trace up */
+	float atten;			/* the probe's attenuation as chosen; 0 = 1 */
+	float probe;			/* and as its ring says (ui_front_end), 0 = no such ring; it goes first */
 };
 
 struct ui_settings {
@@ -93,6 +101,9 @@ struct ui {
 	int8_t data[UI_CHANNELS][WAVE_POINTS_MAX];
 	bool have_frame;
 	bool single_done;
+	uint8_t overload;		/* inputs the adapter took off 50 ohm (ui_front_end), until they are set again */
+	uint8_t preset[UI_CHANNELS];	/* the last one set (ui_preset()), and the channel's settings before */
+	struct ui_channel manual[UI_CHANNELS], set[UI_CHANNELS];
 	uint32_t frames;		/* frames received */
 	uint32_t fresh;			/* and those of them that changed the traces */
 	float fps;			/* set by the host, shown in the status line (0: hidden) */
@@ -215,8 +226,26 @@ int ui_peaks(const struct ui *u, int *group);
 bool ui_rolling(const struct ui *u);
 /* where a trace lies: the point (fractional, maybe outside) at ui_trig_div() */
 double ui_trace_tp(const struct ui *u);
-/* a channel's V/div: VAR's, else its range's */
+/* a channel's V/div: VAR's, else its range's; at the BNC, and at the tip of the probe with its attenuation */
+double ui_vdiv_bnc(const struct ui_channel *c);
+double ui_atten(const struct ui_channel *c);
 double ui_vdiv(const struct ui_channel *c);
+/* 50 ohm takes the V/div down to 1 V at the BNC */
+void ui_coupling_set(struct ui *u, int ch, int coupling);
+/* the next attenuation of ui_attens (n = 1) or the one before (-1), without a probe that says its own */
+void ui_atten_step(struct ui *u, int ch, int n);
+/*
+ * V/div, offset and coupling for logic signals, as the original has them: ECL 200 mV/div at +1.25 V, TTL 1 V/div at -3 V,
+ * DC 1 Mohm. The next one of NORMAL, ECL, TTL; NORMAL brings back what was set before. ui_preset(): the present one, NORMAL
+ * as soon as something of it was changed by hand.
+ */
+int ui_preset(const struct ui *u, int ch);
+void ui_preset_next(struct ui *u, int ch);
+/*
+ * What the adapter says of the inputs in a frame's header: the probes' attenuations into the settings, and an input it took
+ * off 50 ohm to Grounded, if the frame was asked for with the settings of now. The inputs so grounded, bit 0 = channel 1.
+ */
+unsigned ui_front_end(struct ui *u, const struct wave_hdr *h, bool current);
 /* VAR's grid, about 2 %: 1.00, 1.02 .. 1.98, 2.00, 2.05 .. 4.95, 5.0, 5.1 .. 9.9 per decade; n steps from v */
 float ui_var_step(float v, int n);
 double ui_tdiv_s(const struct ui *u);

@@ -70,7 +70,7 @@ the first numbered `roll_first`, and waits up to `timeout_ms` (200 at most) for 
 base or a new `points` starts again (ROLL_START). A frame request, `lc584 init` or 1.5 s without a roll request
 stop it. From 50 µs a sample (a block every 3.2 ms); `roll584` without arguments shows the points, blocks and
 blocks lost (a V/div change that switches relays holds the bus about 12 ms).
-| 64 | `ch[4]` 16 bytes each | `volts_per_div` f32, `offset_div` f32 (the ground level), `counts_per_div` f32 (25 on the 93xx, 32 on the LC584), `coupling` u8 (DC1M, AC1M, GND, DC50), `bwl` u8 (full, 200 MHz, 25 MHz), `range` u8 (model index), `flags` u8 (1 = set by `vert`) |
+| 64 | `ch[4]` 16 bytes each | `volts_per_div` f32, `offset_div` f32 (the ground level), `counts_per_div` f32 (25 on the 93xx, 32 on the LC584), `coupling` u8 (DC1M, AC1M, GND, DC50), `bwl` u8 (full, 200 MHz, 25 MHz), `range` u8 (model index), `flags` u8 (1 = set by `vert`; 2 = overload at 50 Ω, the input is grounded until its next `vert`; 4 = bits 7:4 are the probe's code, `WAVE_PR_*`). `volts_per_div` is that at the BNC: the screen multiplies by the probe's attenuation |
 
 A sample `c` is at `c / counts_per_div` divisions from the screen centre: the offset is analog, so it is already in
 the samples.
@@ -176,7 +176,7 @@ docs/12 §11.18):**
   | `tb584 <sample ns> <samples> exact [<post> [<inputs>]]` | that sample period itself (an error if the LC584 does not have it), a record of that many samples, up to 2,095,808 with 256K MAM424s, starting `post` samples after the trigger (hardware trigger only). `inputs`: 1234 (when left out), or the two or the one to acquire, such as 23 or 2: down to 0.25 ns and twice the record, or 0.125 ns and four times the record |
   | `level584 …` | the trigger level's scale, centre and hysteresis by channel (docs/12 §11.30, §11.36); `cal save` keeps them |
   | `ilv584 …` | the trims and delays of the ADCs where several take one input, by interleave set (`struct lc584_ilv`); `cal save` keeps them; from `tools/ilvcal584.py` |
-  | `vert <1..4\|all> <V/div> [dc\|ac] [offset div] [full\|200m\|25m]` | the front end from the gain calibration's table (`lc584_vert_set()`) for 1-2-5 values from 2 mV to 5 V: attenuator /1 below 100 mV, /10 below 1 V, else /100; gain stage ×5 at 2 mV, ×2 at 5 mV; the gain DAC's code; the offset DAC's code for 0 V plus the offset in divisions. 32 counts per division. Any other value from 2 mV to 10 V (`0.62`, `620m`, `10`) through VAR (`lc584_vert_var()`, docs/12 §11.20): the path of the 1-2-5 setting at or below it and the gain code from the VAR data (`vvar584`). No GND and no 50 Ω yet (50 Ω needs the overload watch). |
+  | `vert <1..4\|all> <V/div> [dc\|ac\|gnd\|dc50] [offset div] [full\|200m\|25m]` | the front end from the gain calibration's table (`lc584_vert_set()`) for 1-2-5 values from 2 mV to 5 V: attenuator /1 below 100 mV, /10 below 1 V, else /100; gain stage ×5 at 2 mV, ×2 at 5 mV; the gain DAC's code; the offset DAC's code for 0 V plus the offset in divisions. 32 counts per division. Any other value from 2 mV to 10 V (`0.62`, `620m`, `10`) through VAR (`lc584_vert_var()`, docs/12 §11.20): the path of the 1-2-5 setting at or below it and the gain code from the VAR data (`vvar584`). `dc50` takes up to 1 V/div, /10 from 100 mV on, `gnd` keeps the BNC on 1 MΩ; both need the data of `lz584` (docs/12 §11.41). An overload at 50 Ω grounds the input. |
   | `trig584 <1..4> <pos\|neg> <level div>` | the trigger's source, slope and level; `hw on\|off` selects hardware or software |
   | `vcal584 <1..4> <range> <gain> <zero> <codes per div>` | one entry of the V/div table; `tools/lc584_proto/gaincal/vcal584.py HOST` sends all 44 from `cal_frame0..3.json`, and the ADC trims each input was calibrated with (`lc584 trim`), then `cal save` (`/sd/cal584.bin`, loaded by `lc584 init`, which also sets those trims again; a file from before the trims still loads, with the trims at mid-scale). The calibration has no zero code for 2 mV (and 5 mV on input 4); those entries take it from the next range up on the same attenuator, with the slope scaled by the V/div. |
 
@@ -431,12 +431,14 @@ DisplayPort for now; the iPad 3 panel later.
 
   | Group | MENU 1..4 | MENU 6 (upper knob) | MENU 7 (lower knob) |
   |---|---|---|---|
-  | CHANNEL n (CHANNEL n, COUPLING) | trace On/Off, coupling DC/AC 1 MΩ, bandwidth Full/200/25 MHz, FIND OFFSET | offset (key: zero) | V/div |
+  | CHANNEL n (CHANNEL n) | trace On/Off, coupling (opens the next one), bandwidth Full/200/25 MHz, FIND OFFSET | offset (key: zero) | V/div |
+  | CHANNEL n (COUPLING) | the manual's: Coupling DC 50 Ω, Grounded, DC 1 MΩ, Grounded, AC 1 MΩ, a list with a key up and one down; V/div Offset NORMAL, ECL (200 mV/div, +1.25 V), TTL (1 V/div, −3 V), as 9.3.0's data have them; BWL OFF, 25, 200 MHz (of this channel) | Probe Atten ×1 to ×10000, a list too; with a coding ring on the connector `Probe sensed` ×n instead | |
   | TRIGGER SETUP | type Edge, trigger on 1–4, coupling DC/AC/LFREJ/HFREJ/HF, slope Pos/Neg | level (key: zero) | mode Auto/Norm/Single/Stop |
   | TIMEBASE SETUP | the manual's TIMEBASE group for the LC584: Sampling, Sample Clock, Channel Use, Peak Detect (SELECT SEGMENT with Sequence), what is acquired | Sequence | Record up to |
   | DISPLAY SETUP | persistence (docs/25 §1), Dot Join, trace labels | For trace (persistence) | grid intensity, or saturate at (persistence) |
   | MATH SETUP, UTILITIES | the traces A–D and the CAL BNC: docs/22 §3; MATH SETUP, DEMODULATION: docs/23 §4 | | |
   | CURSORS/MEASURE | cursors and parameters: docs/24 §1 | | |
+  | SHOW STATUS | pages of text in place of the grid: docs/26 | | |
 
   RETURN goes up one level or closes the menus. Keys without a function yet show "not available yet" on the
   message line.
@@ -455,6 +457,8 @@ DisplayPort for now; the iPad 3 panel later.
   `id` and `lc584 init` (`sw/ai64/README.md`, "The adapter service"). The app meanwhile tries its links again, 3 s at
   most a try, and sends its settings once frames come. The panel port says hello again when `id` finds the model
   after the panel came up, so the key map follows.
+- **Auto Recal** (UTILITIES > SPECIAL MODES, On at the start): the adapter finds the inputs' zeros by itself, after the start, when the
+  scope warms up or cools down, and every hour (`zero584`, docs/12 §11.42). Off where no trigger may be missed.
 - **POWER OFF** (UTILITIES, in the place of the LC's HARDCOPY SETUP): a "Shutting down..." banner counts 10 s down;
   any key cancels. The scope's supply feeds the BBB and the AI-64 as well, so the order is:
   1. scopegui sends the adapter `poweroff arm`: acquisitions stop, `/sd` is flushed, a 90 s timer starts.

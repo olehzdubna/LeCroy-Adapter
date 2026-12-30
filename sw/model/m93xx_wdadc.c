@@ -1,6 +1,6 @@
 /*
- * 93xx main-board ADC0858 "watchdog" ADC (docs/chips/93xx/adc0858.md): device 18 (0x0141_7000), DO on read mux I7,
- * EOC on device 19 (0x0140_2000). Sequence of 8.2.2 FUN_10026f54 / FUN_10026568 and the National ADC0851/8 data
+ * Main-board ADC0858 "watchdog" ADC (docs/chips/93xx/adc0858.md): device 18 (0x0141_7000), DO on read mux I7,
+ * EOC on device 19 (0x0140_2000); on the LC584 at 0x3441_7000 and 0x3440_2000. Sequence of 8.2.2 FUN_10026f54 / FUN_10026568 and the National ADC0851/8 data
  * sheet: after power-up the chip is in watchdog mode, and leaves it only if CS goes high for less than 32 oscillator
  * periods (about 32 us) between reading the status and loading the new mode word, so the whole set-up runs here,
  * not as separate shell commands. Mode 1110 + 12 zero bits = Auto A/D conversion of the 8 single-ended inputs;
@@ -11,8 +11,8 @@
 
 #include "model.h"
 
-#define WD_DEV		0x01417000u
-#define WD_EOC		0x01402000u
+#define WD_DEV		(window + 0x17000u)
+#define WD_EOC		(window + 0x2000u)
 #define WD_EOC_POLLS	5000	/* a conversion is 17..18 oscillator periods, about 18 us; each poll is a few us */
 #define WD_EOC_LOW_POLLS	50	/* the conversion start: EOC low within a few us of CS high */
 
@@ -26,7 +26,7 @@ static uint8_t rev8(uint8_t b)
 	return r;
 }
 
-int m93xx_wdadc_scan(struct bus *bus, uint8_t val[8])
+int m93xx_wdadc_scan(struct bus *bus, uint32_t window, uint8_t val[8])
 {
 	static const uint8_t mode[2] = { 0xe0, 0x00 };	/* Auto A/D conversion, all pairs single-ended */
 	uint8_t rx[4], eoc;

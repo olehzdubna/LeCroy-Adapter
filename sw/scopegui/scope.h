@@ -4,7 +4,9 @@
 // command port as the LC584's shell commands), else from the simulator.
 #pragma once
 
+#include <QDateTime>
 #include <QElapsedTimer>
+#include <QHash>
 #include <QObject>
 #include <QString>
 #include <QStringList>
@@ -37,6 +39,7 @@ struct LcMenu {
 	QString action;
 	QString value;
 	int knob = 0;			// 1 or 2: the menu knob that works this menu
+	bool list = false;		// an option a line in a box that takes the next key's place too: this key up, that one down
 	std::function<void()> press;
 	std::function<void(int)> turn;
 	bool empty() const { return title.isEmpty() && items.isEmpty() && action.isEmpty() && value.isEmpty(); }
@@ -95,6 +98,17 @@ struct PersistSetup {
 	double satWas = 50;		// before it was set to zero
 };
 
+// A piece of a status page (docs/26): text at a column and a row, or a bar
+struct StatusItem {
+	enum Kind { INK, HEAD, DIM, WARN, CHANNEL, BAR };	// CHANNEL: a source's number or letter, inverse in its colour
+	double col, row;		// in characters and lines
+	QString text;
+	Kind kind = INK;
+	bool right = false;		// the text ends at col
+	int src = 0;			// CHANNEL
+	double frac = 0, len = 0;	// BAR: how much of it is full; its length
+};
+
 // Where the points of the frame's channels lie, in divisions from the grid's left edge
 struct ChannelGrid {
 	double x0 = 0, step = 0;	// the first one, and from one to the next
@@ -115,6 +129,7 @@ public:
 	QString adapterState() const { return adapter; }
 	QString keymapName() const { return mapName; }
 	bool simulated() const { return !live; }
+	QString smartText() const;	// what a SMART trigger asks of the pulse or period, "" for the edge trigger
 	// frames and settings over the adapter's wave and command ports; without it, simulated signals
 	void startAdapter(const QString &host);
 
@@ -159,6 +174,10 @@ public:
 	uint32_t persistStamp() const { return pStamp; }	// another one: draw the maps again
 	bool persistShade(int src, uint8_t *shade) const;	// pm_shade(); false: nothing to show
 
+	// SHOW STATUS (status.cpp, docs/26): a page of text in place of the grid
+	bool statusOn() const { return grp == G_STATUS; }
+	const std::vector<StatusItem> &statusPage() const { return stItems; }
+
 	// UTILITIES, POWER OFF (docs/20 §7): a countdown that any key ends, then the adapter is told to switch the
 	// supply off after the host, then the host shuts down with this command ("": no host to shut down, a desktop)
 	void setPowerOffCommand(const QString &c) { offCmd = c; }
@@ -189,8 +208,9 @@ signals:
 	void changed();
 
 private:
-	enum Group { G_NONE, G_CHANNEL, G_TRIGGER, G_TIMEBASE, G_DISPLAY, G_MATH, G_REDEFINE, G_UTIL, G_CALBNC, G_DEMOD, G_SEGMENT, G_SPECIAL,
-		G_MEAS, G_MEASCHG, G_MEASSET, G_PERSIST };
+	enum Group { G_NONE, G_CHANNEL, G_COUPLING, G_TRIGGER, G_TIMEBASE, G_DISPLAY, G_MATH, G_REDEFINE, G_UTIL, G_CALBNC, G_DEMOD, G_SEGMENT, G_SPECIAL,
+		G_MEAS, G_MEASCHG, G_MEASSET, G_PERSIST, G_STATUS };
+	enum StatusKind { ST_ACQUISITION, ST_SYSTEM, ST_TIMES, ST_WAVEFORM, ST_MEMORY, ST_ADAPTER, ST_PAGES };
 	void tick();
 	void notice(const QString &s);
 	void powerOffTick();
@@ -209,6 +229,8 @@ private:
 	void adapterDone(const QString &line, int rc, const QString &output);
 	void takeCoreNotice();
 	void channelMenus(LcGroup &g);
+	void couplingMenus(LcGroup &g);
+	void frontEnd(const struct wave_hdr *h, const FrameAsk &ask);
 	void triggerMenus(LcGroup &g);
 	void timebaseMenus(LcGroup &g);
 	void segmentMenus(LcGroup &g);
@@ -250,6 +272,24 @@ private:
 	void persistMenu(LcMenu &m);
 	void saturationMenus(LcGroup &g);
 	void persistMenus(LcGroup &g);
+	void statusMenus(LcGroup &g);
+	void statusTick();
+	void statusBuild();
+	void statusAcquisition();
+	void statusSystem();
+	void statusTimes();
+	void statusWaveform();
+	void statusMemory();
+	void statusAdapter();
+	bool statusAnswer(const QString &line, int rc, const QString &output);
+	void statusFrame(unsigned sweeps, bool again);
+	bool statusWantsTimes() const;
+	QDateTime statusWhen() const;
+	void put(double col, double row, const QString &text, StatusItem::Kind kind = StatusItem::INK);
+	void putRight(double col, double row, const QString &text, StatusItem::Kind kind = StatusItem::INK);
+	void putSource(double col, double row, int src);
+	void putBar(double col, double row, double len, double frac);
+	QStringList about(const QString &name) const { return stAbout.value(name); }
 	bool sameAcquisition(const struct ui_settings &then) const;
 	void channelWaves();
 	void runMath();
@@ -263,8 +303,11 @@ private:
 	QTimer timer;
 	Group grp = G_NONE;
 	int segment = 1;		// the segment last selected
+	int cplAt[UI_CHANNELS] = { 2, 2, 2, 2 };	// COUPLING, the line of the list: Grounded is there twice
 	int trigWith = 0;		// TRIGGER SETUP, "with": Runt's Level, Width, Edge; Slew Rate's dV, dT, Slope
 	QString seqSent;		// the adapter's sequence setting, as sent on this link; empty: off
+	bool recal = true;		// SPECIAL MODES: automatic recalibration
+	void sendRecal();
 	const struct fp_map *map;
 	struct fp_knob_acc knobAcc = {};	// the panel's counts not yet a step
 	QString mapName, link, msg;
@@ -292,6 +335,7 @@ private:
 		unsigned cross = 0, edges = 0;	// channels
 		bool settled = false;	// with the settings of now, and the adapter had them all
 		struct ui_settings settings = {};	// at the request
+		bool again = false;	// a sequence that is there already, or a segment of it
 	} reqAsk, frameAsk;		// the last one, and that of the frame on the screen
 	int mdec[MEAS_LINES] = { MEAS_NODEC, MEAS_NODEC, MEAS_NODEC, MEAS_NODEC, MEAS_NODEC };
 	unsigned mSweeps = 0, mPoints = 0;
@@ -322,8 +366,50 @@ private:
 	std::deque<std::vector<float>> dmTrail;
 	std::vector<float> dmVolts;
 	QString dmNote;
+
+	// SHOW STATUS
+	int stPage = ST_ACQUISITION, stFirst = 1;	// Text & Times: from this segment on
+	bool stMath = false;				// Waveform: the traces A-D
+	std::vector<StatusItem> stItems;
+	QElapsedTimer stBuilt, stAsked;			// since the page was made, since "about" was sent
+	QHash<QString, QStringList> stAbout;		// the adapter's answer to it: name, values
+	bool stAboutOut = false, stAboutNone = false;	// no answer yet; the firmware does not know it
+	struct Shot {					// the last acquisitions
+		QDateTime when;
+		quint64 us;				// by the adapter's clock
+		unsigned sweeps;
+		bool triggered;
+	};
+	std::deque<Shot> stShots;
+	struct {					// the last sequence, and what is known of its times
+		unsigned stamp = 0, segments = 0;
+		QDateTime end;
+		unsigned asked = 0;			// the stamp of the request for its times
+		int out = 0;				// answers to come
+		int first = 1, askedFirst = 1;		// the first segment on the page: of the times below, of the request
+		std::vector<double> s;			// from the first segment, s: segment first - 1 (if any), first ..
+		double total = 0;
+	} stSeq;
+	struct {					// counted, and per second
+		unsigned sweeps = 0;
+		quint64 bytes = 0;
+		double waitMs = 0;
+		unsigned waits = 0;
+		double sweepRate = 0, byteRate = 0, answerMs = 0;
+	} stRate;
+	struct {
+		QDateTime since;
+		unsigned ups = 0;
+		QString why;				// how it was lost last
+		unsigned failed = 0;			// commands
+		QString error;				// the last of them
+	} stLink;
+	int panelVersion = -1;				// the 68HC05's
+	QString panelModel;
 };
 
+// WAVE_CPL_*, long: "DC 1M\u03a9", short: "DC"
+QString lcCoupling(int coupling, bool longName);
 // engineering format: 500e-9, "s" -> "500 ns"
 QString lcEng(double v, const QString &unit, int digits = 3);
 // a parameter: the same, percent, degrees and counts without a prefix

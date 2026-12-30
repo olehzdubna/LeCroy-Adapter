@@ -134,8 +134,9 @@ void MainWindow::opVert(int ch, const struct ui_channel &c)
 	wave_sim_vert(sim, ch, &c);
 	if (!live)
 		return;
+	static const char *const cpl[] = { "dc", "ac", "gnd", "dc50" };	// WAVE_CPL_*
 	QString n = QString::number(ch + 1);
-	link.command(QString("vert %1 %2 %3 %4").arg(n, ui_range_names[c.range], c.coupling == WAVE_CPL_AC1M ? "ac" : "dc")
+	link.command(QString("vert %1 %2 %3 %4").arg(n, ui_range_names[c.range], cpl[c.coupling & 3])
 	    .arg(c.offset_div, 0, 'f', 2), "vert" + n);
 	if (sentBwl[ch] != c.bwl) {	// vert keeps the limit
 		sentBwl[ch] = c.bwl;

@@ -101,6 +101,8 @@ from our side, each set by a variable in `local.conf` (the recipes stop with a n
   runs `ad init`, `ad reset 0`, `id` and `lc584 init`, three tries at most, and goes on after `id` only for an LC584.
   With the bus already on it does nothing. It sees a BBB reboot by the USB link's new interface index and does not
   poll the BBB. If only the scope was switched off and on, reboot the BBB (`reboot` in its telnet shell).
+- **Clock:** once the AI-64 has the network's time, the adapter's clock chip gets it after each BBB boot and once a day. Without a
+  network the AI-64 takes the chip's time (docs/26 §4).
 - **Console log:** the BBB's serial console (115200 baud, the PL2303 cable; another cable: `--console PATTERN`) goes to
   `/var/lib/lc-adapter/bbb-console.log` with times, and to `.1` from 4 MB on.
 - **Power off:** `lc-poweroff.shutdown` (in systemd's `system-shutdown` directory) runs `lc-adapterd --off-now` as the
@@ -134,3 +136,7 @@ With it, the image starts the scope screen at boot in place of TI's demo:
 After a change, copy the three folders again and run `bitbake lc-scopegui`. On a running board, install the new
 package instead of rebuilding the image: copy `deploy/ipk/aarch64/lc-scopegui_*.ipk` over and
 `opkg install --force-reinstall` it; the package script restarts the service.
+
+**Time zone:** the image has no zone files and runs in UTC, which the screen then shows. Copy the zone's file from a PC to
+`/usr/share/zoneinfo/<area>/<city>` and run `timedatectl set-timezone <area>/<city>`, then restart `scopegui`. A new image needs it
+again. The time itself comes from the network (NTP) or from the adapter's clock chip ("The adapter service").

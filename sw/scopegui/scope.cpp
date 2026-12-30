@@ -100,6 +100,20 @@ QString lcEng(double v, const QString &unit, int digits)
 	return QString::number(v, 'g', digits) + " " + unit;
 }
 
+QString lcCoupling(int coupling, bool longName)
+{
+	switch (coupling) {
+	case WAVE_CPL_AC1M:
+		return longName ? "AC 1M\u03a9" : "AC";
+	case WAVE_CPL_GND:
+		return longName ? "Grounded" : "GND";
+	case WAVE_CPL_DC50:
+		return longName ? "DC 50\u03a9" : "50\u03a9";
+	default:
+		return longName ? "DC 1M\u03a9" : "DC";
+	}
+}
+
 Scope::Scope(QObject *parent)
     : QObject(parent), u(new struct ui), sim(new struct wave_sim), map(&fp_map_9304), mapName("9304"),
       frame(WAVE_FRAME_MAX), dmRes(new struct dm_result)
@@ -167,6 +181,7 @@ void Scope::tick()
 	powerOffTick();
 	measAsk();
 	persistAge();
+	statusTick();
 	if (off >= OFF_ADAPTER) {
 		// no more frames
 	} else if (live) {
@@ -183,8 +198,16 @@ void Scope::tick()
 			    reinterpret_cast<const int8_t *>(frame.data() + sizeof(struct wave_hdr)), dmOn, reqAsk);
 	}
 	if (fpsClock.elapsed() >= 1000) {
-		u->fps = float(fpsFrames * 1000.0 / double(fpsClock.restart()));
+		const double s = double(fpsClock.restart()) / 1000;
+
+		u->fps = float(fpsFrames / s);
 		fpsFrames = 0;
+		stRate.sweepRate = stRate.sweeps / s;
+		stRate.byteRate = double(stRate.bytes) / s;
+		stRate.answerMs = stRate.waits > 0 ? stRate.waitMs / stRate.waits : 0;
+		stRate.sweeps = stRate.waits = 0;
+		stRate.bytes = 0;
+		stRate.waitMs = 0;
 	}
 	emit changed();
 }
@@ -209,11 +232,21 @@ void Scope::adapterUp(bool up, const QString &why)
 	live = up;
 	u->have_frame = false;
 	seqSent.clear();
+	stAbout.clear();
+	stAboutOut = stAboutNone = false;
+	stAsked.invalidate();
+	stSeq = {};
+	stShots.clear();
 	if (up) {
 		adapter = "adapter " + adapterHost;
+		stLink.since = QDateTime::currentDateTime();
+		stLink.ups++;
 		applyAll();		// every setting to the adapter
-	} else
+		sendRecal();
+	} else {
 		adapter = "adapter " + adapterHost + ": " + why;
+		stLink.why = why;
+	}
 	qInfo().noquote() << adapter;
 	emit changed();
 }
@@ -228,6 +261,10 @@ void Scope::adapterFrame(const QByteArray &f)
 
 	if (off >= OFF_ADAPTER)
 		return;
+	stRate.bytes += quint64(f.size());
+	stRate.waitMs += double(reqAge.nsecsElapsed()) * 1e-6;
+	stRate.waits++;
+	frontEnd(h, ask);
 	// the next record comes in while this one is demodulated, or its sweeps go into the maps
 	if (demod || (wave_sweeps(h) > 1 && u->s.trig_mode != UI_TRIG_SINGLE))
 		requestNext();
@@ -249,12 +286,31 @@ void Scope::adapterFrame(const QByteArray &f)
 	}
 }
 
+// the probes that were put on or taken off, and an input that the adapter took off 50 ohm
+void Scope::frontEnd(const struct wave_hdr *h, const FrameAsk &ask)
+{
+	float was[UI_CHANNELS];
+
+	for (int i = 0; i < UI_CHANNELS; i++)
+		was[i] = u->s.ch[i].probe;
+	const unsigned grounded = ui_front_end(u, h, ask.settled && std::memcmp(&u->s, &ask.settings, sizeof(u->s)) == 0);
+	for (int i = 0; i < UI_CHANNELS; i++) {
+		if (u->s.ch[i].probe != was[i])
+			notice(u->s.ch[i].probe > 0 ? QString("channel %1: probe x%2").arg(i + 1).arg(double(u->s.ch[i].probe)) :
+			    QString("channel %1: probe removed").arg(i + 1));
+		if (grounded & (1u << i)) {
+			notice(QString("channel %1: OVERLOAD at 50\u03a9, input grounded").arg(i + 1));
+			qWarning("overload: channel %d grounded", i + 1);
+		}
+	}
+}
+
 // a request to the adapter when none is out
 void Scope::requestNext()
 {
 	struct wave_req req;
 
-	if (wl.isConnected() && !wl.waiting() && nextRequest(&req)) {
+	if (wl.isConnected() && !wl.waiting() && !statusWantsTimes() && nextRequest(&req)) {
 		reqDemod = dmOn;
 		wl.request(req);
 		reqAge.start();
@@ -271,9 +327,11 @@ void Scope::deliverFrame(const struct wave_hdr *h, const int8_t *d, bool demod, 
 
 	fpsFrames++;
 	if (demod) {
+		stRate.sweeps++;
 		demodFrame(h, d);
 		return;
 	}
+	const uint32_t before = u->fresh;
 	took.start();
 	for (unsigned k = 0; k < n; k++) {
 		const uint32_t fresh = u->fresh;
@@ -291,6 +349,8 @@ void Scope::deliverFrame(const struct wave_hdr *h, const int8_t *d, bool demod, 
 			measure(true);
 		persistAdd();
 	}
+	if (u->fresh != before)
+		statusFrame(n, ask.again);
 	if (n > 1)
 		sweepMs += (double(took.nsecsElapsed()) * 1e-6 / n - sweepMs) / 4;
 }
@@ -303,12 +363,14 @@ void Scope::adapterDone(const QString &line, int rc, const QString &output)
 		powerOffHost(rc == 0);
 		return;
 	}
-	if (rc == 0)
+	if (statusAnswer(line, rc, output) || rc == 0)
 		return;
 	const QString why = output.trimmed().section('\n', -1);
 
 	qWarning().noquote() << QString("adapter: %1: rc %2: %3").arg(line).arg(rc).arg(output.trimmed());
-	notice(line.section(' ', 0, 0) + ": " + (why.isEmpty() ? QString("rc %1").arg(rc) : why));
+	stLink.failed++;
+	stLink.error = line.section(' ', 0, 0) + ": " + (why.isEmpty() ? QString("rc %1").arg(rc) : why);
+	notice(stLink.error);
 	emit changed();
 }
 
@@ -316,6 +378,7 @@ void Scope::adapterDone(const QString &line, int rc, const QString &output)
 void Scope::hostVert(void *ctx, int ch, const struct ui_channel *c)
 {
 	static const char *const bwl[] = { "full", "200m", "25m" };
+	static const char *const cpl[] = { "dc", "ac", "gnd", "dc50" };	// WAVE_CPL_*
 	auto *s = static_cast<Scope *>(ctx);
 	const QString n = QString::number(ch + 1);
 
@@ -323,8 +386,15 @@ void Scope::hostVert(void *ctx, int ch, const struct ui_channel *c)
 	if (s->live)
 		s->wl.command(QString("vert %1 %2 %3 %4 %5").arg(n, c->var_vdiv > 0 ?
 		    QString::number(c->var_vdiv, 'g', 4) : QString(ui_range_names[c->range]),
-		    c->coupling == WAVE_CPL_AC1M ? "ac" : "dc").arg(c->offset_div, 0, 'f', 2)
+		    cpl[c->coupling & 3]).arg(c->offset_div, 0, 'f', 2)
 		    .arg(bwl[c->bwl >= 0 && c->bwl <= 2 ? c->bwl : 0]), "vert" + n);
+}
+
+// at every connection too: the adapter may have another screen's setting
+void Scope::sendRecal()
+{
+	if (live)
+		wl.command(recal ? "zero584 auto on" : "zero584 auto off", "recal");
 }
 
 // before each time base; the adapter hears of it only when it changes, so that one without seq584 has no errors
@@ -693,6 +763,12 @@ LcGroup Scope::group()
 	case G_MEASSET:
 		measSetupMenus(g);
 		break;
+	case G_STATUS:
+		statusMenus(g);
+		break;
+	case G_COUPLING:
+		couplingMenus(g);
+		break;
 	default:
 		break;
 	}
@@ -714,12 +790,8 @@ void Scope::channelMenus(LcGroup &g)
 	m[0].sel = c.on ? 0 : 1;
 	m[0].press = [&c] { c.on = !c.on; };
 	m[1].title = "coupling";
-	m[1].items = QStringList{ "DC 1M\u03a9", "AC 1M\u03a9" };
-	m[1].sel = c.coupling == WAVE_CPL_AC1M ? 1 : 0;
-	m[1].press = [this, &c, ch] {
-		c.coupling = c.coupling == WAVE_CPL_AC1M ? WAVE_CPL_DC1M : WAVE_CPL_AC1M;
-		ui_changed(u, UI_CHG_VERT, ch);
-	};
+	m[1].value = lcCoupling(c.coupling, true) + (ui_atten(&c) != 1 ? QString("\nprobe x%1").arg(ui_atten(&c)) : "");
+	m[1].press = [this] { grp = G_COUPLING; };
 	m[2].title = "bandwidth";
 	m[2].items = QStringList{ "Full", "200MHz", "25MHz" };
 	m[2].sel = c.bwl;
@@ -737,6 +809,63 @@ void Scope::channelMenus(LcGroup &g)
 	m[6].value = lcEng(ui_vdiv(&c), "V");
 	m[6].press = [this] { ui_key(u, "VAR"); };
 	m[6].turn = [this](int d) { ui_knob(u, "VOLTS/DIV", d); };
+}
+
+// The original's COUPLING menu (operator's manual, chapter 5). Its list has Grounded between any two of the others.
+void Scope::couplingMenus(LcGroup &g)
+{
+	static const int order[] = { WAVE_CPL_DC50, WAVE_CPL_GND, WAVE_CPL_DC1M, WAVE_CPL_GND, WAVE_CPL_AC1M };
+	static const int limits[] = { WAVE_BWL_FULL, WAVE_BWL_25M, WAVE_BWL_200M };
+	const int ch = u->active_ch;
+	struct ui_channel &c = u->s.ch[ch];
+	LcMenu *m = g.slot;
+	int &at = cplAt[ch];
+
+	if (order[at] != c.coupling)		// set elsewhere: an overload, a preset
+		at = int(std::find(order, order + 5, c.coupling) - order);
+	const auto go = [this, ch, &at](int d) {
+		return [this, ch, &at, d] {
+			const int to = std::clamp(at + d, 0, 4);
+
+			if (to != at)
+				ui_coupling_set(u, ch, order[at = to]);
+		};
+	};
+	g.name = QString("CHANNEL %1").arg(ch + 1);
+	m[0].title = "Coupling";
+	m[0].list = true;
+	m[0].items = QStringList{ "DC 50\u03a9", "Grounded", "DC 1M\u03a9", "Grounded", "AC 1M\u03a9" };
+	m[0].sel = at;
+	m[0].press = go(-1);
+	m[1].press = go(1);
+	m[2].title = "V/div Offset";
+	m[2].items = QStringList{ "NORMAL", "ECL", "TTL" };
+	m[2].sel = ui_preset(u, ch);
+	m[2].press = [this, ch] { ui_preset_next(u, ch); };
+	m[3].title = "BWL";
+	m[3].items = QStringList{ "OFF", "25MHz", "200MHz" };
+	const int lim = int(std::find(limits, limits + 3, c.bwl) - limits) % 3;
+	m[3].sel = lim;
+	m[3].press = [this, &c, ch, lim] {
+		c.bwl = limits[(lim + 1) % 3];
+		ui_changed(u, UI_CHG_VERT | (ch == u->s.trig_src ? UI_CHG_TRIGGER : 0), ch);
+	};
+	if (c.probe > 0) {
+		m[5].title = "Probe sensed";
+		m[5].value = QString("x%1").arg(double(c.probe));
+		return;
+	}
+	// five lines of the attenuations, with the present one in the middle where there are enough
+	const int now = int(std::find(ui_attens, ui_attens + UI_ATTENS, float(ui_atten(&c))) - ui_attens);
+	const int first = std::clamp(now - 2, 0, UI_ATTENS - 5);
+	m[5].title = "Probe Atten";
+	m[5].list = true;
+	for (int i = first; i < first + 5; i++)
+		m[5].items << QString("x%1").arg(double(ui_attens[i]));
+	m[5].sel = now - first;
+	m[5].press = [this, ch] { ui_atten_step(u, ch, -1); };
+	m[6].press = [this, ch] { ui_atten_step(u, ch, 1); };
+	m[5].turn = [this, ch](int d) { ui_atten_step(u, ch, d); };
 }
 
 void Scope::triggerMenus(LcGroup &g)
@@ -839,6 +968,24 @@ void Scope::triggerMenus(LcGroup &g)
 	m[6].turn = [this, &s](int d) { ui_key(u, kTrigModes[((s.trig_mode + d) % 4 + 4) % 4]); };
 }
 
+QString Scope::smartText() const
+{
+	const struct ui_settings &s = u->s;
+
+	if (!u->smart_ok || s.trig_type == UI_TRIG_EDGE)
+		return QString();
+	const struct ui_limits &q = s.lim[s.trig_type - 1];
+	QString t = s.trig_type == UI_TRIG_WIDTH ? "width" : s.trig_type == UI_TRIG_INTERVAL ? "interval" :
+	    s.trig_type == UI_TRIG_DROPOUT ? "dropout" :
+	    QString(s.trig_type == UI_TRIG_RUNT ? "runt to " : "slew to ") + lcEng(s.trig_upper_div * ui_vdiv(&s.ch[s.trig_src]), "V");
+
+	if (q.lt_on)
+		t += " \u2264 " + lcEng(q.lt_s, "s");
+	if (q.gt_on)
+		t += QString(q.lt_on ? q.lt_s > q.gt_s ? " &" : " or" : "") + " \u2265 " + lcEng(q.gt_s, "s");
+	return t;
+}
+
 // The manual's TIMEBASE menus for the LC564 and LC584 (chapter 7): sampling, sample clock, channel use, sequence and
 // "record up to"; between them what is acquired. What the adapter cannot do yet says so.
 void Scope::timebaseMenus(LcGroup &g)
@@ -922,6 +1069,15 @@ void Scope::specialMenus(LcGroup &g)
 	LcMenu *m = g.slot;
 
 	g.name = "SPECIAL MODES";
+	// OM 12-19, Channels: the adapter finds the inputs' zeros again when the scope warms up or cools down
+	m[0].title = "Auto Recal";
+	m[0].items = QStringList{ "On", "Off" };
+	m[0].sel = recal ? 0 : 1;
+	m[0].press = [this] {
+		recal = !recal;
+		sendRecal();
+		notice(recal ? "automatic recalibration on: 0.1 s without acquisitions now and then" : "automatic recalibration off: the zeros may drift");
+	};
 	m[6].title = "AUTO sequence";
 	m[6].value = "ends after\n" + lcEng(u->s.seq_auto_s, "s");
 	m[6].turn = [this](int d) {
@@ -1397,7 +1553,7 @@ bool Scope::nextRequest(struct wave_req *req)
 		return false;
 	const bool cross = req->flags & WAVE_REQ_CROSS;
 	reqAsk = { (req->flags & WAVE_REQ_HIST) != 0, cross ? req->cross_mask : 0u, cross ? req->edge_mask : 0u,
-		!live || !wl.commandsOut(), u->s };
+		!live || !wl.commandsOut(), u->s, (req->flags & WAVE_REQ_SEQ) && req->roll_pos != 0 };
 	return true;
 }
 
@@ -1440,7 +1596,8 @@ void Scope::demodFrame(const struct wave_hdr *h, const int8_t *data)
 		return;
 	data += size_t(wave_ch_count(uint8_t(h->ch_mask & ((1u << c) - 1)))) * h->points;
 	const double cpd = h->ch[c].counts_per_div > 0 ? h->ch[c].counts_per_div : UI_COUNTS_PER_DIV;
-	const double vdiv = h->ch[c].volts_per_div > 0 ? h->ch[c].volts_per_div : ui_vdiv(&u->s.ch[c]);
+	const double vdiv = (h->ch[c].volts_per_div > 0 ? double(h->ch[c].volts_per_div) : ui_vdiv_bnc(&u->s.ch[c])) *
+	    ui_atten(&u->s.ch[c]);
 
 	dmVolts.resize(h->points);
 	for (unsigned i = 0; i < h->points; i++) {
@@ -1493,9 +1650,11 @@ void Scope::key(const QString &name)
 
 		if (m.press)
 			m.press();
-	} else if (name.startsWith("CHANNEL ") || name == "COUPLING") {
+	} else if (name.startsWith("CHANNEL ")) {
 		ui_key(u, n.constData());
-		grp = G_CHANNEL;
+		grp = grp == G_COUPLING ? G_COUPLING : G_CHANNEL;	// COUPLING's menus for another channel
+	} else if (name == "COUPLING") {
+		grp = G_COUPLING;
 	} else if (name == "TRIGGER SETUP") {
 		grp = G_TRIGGER;
 	} else if (name == "TIMEBASE SETUP") {
@@ -1510,6 +1669,8 @@ void Scope::key(const QString &name)
 		grp = G_UTIL;
 	} else if (name == "CURSORS/MEASURE") {
 		grp = G_MEAS;
+	} else if (name == "SHOW STATUS") {
+		grp = G_STATUS;
 	} else if (name.startsWith("ZOOM TRACE ") || name == "SELECT A B C D" || name == "RESET" ||
 	    name == "CLEAR SWEEP") {
 		traceKey(name);
@@ -1525,6 +1686,8 @@ void Scope::key(const QString &name)
 	takeCoreNotice();
 	if (u->s.trig_mode == UI_TRIG_STOP)	// no new frame will come: the zooms may have moved
 		measure(false);
+	stBuilt.invalidate();	// a status page shows it at once
+	statusTick();
 	emit changed();
 }
 
@@ -1553,6 +1716,8 @@ void Scope::knob(const QString &name, int delta)
 	takeCoreNotice();
 	if (u->s.trig_mode == UI_TRIG_STOP)	// no new frame will come: the zooms may have moved
 		measure(false);
+	stBuilt.invalidate();	// a status page shows it at once
+	statusTick();
 	emit changed();
 }
 
@@ -1563,6 +1728,8 @@ void Scope::panelHello(const QString &model, int version)
 	// the 937x panel shares the 9304's matrix (docs/16 §2.6); the LC584 has its own names on it
 	map = model == "lc584" ? &fp_map_lc584 : &fp_map_9304;
 	mapName = map->model;
+	panelModel = model;
+	panelVersion = version;
 	notice(QString("front panel %1 (68HC05 version %2)").arg(model).arg(version, 2, 16, QChar('0')));
 	emit changed();
 }

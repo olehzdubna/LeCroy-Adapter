@@ -14,8 +14,10 @@ LDLIBS := $(shell $(PKG) --libs)
 LDLIBS_NET := -lftpd -lbsd -lz -lm
 
 BUILD := build
+# in the image and its name (mk-uimage.sh), and what "about" says: date, time, commit, + with changes to it in sw/
+FW_BUILD := $(shell date '+%F %H:%M') $(shell git rev-parse --short HEAD 2>/dev/null)$(shell git diff --quiet HEAD -- . 2>/dev/null || echo +)
 BOARD_DISPLAY := board/i2c.c board/prcm.c board/tda19988.c board/display.c
-BOARD_ADAPTER := board/prcm.c board/i2c.c board/gpio.c board/leds.c board/adapter.c board/clkgen.c board/mmu.c board/fp_board.c board/tda19988.c board/display.c
+BOARD_ADAPTER := board/prcm.c board/edma.c board/i2c.c board/gpio.c board/leds.c board/adapter.c board/clkgen.c board/ds3231.c board/mmu.c board/fp_board.c board/tda19988.c board/display.c
 PORTABLE := bus/bus.c model/m93xx.c model/m93xx_init.c model/m93xx_fe.c model/m93xx_acq.c model/m93xx_tcal.c model/m93xx_vcal.c model/m93xx_iic.c model/m937x.c model/m937x_vcal.c model/m93xx_wdadc.c model/m937x_tcal.c model/model.c model/lc584.c panel/fp.c panel/fp_map.c math/wmeas.c
 UI := ui/ui.c ui/ui_draw.c ui/font_8x16.c ui/font_6x12.c
 NET := net/net.c net/cmdport.c net/waveport.c net/panelport.c sys/update.c
@@ -37,7 +39,7 @@ $(BUILD)/hdmitest.exe: app/hdmitest/init.c $(BOARD_DISPLAY) $(wildcard board/*.h
 $(BUILD)/adaptertest.exe: app/adaptertest/init.c $(BOARD_ADAPTER) $(PORTABLE) $(UI) $(NET) $(TELNETD) $(IPERF) \
 	$(wildcard board/*.h bus/*.h model/*.h panel/*.h net/*.h sys/*.h ui/*.h)
 	@mkdir -p $(BUILD)
-	$(CC) $(CFLAGS) -o $@ $(filter %.c %.o,$^) $(LDLIBS_NET) $(LDLIBS)
+	$(CC) $(CFLAGS) -DFW_BUILD='"$(FW_BUILD)"' -o $@ $(filter %.c %.o,$^) $(LDLIBS_NET) $(LDLIBS)
 
 $(BUILD)/telnetd/%.o: net/telnetd/%.c net/telnetd/include/rtems/telnetd.h
 	@mkdir -p $(dir $@)

@@ -1,5 +1,7 @@
 #include "link.h"
 
+#include <algorithm>
+
 #ifdef __linux__
 #include <netinet/in.h>
 #include <netinet/tcp.h>
@@ -129,19 +131,31 @@ void ScopeLink::command(const QString &line, const QString &key)
 {
 	if (!key.isEmpty())
 		for (auto &q : queue)
-			if (q.first == key) {
-				q.second = line;
+			if (q.key == key) {
+				q.line = line;
 				return;
 			}
-	queue.append({ key, line });
+	queue.append({ key, line, false });
 	sendNextCommand();
+}
+
+void ScopeLink::ask(const QString &line)
+{
+	queue.append({ QString(), line, true });
+	sendNextCommand();
+}
+
+bool ScopeLink::commandsOut() const
+{
+	return (cmdBusy && !askBusy) || std::any_of(queue.begin(), queue.end(), [](const Cmd &c) { return !c.ask; });
 }
 
 void ScopeLink::sendNextCommand()
 {
 	if (cmdBusy || queue.isEmpty() || cmd.state() != QAbstractSocket::ConnectedState)
 		return;
-	inFlight = queue.takeFirst().second;
+	askBusy = queue.first().ask;
+	inFlight = queue.takeFirst().line;
 	outAcc.clear();
 	cmdBusy = true;
 	cmd.write((inFlight + "\n").toUtf8());

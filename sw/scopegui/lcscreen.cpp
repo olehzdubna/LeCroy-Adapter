@@ -172,7 +172,9 @@ void LcScreen::paintGL()
 	p.translate(org);
 	p.scale(s, s);
 	p.setFont(font);
-	if (scope->demodOn())
+	if (scope->statusOn())
+		;			// a page of text in the layer
+	else if (scope->demodOn())
 		drawDemod(p);
 	else
 		drawTraces(p);
@@ -225,6 +227,7 @@ QByteArray LcScreen::layerKey() const
 	k.reserve(1024);
 	raw(u.s);
 	raw(u.active_ch);
+	raw(u.overload);
 	raw(u.have_frame);
 	raw(u.hdr.sample_ns);
 	raw(u.sample_min_ns);
@@ -254,9 +257,18 @@ QByteArray LcScreen::layerKey() const
 		k.append(o.err != nullptr ? o.err : "");
 	}
 	raw(scope->measSetup());
+	raw(scope->statusOn());
+	for (const StatusItem &i : scope->statusOn() ? scope->statusPage() : std::vector<StatusItem>()) {
+		raw(i.col);
+		raw(i.row);
+		str(i.text);
+		raw(i.kind);
+		raw(i.frac);
+	}
 	str(g.name);
 	for (const LcMenu &m : g.slot) {
 		str(m.title);
+		raw(m.list);
 		raw(m.items.size());
 		for (const QString &i : m.items)
 			str(i);
@@ -301,7 +313,9 @@ void LcScreen::drawLayer(const QPointF &org, double s)
 	lp.translate(org);
 	lp.scale(s, s);
 	lp.setFont(font);
-	if (scope->demodOn()) {
+	if (scope->statusOn()) {
+		drawStatus(lp);
+	} else if (scope->demodOn()) {
 		drawIqGrid(lp);
 	} else {
 		drawGrid(lp);
@@ -309,7 +323,9 @@ void LcScreen::drawLayer(const QPointF &org, double s)
 		drawLabels(lp);
 	}
 	drawMenus(lp);
-	drawBottom(lp);
+	if (!scope->statusOn())
+		drawBottom(lp);
+	drawMode(lp);
 	drawTop(lp);
 	lp.end();
 	layer->release();
@@ -780,7 +796,7 @@ void LcScreen::drawMenus(QPainter &p)
 void LcScreen::drawMenu(QPainter &p, const LcMenu &m, int k)
 {
 	const QFontMetricsF fm(font);
-	const QRectF r(MX, SLOT_Y0 + k * SLOT_PITCH - SLOT_H / 2, MW, SLOT_H);
+	const QRectF r(MX, SLOT_Y0 + k * SLOT_PITCH - SLOT_H / 2, MW, SLOT_H + (m.list ? SLOT_PITCH : 0));
 	const QRectF c = r.adjusted(5, 9, -5, -3);
 	const double lh = fm.height(), sp = fm.horizontalAdvance(' ');
 
@@ -801,7 +817,27 @@ void LcScreen::drawMenu(QPainter &p, const LcMenu &m, int k)
 		p.drawEllipse(QPointF(r.right(), r.center().y()), 4, 4);
 		p.setBrush(Qt::NoBrush);
 	}
-	if (!m.items.isEmpty()) {	// the options, flowed into lines, the selected one inverse
+	if (m.list) {			// a line each; marks beside the two keys, which go up and down
+		const double top = m.title.isEmpty() ? 2 : lh / 2, x = r.right() - 7;
+		const double h = (r.height() - top - 2) / double(m.items.size());
+
+		for (int i = 0; i < m.items.size(); i++) {
+			const QRectF ir(c.left() - 1, r.top() + top + i * h, fm.horizontalAdvance(m.items[i]) + 2, h);
+
+			if (i == m.sel)
+				p.fillRect(ir, ink);
+			p.setPen(i == m.sel ? bg : ink);
+			p.drawText(ir, Qt::AlignCenter, m.items[i]);
+		}
+		p.setPen(Qt::NoPen);
+		p.setBrush(bright);
+		for (const double d : { 1.0, -1.0 }) {
+			const double y = d > 0 ? r.top() + 7 : r.bottom() - 7;
+
+			p.drawPolygon(QPolygonF{ QPointF(x - 3.5, y + 2.5 * d), QPointF(x + 3.5, y + 2.5 * d), QPointF(x, y - 3 * d) });
+		}
+		p.setBrush(Qt::NoBrush);
+	} else if (!m.items.isEmpty()) {	// the options, flowed into lines, the selected one inverse
 		const int fit = m.value.isEmpty() ? 2 : 1;
 		QVector<QRectF> at;
 		int line = 0, selLine = 0;
@@ -876,11 +912,9 @@ void LcScreen::drawMenu(QPainter &p, const LcMenu &m, int k)
 void LcScreen::drawBottom(QPainter &p)
 {
 	const struct ui &u = scope->engine();
-	const QFontMetricsF fm(font);
 	const int ts = u.s.trig_src;
 	const bool meas = cursorsOn(scope) || paramsOn(scope);
-	double base, sample_ns;
-	uint32_t rec;
+	double base;
 	QString t;
 
 	p.setRenderHint(QPainter::Antialiasing, true);
@@ -897,9 +931,9 @@ void LcScreen::drawBottom(QPainter &p)
 		p.fillRect(num, c.on && used ? chCol[ch] : dim);
 		p.setPen(bg);
 		p.drawText(num, Qt::AlignCenter, QString::number(ch + 1));
-		t = QString("%1 %2%3").arg(lcEng(ui_vdiv(&c), "V"), -8)
-			.arg(c.coupling == WAVE_CPL_AC1M ? "AC" : "DC")
-			.arg(c.bwl == WAVE_BWL_25M ? " 25M" : c.bwl == WAVE_BWL_200M ? " 200M" : "");
+		t = QString("%1 %2%3").arg(lcEng(ui_vdiv(&c), "V"), u.overload & (1u << ch) ? -7 : -8)
+			.arg(u.overload & (1u << ch) ? "OVERLOAD" : lcCoupling(c.coupling, false))
+			.arg(u.overload & (1u << ch) ? "" : c.bwl == WAVE_BWL_25M ? " 25M" : c.bwl == WAVE_BWL_200M ? " 200M" : "");
 		if (!used)
 			t = "trig only";
 		p.setPen(!c.on || !used ? dim : ch == u.active_ch ? bright : ink);
@@ -923,22 +957,24 @@ void LcScreen::drawBottom(QPainter &p)
 		p.setPen(ink);
 		p.drawText(QPointF(x + 46, base), QString("%1 %2").arg(tcplNames[u.s.trig_cpl])
 			.arg(lcEng(u.s.trig_level_div * ui_vdiv(&u.s.ch[ts]), "V")));
-		// a SMART trigger: what it asks of the pulse or period
-		if (const struct ui_limits *q = u.smart_ok && u.s.trig_type != UI_TRIG_EDGE ? &u.s.lim[u.s.trig_type - 1] : nullptr) {
-			t = u.s.trig_type == UI_TRIG_WIDTH ? "width" : u.s.trig_type == UI_TRIG_INTERVAL ? "interval" :
-			    u.s.trig_type == UI_TRIG_DROPOUT ? "dropout" :
-			    QString(u.s.trig_type == UI_TRIG_RUNT ? "runt to " : "slew to ") + lcEng(u.s.trig_upper_div * ui_vdiv(&u.s.ch[ts]), "V");
-			if (q->lt_on)
-				t += " \u2264 " + lcEng(q->lt_s, "s");
-			if (q->gt_on)
-				t += QString(q->lt_on ? q->lt_s > q->gt_s ? " &" : " or" : "") + " \u2265 " + lcEng(q->gt_s, "s");
+		if (const QString q = scope->smartText(); !q.isEmpty()) {
 			if (meas)
 				p.setFont(small);
-			p.drawText(meas ? QPointF(x + 140, 458) : QPointF(x, base + ROW), t);
+			p.drawText(meas ? QPointF(x + 140, 458) : QPointF(x, base + ROW), q);
 			p.setFont(font);
 		}
 	}
-	// trigger status: sample rate, the acquisition box, the mode
+}
+
+// trigger status: sample rate, the acquisition box, the mode
+void LcScreen::drawMode(QPainter &p)
+{
+	const struct ui &u = scope->engine();
+	const QFontMetricsF fm(font);
+	double sample_ns;
+	uint32_t rec;
+	QString t;
+
 	ui_timebase(&u, &sample_ns, &rec);
 	if (u.have_frame && u.hdr.sample_ns > 0)
 		sample_ns = u.hdr.sample_ns;
@@ -949,6 +985,37 @@ void LcScreen::drawBottom(QPainter &p)
 	p.drawText(QPointF(MX + MW - fm.horizontalAdvance(t), 438), t);
 	t = modeText(scope);
 	p.drawText(QPointF(MX + MW - fm.horizontalAdvance(t), 458), t);
+}
+
+// a page of SHOW STATUS (status.cpp) in place of everything but the menus, the mode and the top line
+void LcScreen::drawStatus(QPainter &p)
+{
+	const QFontMetricsF fm(font);
+	const double w = fm.horizontalAdvance('0');
+
+	p.setRenderHint(QPainter::Antialiasing, true);
+	for (const StatusItem &i : scope->statusPage()) {
+		const double x = 6 + i.col * w, y = 50 + i.row * 14.6;	// the baseline
+
+		if (i.kind == StatusItem::BAR) {
+			const QRectF r(x, y - 9, i.len * w, 9);
+
+			p.fillRect(QRectF(r.left(), r.top(), r.width() * i.frac, r.height()), ink);
+			p.setPen(cosmetic(dim, 1));
+			p.drawRect(r);
+			continue;
+		}
+		if (i.kind == StatusItem::CHANNEL) {
+			const QRectF r(x - 1, y - 11, 11, 14);
+
+			p.fillRect(r, sourceCol(i.src));
+			p.setPen(bg);
+			p.drawText(r, Qt::AlignCenter, i.text);
+			continue;
+		}
+		p.setPen(i.kind == StatusItem::HEAD ? bright : i.kind == StatusItem::DIM ? dim : i.kind == StatusItem::WARN ? warn : ink);
+		p.drawText(QPointF(i.right ? x - fm.horizontalAdvance(i.text) : x, y), i.text);
+	}
 }
 
 void LcScreen::drawTop(QPainter &p)
@@ -1148,7 +1215,9 @@ void LcScreen::drawLive(QPainter &p)
 	const unsigned frames = scope->demodOn() ? scope->demodCaptures() : u.frames;
 	QString t;
 
-	if (cursorsOn(scope))
+	if (scope->statusOn())
+		;
+	else if (cursorsOn(scope))
 		drawCursors(p);
 	else if (paramsOn(scope))
 		drawParams(p);
@@ -1160,6 +1229,23 @@ void LcScreen::drawLive(QPainter &p)
 	}
 	if (blink && u.s.trig_mode != UI_TRIG_STOP)
 		p.fillRect(QRectF(MX + MW - fm.horizontalAdvance(mode) - 14, 449, 8, 8), ink);
+	if (!scope->statusOn())
+		drawCounts(p);
+	// frames/s, render time and layer redraws/s, small, for tuning
+	p.setFont(small);
+	p.setPen(dim);
+	t = QString("%1 fps  %2 ms  %3 layer/s").arg(double(u.fps), 0, 'f', 0).arg(lastMs, 0, 'f', 1).arg(layerRate);
+	p.drawText(QPointF(MX + MW - QFontMetricsF(small).horizontalAdvance(t), H - 2), t);
+	p.setFont(font);
+}
+
+// how far the acquisitions and accumulations are, on the grid and in the labels
+void LcScreen::drawCounts(QPainter &p)
+{
+	const struct ui &u = scope->engine();
+	const QFontMetricsF fm(font);
+	QString t;
+
 	// the sweeps in each accumulating trace A-D, in its label (they change with every frame: not in the layer)
 	p.setFont(small);
 	if (scope->traceLabels) {
@@ -1222,10 +1308,6 @@ void LcScreen::drawLive(QPainter &p)
 		p.setPen(ink);
 		p.drawText(QPointF(GX + 4, GY + GH - 5), "Peak Detect");
 	}
-	// frames/s, render time and layer redraws/s, small, for tuning
-	p.setPen(dim);
-	t = QString("%1 fps  %2 ms  %3 layer/s").arg(double(u.fps), 0, 'f', 0).arg(lastMs, 0, 'f', 1).arg(layerRate);
-	p.drawText(QPointF(MX + MW - QFontMetricsF(small).horizontalAdvance(t), H - 2), t);
 	p.setFont(font);
 }
 
@@ -1276,6 +1358,8 @@ void LcScreen::keyPressEvent(QKeyEvent *e)
 		scope->key("UTILITIES");
 	else if (k == Qt::Key_C)
 		scope->key("CLEAR SWEEP");
+	else if (k == Qt::Key_I)
+		scope->key("SHOW STATUS");
 	else if (k == Qt::Key_Tab)
 		scope->key("SELECT A B C D");
 	else if (k == Qt::Key_R)

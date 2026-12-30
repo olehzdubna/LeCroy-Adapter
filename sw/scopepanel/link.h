@@ -6,7 +6,6 @@
 #include <QByteArray>
 #include <QList>
 #include <QObject>
-#include <QPair>
 #include <QTcpSocket>
 #include <QTimer>
 
@@ -36,8 +35,10 @@ public:
 	bool waiting() const { return pending; }
 	// a shell command; key: replaces a queued command with the same key ("" never does)
 	void command(const QString &line, const QString &key = QString());
+	// one that only asks and changes nothing: it does not count in commandsOut()
+	void ask(const QString &line);
 	// commands that wait or have no answer yet: a frame asked for now can be from before them
-	bool commandsOut() const { return cmdBusy || !queue.isEmpty(); }
+	bool commandsOut() const;
 
 signals:
 	void frameReceived(const QByteArray &frame);	// header + data
@@ -53,7 +54,11 @@ private:
 	QTimer connecting;			// LINK_CONNECT_MS
 	QByteArray wbuf, cbuf;
 	bool pending = false;
-	QList<QPair<QString, QString>> queue;	// key, line
+	struct Cmd {
+		QString key, line;
+		bool ask;
+	};
+	QList<Cmd> queue;
 	QString inFlight, outAcc;
-	bool cmdBusy = false;
+	bool cmdBusy = false, askBusy = false;	// a command without its answer; and it only asks
 };

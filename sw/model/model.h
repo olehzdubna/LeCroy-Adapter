@@ -258,13 +258,15 @@ typedef void (*model_log_fn)(void *arg, const char *fmt, ...);
 #define   LFE_BWL_200M		0x010000u	/* ctrl17:16: full = 00 */
 #define   LFE_BWL_25M		0x020000u
 #define   LFE_ATT50_NONE	0x006000u	/* ctrl14:13 = 11: not in 50 ohm mode */
+#define   LFE_ATT50_1		0x004000u	/* 50 ohm: /1 = 10, /10 = 01 */
+#define   LFE_ATT50_10		0x002000u
 #define   LFE_ATT1M		0x001800u	/* ctrl12:11: /1 = 10, /10 = 11, /100 = 01 */
 #define   LFE_ATT1M_1		0x001000u
 #define   LFE_ATT1M_10		0x001800u
 #define   LFE_ATT1M_100		0x000800u
 #define   LFE_DC		0x000400u	/* 0 = AC */
 #define   LFE_HZ		0x000200u	/* the 1 Mohm amplifier's path */
-#define   LFE_LZ		0x000100u	/* 50 ohm: left alone, nothing watches the overload yet */
+#define   LFE_LZ		0x000100u	/* 50 ohm: only with lc584_regs.allow_50ohm, while the overload is watched */
 #define   LFE_TRANSIENT		0x000004u	/* set for a moment while the clamp changes */
 #define   LFE_CLAMP		0x000002u	/* 1 Mohm amplifier clamped */
 #define   LFE_NORMAL(k)		(LFE_OUT(k) | LFE_ATT50_NONE | LFE_ATT1M_1 | LFE_DC | LFE_HZ)	/* 1 Mohm DC, /1, x1 */
@@ -361,9 +363,12 @@ int m93xx_mem_size_9370(struct bus *bus, int ch, uint32_t max_points, uint32_t *
 
 /*
  * ADC0858 on the main board (probe sense, CALMON, NTC): Auto A/D scan of the 8 inputs, codes 0..255 of VREF.
- * IN0..3 PRG_A..D, IN4 PRG_T, IN5 PRG_P, IN6 CALMON, IN7 NTC 47 k (25 C) over 22 k. 0 or -errno.
+ * IN0..3 PRG_A..D, IN4 PRG_T, IN5 PRG_P, IN6 CALMON, IN7 NTC 47 k (25 C) over 22 k. 0 or -errno. window: the serial
+ * devices' addresses, M93_SER_WINDOW or LC584_SER_WINDOW.
  */
-int m93xx_wdadc_scan(struct bus *bus, uint8_t val[8]);
+#define M93_SER_WINDOW		0x01400000u
+#define LC584_SER_WINDOW	0x34400000u
+int m93xx_wdadc_scan(struct bus *bus, uint32_t window, uint8_t val[8]);
 
 /* The same for the PCD8584 whose S0 is at s0, the bus in address bits 8..10 (the LC584's: LC584_IIC_EEPROM) */
 int pcd8584_init(struct bus *bus, uint32_t s0);
@@ -924,6 +929,18 @@ struct lc584_var {
 	} k[3][LC584_VAR_KNOTS];
 };
 
+/*
+ * The 50 ohm path, by front end: what differs from the 1 Mohm path at /1, on which the knots of VAR were measured. It goes
+ * round the 1 Mohm amplifier, so the offset DAC acts the other way round there (docs/12 §11.41). att[0] = 0: not measured.
+ */
+#define LC584_VDIV_MAX_50	1.0
+struct lc584_lz {
+	float att[2];		/* the factors of /1 (near 1) and /10 */
+	float kappa;		/* the effect of an offset DAC step, over the 1 Mohm path's; negative */
+	float zero[3], slope[3];	/* the offset DAC for 0 V at /1, by gain step: zero + slope x the 1 Mohm path's at that gain code */
+	float shift[2];		/* codes to add to it at /10, and when grounded */
+};
+
 /* couplings of a trigger comparator, as its control word takes them */
 enum lc584_tcpl { LTC_LFREJ = 0, LTC_AC = 1, LTC_DC = 2, LTC_HFREJ = 8 };
 
@@ -972,7 +989,7 @@ struct lc584_regs {
 	uint32_t div_n;
 	/* by front-end frame (= BNC - 1), as lc584_vert_set() left them; range 0 = not set */
 	uint8_t range[4];
-	bool ac[4];
+	uint8_t cpl[4];		/* enum m93xx_coupling */
 	float offset_div[4];
 	uint16_t gain[4], offset[4];
 	struct lc584_vcal vcal[4][LC584_RANGES];
@@ -998,6 +1015,15 @@ struct lc584_regs {
 	 * edge, hyst less on a falling one (half the comparator's hysteresis); scale 0 = not measured
 	 */
 	struct lc584_level { float scale, centre, hyst; } level[4];
+	struct lc584_lz lz[4];
+	/*
+	 * by front end, on the 1 Mohm path and on the other: codes of the offset DAC from the 0 V of the tables above to the one
+	 * lc584_zero_run() found; not kept in the calibration file
+	 */
+	float zshift[4][2];
+	bool zset[4][2];
+	bool allow_50ohm;		/* somebody calls lc584_overload_poll() */
+	uint8_t overload;		/* the inputs lc584_overload_ground() grounded, until their next lc584_vert_var() */
 	/* by front-end frame: the V/div set (lc584_vert_set, lc584_vert_var), 0 = not set */
 	float vdiv[4];
 	struct lc584_trig {		/* the hardware trigger as lc584_trig_set() left it */
@@ -1020,7 +1046,7 @@ struct lc584_regs {
 };
 
 struct lc584_acq_info {
-	uint8_t mtb_st;		/* MTB411 status just before the stop */
+	uint8_t mtb_st;		/* MTB411 status just before the stop; 0 from lc584_seq_next(), which does not read it */
 	uint16_t stop;		/* block the MAMs stopped in */
 	uint16_t rs;		/* block the readout starts in */
 	uint16_t skip;		/* samples dropped in front of the record */
@@ -1049,7 +1075,8 @@ int lc584_init(struct bus *bus, struct model_info *mi, struct lc584_regs *r, m93
 /*
  * Front-end frame k. A change of LFE_CLAMP goes in three frames with waits between them, as 9.3.0 does it; so the
  * way to the calibration position and back is lc584_fe_set(LFE_CAL(k)) and lc584_fe_set(LFE_NORMAL(k)).
- * -EINVAL for a frame number out of range or a word with LFE_LZ.
+ * -EINVAL for a frame number out of range, or a word with LFE_LZ that leaves the 1 Mohm amplifier on; -EPERM for
+ * LFE_LZ without r->allow_50ohm.
  */
 int lc584_fe_set(struct bus *bus, struct lc584_regs *r, int k, uint32_t word, m93xx_delay_fn delay, void *darg);
 /* one output of a precision DAC: dev = LC584_SER_DAC(k) or LC584_SER_DAC_E, addr 1..8. -EINVAL out of range. */
@@ -1112,14 +1139,14 @@ uint32_t lc584_rate_best(const struct lc584_regs *r, uint64_t ps, uint64_t max_p
 uint64_t lc584_period_ps(const struct lc584_regs *r);
 
 /*
- * Front end k (BNC k + 1) to a calibrated range (M93_RANGE_MIN..MAX), 1 Mohm DC or AC, the ground level
+ * Front end k (BNC k + 1) to a calibrated range (M93_RANGE_MIN..MAX), 1 Mohm DC or AC (the others: lc584_vert_var), the ground level
  * offset_div divisions from the centre, bwl = 0, LFE_BWL_200M or LFE_BWL_25M. The attenuator and the step of the
  * gain stage follow the range as in the calibration: /1 below 100 mV, /10 below 1 V, else /100; x5 at 2 mV, x2 at
  * 5 mV. The offset code is clamped to the DAC. 0, -EINVAL, -ENODATA (range not calibrated) or -EIO.
  */
-int lc584_vert_set(struct bus *bus, struct lc584_regs *r, int k, int range, bool ac, float offset_div, uint32_t bwl,
-    m93xx_delay_fn delay, void *darg);
-uint32_t lc584_fe_word(int k, int range, bool ac, uint32_t bwl);
+int lc584_vert_set(struct bus *bus, struct lc584_regs *r, int k, int range, enum m93xx_coupling cpl, float offset_div,
+    uint32_t bwl, m93xx_delay_fn delay, void *darg);
+uint32_t lc584_fe_word(int k, int range, enum m93xx_coupling cpl, uint32_t bwl);
 
 /*
  * VAR: input k (BNC k + 1) to any V/div from LC584_VDIV_MIN to LC584_VDIV_MAX, otherwise as lc584_vert_set(). A
@@ -1128,10 +1155,43 @@ uint32_t lc584_fe_word(int k, int range, bool ac, uint32_t bwl);
  * is 32 counts per division times the attenuator factor (a monotone cubic of its logarithm between the knots).
  * lc584_var_point() is that set-up alone: the range of the path (M93_RANGE_MIN.., 10 V = M93_RANGE_MAX + 1) and
  * the entry. 0, -EINVAL, -ENODATA (no VAR data, or the value outside the knots), or -EIO.
+ * CPL_DC50: up to LC584_VDIV_MAX_50, /1 below 100 mV and /10 from there on, every value from r->var and r->lz; -EPERM
+ * without r->allow_50ohm. CPL_GND: the 50 ohm path with neither the termination nor the BNC on it, which keeps 1 Mohm; the
+ * offset still moves the trace.
  */
-int lc584_var_point(const struct lc584_regs *r, int k, double vdiv, int *range, struct lc584_vcal *out);
-int lc584_vert_var(struct bus *bus, struct lc584_regs *r, int k, double vdiv, bool ac, float offset_div, uint32_t bwl,
-    m93xx_delay_fn delay, void *darg);
+int lc584_var_point(const struct lc584_regs *r, int k, double vdiv, enum m93xx_coupling cpl, int *range,
+    struct lc584_vcal *out);
+int lc584_vert_var(struct bus *bus, struct lc584_regs *r, int k, double vdiv, enum m93xx_coupling cpl, float offset_div,
+    uint32_t bwl, m93xx_delay_fn delay, void *darg);
+int lc584_lz_set(struct lc584_regs *r, int k, const struct lc584_lz *lz);	/* -EINVAL: implausible */
+/*
+ * The inputs' 0 V again, whatever is on their BNCs, for the drift since the tables were made (docs/12 §11.42): the clamp of the 1
+ * Mohm amplifier shuts the inputs off, and the offset DAC goes to where their traces are in the middle, at x5. One number for
+ * an input and the path it is on, r->zshift: the drift is the same at every gain. Then their settings again, with it. inputs: a mask;
+ * those without a V/div, VAR data or digitizer are left out, and *done has the ones measured. Not during a sequence or roll: it acquires,
+ * at 100 MS/s or faster. 0, -ENODATA (none to do), -ERANGE (one of them not found within LC584_ZSHIFT_MAX codes: it keeps what
+ * it had) or -EIO.
+ */
+#define LC584_ZSHIFT_MAX	1000
+int lc584_zero_run(struct bus *bus, struct lc584_regs *r, unsigned inputs, m93xx_delay_fn delay, void *darg, unsigned *done);
+void lc584_zero_clear(struct lc584_regs *r);		/* the tables' own zeros again, from the next lc584_vert_var() on */
+/*
+ * The 50 ohm terminations (0.5 W): a sensor on each switches its relay off when it gets too hot (strap_status_165.md §4).
+ * lc584_overload_poll(), every 30 ms as in 9.3.0: the inputs on 50 ohm whose sensor has done so, bit 0 = BNC 1; no bus
+ * access while none is on 50 ohm. lc584_overload_ground() grounds those inputs as the manual has it, keeps their V/div and
+ * offset, and notes them in r->overload. 0 or the first error; the termination is off either way.
+ */
+unsigned lc584_overload_poll(struct bus *bus, const struct lc584_regs *r);
+int lc584_overload_ground(struct bus *bus, struct lc584_regs *r, unsigned inputs, m93xx_delay_fn delay, void *darg);
+/*
+ * What a probe's ring tells: a resistor to ground against the scope's pull-up, read by the ADC0858. 9.3.0's 16 codes
+ * and their windows (docs/05 §2.11).
+ */
+enum lc584_probe {
+	LPR_NONE, LPR_X1, LPR_X10, LPR_X100, LPR_X1A, LPR_X2, LPR_X5, LPR_X20, LPR_X50, LPR_X200, LPR_X500, LPR_X1000,
+	LPR_X10A, LPR_BUS, LPR_BUSINT, LPR_SHORT, LPR_CODES
+};
+enum lc584_probe lc584_probe_code(uint8_t v);
 /*
  * The VAR data of input k: lc584_var_att() sets the attenuator factors and drops the knots, lc584_var_add() adds a
  * knot to gain step 1, 2 or 5 (code and sensitivity above the last one's). 0, -EINVAL or -ENOSPC.
@@ -1143,8 +1203,8 @@ int lc584_var_add(struct lc584_regs *r, int k, int step, unsigned code, double s
  * r->vcal and r->trim as a file image: "L584", version, size, the arrays, a 32-bit sum (as m93xx_cal_pack()).
  * Unpack also takes version 1 (the table alone, every trim invalid).
  */
-/* 1: the table; 2: and the trims; 3: VAR; 4: the interleave sets; 5: the trigger levels; 6: with their hysteresis */
-#define LC584_CAL_VERSION	6
+/* 1: the table; 2: and the trims; 3: VAR; 4: the interleave sets; 5: the trigger levels; 6: with their hysteresis; 7: 50 ohm */
+#define LC584_CAL_VERSION	7
 int lc584_cal_pack(const struct lc584_regs *r, uint8_t *buf, unsigned len);
 int lc584_cal_unpack(struct lc584_regs *r, const uint8_t *buf, unsigned len);
 /*
@@ -1333,9 +1393,9 @@ uint32_t lc584_dig_at(const struct lc584_regs *r, uint32_t s);
 int lc584_acq(struct bus *bus, struct lc584_regs *r, uint32_t n, unsigned wait_ms, m93xx_delay_fn delay, void *darg,
     struct lc584_acq_info *ai);
 /*
- * Every decim-th sample of record ch (0..3) from sample first, as signed ADC codes. In blocks of words, or with
- * stride one read per point: that leans on the buffer's read latch giving the word of the previous address for any
- * address, which the instrument has not shown yet (lc584 rec compares the two). 0, -EINVAL or -EIO.
+ * Every decim-th sample of record ch (0..3) from sample first, as signed ADC codes, one read per point: that leans on the
+ * buffer's read latch giving the word of the previous address, whatever address that was (lc584 rec compares the two ways).
+ * Without stride a decim over 1 reads all the words in between, too. 0, -EINVAL or -EIO.
  */
 int lc584_rec_read(struct bus *bus, int ch, uint32_t first, int8_t *out, size_t points, unsigned decim, bool stride);
 /* the same of input k (BNC k + 1), whose samples lie in one, two or four records. -EINVAL if it is not acquired. */

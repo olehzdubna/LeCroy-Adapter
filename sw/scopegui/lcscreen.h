@@ -52,6 +52,9 @@ private:
 	void drawMenus(QPainter &p);
 	void drawMenu(QPainter &p, const LcMenu &m, int slot);
 	void drawBottom(QPainter &p);
+	void drawMode(QPainter &p);
+	void drawStatus(QPainter &p);
+	void drawCounts(QPainter &p);
 	void drawTop(QPainter &p);
 	void drawLive(QPainter &p);
 	void drawCursors(QPainter &p);

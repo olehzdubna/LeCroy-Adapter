@@ -144,6 +144,12 @@ enum { WAVE_CPL_DC1M, WAVE_CPL_AC1M, WAVE_CPL_GND, WAVE_CPL_DC50 };
 enum { WAVE_BWL_FULL, WAVE_BWL_200M, WAVE_BWL_25M };
 /* wave_ch.flags */
 #define WAVE_CH_SET		0x01u	/* range, offset and coupling are known (set through vert) */
+#define WAVE_CH_OVERLOAD	0x02u	/* too much for the 50 ohm input: grounded, until its next vert */
+#define WAVE_CH_PROBE		0x04u	/* the probe's code is known: */
+#define WAVE_CH_PROBE_CODE(f)	((unsigned)(f) >> 4)	/* WAVE_PR_* */
+/* what the ring on the probe's connector says, as the LC584's firmware tells the resistors apart; _A: an active one */
+enum { WAVE_PR_NONE, WAVE_PR_X1, WAVE_PR_X10, WAVE_PR_X100, WAVE_PR_X1A, WAVE_PR_X2, WAVE_PR_X5, WAVE_PR_X20, WAVE_PR_X50,
+	WAVE_PR_X200, WAVE_PR_X500, WAVE_PR_X1000, WAVE_PR_X10A, WAVE_PR_BUS, WAVE_PR_BUSINT, WAVE_PR_SHORT, WAVE_PR_CODES };
 
 struct wave_ch {
 	float volts_per_div;		/* at the BNC, probe 1:1 */

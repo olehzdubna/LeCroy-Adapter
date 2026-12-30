@@ -7,10 +7,12 @@
 #include <string.h>
 
 #include <rtems.h>
+#include <rtems/bspIo.h>
 #include <rtems/counter.h>
 
 #include "adapter.h"
 #include "am335x.h"
+#include "edma.h"
 #include "gpio.h"
 
 #define GPMC			0x50000000u
@@ -140,6 +142,7 @@ int adapter_init(void)
 	amx_write(GPMC + GPMC_TIMEOUT_CONTROL, 0);
 	cs0_setup();
 	gpmc_cs_setup(5, ADAPTER_CS5, cs5);
+	adapter_dma(1);				/* without it the processor reads */
 	return 0;
 }
 
@@ -346,8 +349,44 @@ static int read_fixed(void *ctx, unsigned ns)
 	return rv;
 }
 
+/* reads by the DMA controller go through uncached memory: DMA_MAX samples at most, 5 ms */
+#define DMA_MAX			8192u
+static uint8_t *dma_buf;
+static bool dma_on;
+
+int adapter_dma(int on)
+{
+	if (on > 0 && dma_buf == NULL)
+		dma_buf = rtems_cache_coherent_allocate(DMA_MAX, 64, 0);
+	if (on >= 0)
+		dma_on = on > 0 && dma_buf != NULL && edma_init() == 0;
+	return dma_on;
+}
+
+static int rd_high(void *ctx, uint32_t off, uint32_t stride, uint8_t *buf, size_t n)
+{
+	size_t i, k;
+	int rv;
+
+	(void)ctx;
+	if (!dma_on || stride > 32767)
+		return -ENODEV;
+	for (i = 0; i < n; i += k) {
+		k = n - i < DMA_MAX ? n - i : DMA_MAX;
+		/* the even byte: AD7..0 of the GPMC are BD15..8 */
+		rv = edma_read(ADAPTER_CS0 + off + stride * i, dma_buf, 1, (int)stride, k);
+		if (rv != 0) {
+			dma_on = false;
+			printk("adapter: reads by DMA failed (%d), by the processor from here on\n", rv);
+			return rv == -ENODEV && i > 0 ? -EIO : rv;
+		}
+		memcpy(buf + i, dma_buf, k);
+	}
+	return 0;
+}
+
 static const struct bus_port port = {
-	page_write, ctrl_write, status_read, rd8, rd16, wr8, wr16, busen, now_ns, read_fixed, rd16_words, NULL,
+	page_write, ctrl_write, status_read, rd8, rd16, wr8, wr16, busen, now_ns, read_fixed, rd16_words, rd_high, NULL,
 };
 
 const struct bus_port *adapter_bus_port(void)

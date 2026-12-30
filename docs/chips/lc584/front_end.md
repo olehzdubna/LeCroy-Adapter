@@ -169,7 +169,7 @@ Words used (out0 on frames 0 and 2, out2 on frames 1 and 3, as the 4-channel rou
   - A record of 100,000 samples shows a low time of 500.73 µs and a high time of 49.92 % of the record.
   - The 200 MHz and 25 MHz limits show no difference here: the edges of this source take several µs. Not a test
     of the limit.
-- **Not tried:** ctrl8 (50 Ω). It needs the overload watch first. ctrl0 and ctrl15 were not tried either.
+- **Not tried:** ctrl0 and ctrl15. ctrl8 (50 Ω) with the overload watch: docs/12 §11.41.
 - **Signal on the channel 2 BNC:** the CAL BNC through a cable, a 1 kHz square wave from 0 V up (calosc_beep.md
   §5).
   - **The channel 2 BNC is on frame 1, and the normal word 0x407600 connects it.** The signal is in record
@@ -331,7 +331,8 @@ Words used (out0 on frames 0 and 2, out2 on frames 1 and 3, as the 4-channel rou
 - **Noise:** about 1 count rms in every record, at ÷1 and at ÷10, with or without a signal. A 32 kHz ripple of
   about 2 mV peak to peak shows at ÷1 on the channel that has the CAL cable. It is ground noise that follows
   the cable (docs/12 §11.7, §11.8).
-- Our software: `lc584_fe_set()` in `sw/model/lc584.c` runs the relay order and refuses ctrl8; `LFE_NORMAL(k)`,
+- Our software: `lc584_fe_set()` in `sw/model/lc584.c` runs the relay order; ctrl8 only with ctrl1 on, ctrl9 off, and while the
+  overload watch runs; `LFE_NORMAL(k)`,
   `LFE_CAL(k)` in `sw/model/model.h`; shell `lc584 fe`.
 
 ## 4. 40-bit frame (9615-3) [read: `9648c`, `96604`; schematic sheets 20–22; docs/05 §2.2]

@@ -80,6 +80,7 @@ static float clampf(float v, float lo, float hi)
 
 static void push_vert(struct ui *u, int ch)
 {
+	u->overload &= (uint8_t)~(1u << ch);
 	if (u->host.vert != NULL)
 		u->host.vert(u->host.ctx, ch, &u->s.ch[ch]);
 }
@@ -217,9 +218,127 @@ void ui_init(struct ui *u, const struct ui_host *host)
 	u->s.seq_auto_s = 1;
 }
 
-double ui_vdiv(const struct ui_channel *c)
+const float ui_attens[UI_ATTENS] = { 1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000 };
+
+double ui_vdiv_bnc(const struct ui_channel *c)
 {
 	return c->var_vdiv > 0 ? c->var_vdiv : ui_ranges[c->range];
+}
+
+double ui_atten(const struct ui_channel *c)
+{
+	return c->probe > 0 ? c->probe : c->atten > 0 ? c->atten : 1;
+}
+
+double ui_vdiv(const struct ui_channel *c)
+{
+	return ui_vdiv_bnc(c) * ui_atten(c);
+}
+
+static int range_max(const struct ui *u, const struct ui_channel *c)
+{
+	return c->coupling == WAVE_CPL_DC50 && u->range_max > UI_RANGE_50 ? UI_RANGE_50 : u->range_max;
+}
+
+static void vert_changed(struct ui *u, int ch)
+{
+	push_vert(u, ch);
+	if (ch == u->s.trig_src)
+		push_trigger(u);
+}
+
+void ui_coupling_set(struct ui *u, int ch, int coupling)
+{
+	struct ui_channel *c = &u->s.ch[ch];
+
+	c->coupling = coupling;
+	if (ui_vdiv_bnc(c) > (double)ui_ranges[range_max(u, c)] * 1.0001) {
+		c->range = range_max(u, c);
+		c->var_vdiv = 0;
+	}
+	vert_changed(u, ch);
+}
+
+void ui_atten_step(struct ui *u, int ch, int n)
+{
+	struct ui_channel *c = &u->s.ch[ch];
+	const double now = c->atten > 0 ? c->atten : 1;
+	int i;
+
+	if (c->probe > 0)
+		return;
+	for (i = 0; i < UI_ATTENS - 1 && ui_attens[i] < now * 0.999; i++)
+		;
+	c->atten = ui_attens[clampi(i + n, 0, UI_ATTENS - 1)];
+}
+
+/* V/div v at the BNC: its range, or VAR for one that is none */
+static void vdiv_set(const struct ui *u, struct ui_channel *c, float v)
+{
+	const int last = range_max(u, c);
+	int i;
+
+	v = clampf(v, ui_ranges[0], ui_ranges[last]);
+	for (i = 0; i < last && ui_ranges[i + 1] <= v * 1.001f; i++)
+		;
+	c->range = i;
+	c->var_vdiv = u->var_ok && fabsf(v / ui_ranges[i] - 1) > 0.002f ? v : 0;
+}
+
+static bool same_vert(const struct ui_channel *a, const struct ui_channel *b)
+{
+	return a->range == b->range && a->var_vdiv == b->var_vdiv && a->coupling == b->coupling && a->offset_div == b->offset_div;
+}
+
+int ui_preset(const struct ui *u, int ch)
+{
+	return u->preset[ch] != UI_PRESET_NORMAL && same_vert(&u->s.ch[ch], &u->set[ch]) ? u->preset[ch] : UI_PRESET_NORMAL;
+}
+
+void ui_preset_next(struct ui *u, int ch)
+{
+	static const struct { float vdiv, offset; } sets[UI_PRESETS] = { { 0, 0 }, { 0.2f, 1.25f }, { 1.0f, -3.0f } };
+	struct ui_channel *c = &u->s.ch[ch];
+	const int now = ui_preset(u, ch), next = (now + 1) % UI_PRESETS;
+
+	if (now == UI_PRESET_NORMAL)
+		u->manual[ch] = *c;
+	if (next == UI_PRESET_NORMAL) {
+		c->range = u->manual[ch].range;
+		c->var_vdiv = u->manual[ch].var_vdiv;
+		c->coupling = u->manual[ch].coupling;
+		c->offset_div = u->manual[ch].offset_div;
+	} else {
+		c->coupling = WAVE_CPL_DC1M;
+		vdiv_set(u, c, sets[next].vdiv / (float)ui_atten(c));
+		c->offset_div = clampf(sets[next].offset / (float)ui_vdiv(c), -OFFSET_MAX, OFFSET_MAX);
+	}
+	u->preset[ch] = (uint8_t)next;
+	u->set[ch] = *c;
+	vert_changed(u, ch);
+}
+
+unsigned ui_front_end(struct ui *u, const struct wave_hdr *h, bool current)
+{
+	/* by WAVE_PR_*; the ProBus ones say it over their bus */
+	static const float attens[WAVE_PR_CODES] = { 0, 1, 10, 100, 1, 2, 5, 20, 50, 200, 500, 1000, 10, 0, 0, 0 };
+	unsigned grounded = 0;
+	int ch;
+
+	for (ch = 0; ch < UI_CHANNELS; ch++) {
+		struct ui_channel *c = &u->s.ch[ch];
+		const struct wave_ch *w = &h->ch[ch];
+
+		if (!(w->counts_per_div > 0))		/* an answer without the channels' part */
+			continue;
+		c->probe = w->flags & WAVE_CH_PROBE ? attens[WAVE_CH_PROBE_CODE(w->flags)] : 0;
+		if (current && (w->flags & WAVE_CH_OVERLOAD) && c->coupling == WAVE_CPL_DC50) {
+			c->coupling = WAVE_CPL_GND;
+			grounded |= 1u << ch;
+		}
+	}
+	u->overload |= (uint8_t)grounded;
+	return grounded;
 }
 
 #define VAR_DECADES	5	/* 1 mV .. 99 V */
@@ -887,7 +1006,7 @@ void ui_key(struct ui *u, const char *name)
 		if (!u->var_ok) {
 			ui_notice(u, "VAR: not on this model");
 		} else if (c->var_vdiv > 0) {
-			for (ch = 0; ch < u->range_max; ch++)
+			for (ch = 0; ch < range_max(u, c); ch++)
 				if (c->var_vdiv < sqrtf(ui_ranges[ch] * ui_ranges[ch + 1]))
 					break;
 			c->range = ch;
@@ -936,7 +1055,7 @@ void ui_knob(struct ui *u, const char *name, int delta)
 
 	if (strcmp(name, "VOLTS/DIV") == 0 && c->var_vdiv > 0) {
 		/* VAR: about 2 % a click, 2 mV to the least sensitive range; the range follows (the setting at or below) */
-		const float lo = ui_ranges[0], hi = ui_ranges[u->range_max];
+		const float lo = ui_ranges[0], hi = ui_ranges[range_max(u, c)];
 		float w = ui_var_step(c->var_vdiv, -delta);
 
 		w = w < lo ? lo : w > hi ? hi : w;
@@ -949,7 +1068,7 @@ void ui_knob(struct ui *u, const char *name, int delta)
 				push_trigger(u);
 		}
 	} else if (strcmp(name, "VOLTS/DIV") == 0) {
-		v = clampi(c->range - delta, 0, u->range_max);	/* clockwise: more sensitive */
+		v = clampi(c->range - delta, 0, range_max(u, c));	/* clockwise: more sensitive */
 		if (v != c->range) {
 			c->range = v;
 			push_vert(u, u->active_ch);
