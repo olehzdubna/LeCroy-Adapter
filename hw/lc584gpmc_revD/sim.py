@@ -245,7 +245,7 @@ def run(ns):
 def gpmc(cs, rw, word_addr, data=None, be=(0, 0), rs=0, max_ns=20000):
     """One asynchronous AD-mux access as configured in docs/12 §4 (times in ns from cycle start).
     CS on 0, ADV 0..20, AD = address 0..50, OE/WE on at 60, WAIT sampled from 160 every 10 ns,
-    end = WAIT seen low + 20: OE/WE off; CS off at end (read) / end + 70 (write); 150 ns between cycles."""
+    end = WAIT seen low + 20: OE/WE off; CS off at end (read) / end + 70 (write); 100 ns between cycles."""
     csn = 'G_CS0_N' if cs == 0 else 'G_CS5_N'
     ext[find('G_RS')] = rs
     ext[find('G_BE0_N')], ext[find('G_BE1_N')] = be
@@ -267,7 +267,7 @@ def gpmc(cs, rw, word_addr, data=None, be=(0, 0), rs=0, max_ns=20000):
     if rw == 'w': run(70)                                # CS0 (and BR_W, data) held past _BAS/_BDS negation
     ext[find(csn)] = 1; set_ad(None)
     ext[find('G_BE0_N')], ext[find('G_BE1_N')] = 1, 1
-    run(150)                                             # cycle-to-cycle delay: slave releases BD
+    run(100)                                             # cycle-to-cycle delay: slave releases BD (150 until 2026-12-29)
     return rd, t - t0
 
 def first(sig, value, after):

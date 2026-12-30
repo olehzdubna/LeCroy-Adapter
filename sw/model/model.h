@@ -866,6 +866,24 @@ void lc584_window(struct bus *bus, enum lc584_window w);
 int lc584_buf_read(struct bus *bus, int ch, uint32_t first, uint16_t *buf, size_t n);
 
 /*
+ * The registers and the buffer memory written and read back, to see whether the bus works at a clock (docs/12 §11.38):
+ * Format of the MNX427s, the MTC428's test register, the block registers of the MAMs that answer, and LC584_BT_BLOCKS
+ * blocks of LC584_BT_WORDS words all over each channel, all written before the first one is read. seed makes the next run
+ * write something else. Adds to *t. Not while an acquisition or a transfer runs; the buffers' contents are lost.
+ */
+#define LC584_BT_BLOCKS		16u
+#define LC584_BT_WORDS		256u
+struct lc584_bustest {
+	uint32_t regs, words;		/* compared */
+	uint32_t regs_bad, words_bad;
+	uint32_t berr;			/* accesses, or blocks, that ended with BERR */
+	uint32_t bad_at;		/* the address of the first wrong one, 0 = none */
+	uint16_t bad_want, bad_got;
+	uint64_t read_ns;		/* all the words' reads took */
+};
+void lc584_bus_test(struct bus *bus, uint32_t seed, struct lc584_bustest *t);
+
+/*
  * LC584 acquisition (docs/04 §6): the 9.3.0 sequence for 4 channels with a forced stop, as first run on the
  * instrument on 2026-12-13. There is no hardware trigger yet; lc584_edge() finds one in the record.
  */

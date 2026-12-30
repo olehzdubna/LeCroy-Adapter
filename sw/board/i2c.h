@@ -1,7 +1,7 @@
 /*
  * Polled master for the AM335x I2C controllers:
  *   I2C0  BBB: TDA19988 HDMI framer (0x70, CEC 0x34), TPS65217 PMIC (0x24), board EEPROM (0x50)
- *   I2C2  adapter (P9_19/20): DS3231 RTC (0x68), 24LC256 cape EEPROM (0x54)
+ *   I2C2  adapter (P9_19/20): DS3231 RTC (0x68), 24LC256 cape EEPROM (0x54), a clock generator (0x60, clkgen.h)
  * The BSP's DT-registered /dev/i2c-N buses are not used because the beagle BSP derives their numbers from
  * /aliases by node name, and every AM335x I2C node is "i2c@0".
  */

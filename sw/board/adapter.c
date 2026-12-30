@@ -4,8 +4,10 @@
  * [verify on hardware with the logic analyser]
  */
 #include <errno.h>
+#include <string.h>
 
 #include <rtems.h>
+#include <rtems/counter.h>
 
 #include "adapter.h"
 #include "am335x.h"
@@ -87,8 +89,18 @@ static const uint32_t cs0_wait[6] = {
 	(18u << 24) | (6u << 16) | (18u << 8) | 6u,	/* WEOFF WEON OEOFF OEON */
 	(16u << 16) | (25u << 8) | 18u,			/* RDACCESS WRCYCLE RDCYCLE */
 	/* WRACCESS = RDACCESS: WAIT sampled from 160 ns for writes too, as sim.py assumes */
-	(16u << 24) | (5u << 16) | (15u << 8) | C6_C2C_SAMECS | C6_C2C_DIFFCS,
+	(16u << 24) | (5u << 16) | C6_C2C_SAMECS | C6_C2C_DIFFCS,	/* | cs0_gap << 8 */
 };
+static unsigned cs0_gap = 10;		/* GPMC_FCLK between two cycles, CYCLE2CYCLEDELAY (docs/12 §11.39) */
+
+static void cs0_setup(void)
+{
+	uint32_t cfg[6];
+
+	memcpy(cfg, cs0_wait, sizeof(cfg));
+	cfg[5] |= cs0_gap << 8;
+	gpmc_cs_setup(0, ADAPTER_CS0, cfg);
+}
 
 int adapter_init(void)
 {
@@ -126,7 +138,7 @@ int adapter_init(void)
 	 * pull-down keeps a BBB without the adapter from stalling. (docs/12 §3.1 note)
 	 */
 	amx_write(GPMC + GPMC_TIMEOUT_CONTROL, 0);
-	gpmc_cs_setup(0, ADAPTER_CS0, cs0_wait);
+	cs0_setup();
 	gpmc_cs_setup(5, ADAPTER_CS5, cs5);
 	return 0;
 }
@@ -137,7 +149,7 @@ int adapter_read_fixed(unsigned ns)
 	uint32_t cfg[6];
 
 	if (ns == 0) {
-		gpmc_cs_setup(0, ADAPTER_CS0, cs0_wait);
+		cs0_setup();
 		return 0;
 	}
 	if (n < 8 || n > 30)
@@ -153,9 +165,69 @@ int adapter_read_fixed(unsigned ns)
 	return (int)(n * 20);
 }
 
+int adapter_gap(unsigned ns)
+{
+	const unsigned n = (ns + 9) / 10;
+
+	if (ns != 0) {
+		if (n < 7 || n > 15)
+			return -EINVAL;
+		cs0_gap = n;
+		(void)*(volatile uint16_t *)ADAPTER_CS5;	/* the GPMC's posted writes are done */
+		cs0_setup();
+	}
+	return (int)(cs0_gap * 10);
+}
+
 void adapter_gpmc_timeout(bool on)
 {
 	amx_write(GPMC + GPMC_TIMEOUT_CONTROL, on ? (511u << 4) | 1u : 0);
+}
+
+#define PIN_CS0_N		GPIO_PIN(1, 29)	/* P8_26 */
+#define PIN_WE_N		GPIO_PIN(2, 4)	/* P8_10 */
+#define PIN_WAIT0		GPIO_PIN(0, 30)	/* P9_11 */
+#define SILENT_MAX_NS		20000u		/* rev C ends a cycle after 8 us */
+
+/* WAIT0, CS0 and WE to the GPIOs or back to the GPMC */
+static void silent_pads(bool gpio)
+{
+	amx_write(AMX_CTRL + 0x870, gpio ? 0x27 : 0x20);
+	amx_write(AMX_CTRL + 0x87c, PAD_OUT(gpio ? 7 : 0));
+	amx_write(AMX_CTRL + 0x898, PAD_OUT(gpio ? 7 : 0));
+	amx_read(AMX_CTRL + 0x898);				/* they are there now */
+}
+
+int adapter_silent_cycle(void)
+{
+	rtems_interrupt_level level;
+	uint64_t t0, ns = 0;
+	bool rose, busy;
+
+	(void)*(volatile uint16_t *)ADAPTER_CS5;		/* the GPMC's posted writes are done */
+	gpio_output(PIN_CS0_N, true);
+	gpio_output(PIN_WE_N, true);
+	gpio_input(PIN_WAIT0);
+	silent_pads(true);
+
+	rtems_interrupt_disable(level);
+	gpio_set(PIN_CS0_N, false);
+	gpio_set(PIN_WE_N, false);
+	gpio_get(PIN_WE_N);
+	t0 = rtems_clock_get_uptime_nanoseconds();	/* not rtems_counter_read(): this BSP's only counts its calls */
+	rose = busy = gpio_get(PIN_WAIT0);
+	while (busy && ns < SILENT_MAX_NS) {
+		busy = gpio_get(PIN_WAIT0);
+		ns = rtems_clock_get_uptime_nanoseconds() - t0;
+	}
+	gpio_set(PIN_WE_N, true);
+	gpio_set(PIN_CS0_N, true);
+	gpio_get(PIN_CS0_N);
+	rtems_interrupt_enable(level);
+
+	rtems_counter_delay_nanoseconds(500);
+	silent_pads(false);
+	return !rose ? -ENODEV : busy ? -ETIMEDOUT : (int)ns;
 }
 
 uint32_t adapter_gpmc_error(uint32_t *addr)
@@ -209,6 +281,35 @@ static uint16_t rd16(void *ctx, uint32_t off)
 	return __builtin_bswap16(CS0_16(off));
 }
 
+/* two words a register, each swapped as in rd16(); an LDM of Device memory is that many cycles in the order of the addresses */
+#define LDM_CASE(k, list, swap)							\
+	case k:									\
+		__asm__ volatile ("ldmia %0, {" list "}\n" swap "stmia %1, {" list "}" \
+		    : : "r" (from), "r" (w)					\
+		    : "r3", "r4", "r5", "r6", "r8", "r9", "r10", "r12", "memory"); \
+		break
+#define SWAP(r)		"rev16 " r ", " r "\n"
+
+static void rd16_words(void *ctx, uint32_t off, uint16_t *buf, unsigned words)
+{
+	const volatile uint32_t *from = (const volatile uint32_t *)(ADAPTER_CS0 + off);
+	uint32_t w[8];
+
+	(void)ctx;
+	switch (words) {
+	LDM_CASE(2, "r3", SWAP("r3"));
+	LDM_CASE(4, "r3, r4", SWAP("r3") SWAP("r4"));
+	LDM_CASE(8, "r3, r4, r5, r6", SWAP("r3") SWAP("r4") SWAP("r5") SWAP("r6"));
+	LDM_CASE(16, "r3, r4, r5, r6, r8, r9, r10, r12", SWAP("r3") SWAP("r4") SWAP("r5") SWAP("r6") SWAP("r8") SWAP("r9")
+	    SWAP("r10") SWAP("r12"));
+	default:
+		return;
+	}
+	memcpy(buf, w, 2 * words);
+}
+#undef LDM_CASE
+#undef SWAP
+
 static void wr8(void *ctx, uint32_t off, uint8_t val)
 {
 	(void)ctx;
@@ -246,7 +347,7 @@ static int read_fixed(void *ctx, unsigned ns)
 }
 
 static const struct bus_port port = {
-	page_write, ctrl_write, status_read, rd8, rd16, wr8, wr16, busen, now_ns, read_fixed, NULL,
+	page_write, ctrl_write, status_read, rd8, rd16, wr8, wr16, busen, now_ns, read_fixed, rd16_words, NULL,
 };
 
 const struct bus_port *adapter_bus_port(void)

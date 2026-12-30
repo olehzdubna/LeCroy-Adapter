@@ -754,6 +754,8 @@ static bool lc584_access(struct mock9304 *m, uint32_t a, int width, bool write, 
 		} else {
 			*data = m->latch;
 			m->latch = *w;
+			if (m->lc_flip != 0 && --m->lc_flip == 0)
+				*data ^= 0x1000;
 		}
 		return true;
 	}
@@ -1147,6 +1149,18 @@ static uint16_t rd16(void *ctx, uint32_t off)
 	return d;
 }
 
+static void rd16_words(void *ctx, uint32_t off, uint16_t *buf, unsigned words)
+{
+	struct mock9304 *m = ctx;
+	unsigned i;
+
+	if (words < 2 || words > 16 || (words & (words - 1)) != 0 || off % (2 * words) != 0 || off + 2 * words > BUS_WINDOW)
+		m->violations++;
+	for (i = 0; i < words; i++)
+		buf[i] = rd16(ctx, off + 2 * i);
+	m->multi += words;
+}
+
 static void wr8(void *ctx, uint32_t off, uint8_t val)
 {
 	uint16_t d = val;
@@ -1178,7 +1192,7 @@ static int read_fixed(void *ctx, unsigned ns)
 }
 
 const struct bus_port mock9304_port_template = {
-	page_write, ctrl_write, status_read, rd8, rd16, wr8, wr16, busen, now_ns, read_fixed, NULL,
+	page_write, ctrl_write, status_read, rd8, rd16, wr8, wr16, busen, now_ns, read_fixed, rd16_words, NULL,
 };
 
 void mock9304_port(struct mock9304 *m, struct bus_port *port)

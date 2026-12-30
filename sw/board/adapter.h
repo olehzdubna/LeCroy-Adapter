@@ -33,15 +33,31 @@ const struct bus_port *adapter_bus_port(void);
 
 /*
  * GPMC time-out backstop (511 GPMC_FCLK = 5.11 us). Off by default: only enable it with the U12 Q6 bodge
- * (4 us adapter timeout, docs/12 §3.1), else every silent probe aborts the CPU.
+ * (4 us adapter timeout, docs/12 §3.1; rev D has it), else every silent probe aborts the CPU. It did not end a cycle
+ * that BCK's absence kept open (docs/12 §11.38).
  */
 void adapter_gpmc_timeout(bool on);
+
+/*
+ * One write cycle at the page set, by hand: CS0 and WE as GPIOs, BUSY watched as an input. Without BCK no cycle ends, and
+ * an access through the GPMC would stall the CPU for good; this one cannot. The page has to be silent (0: the CPU card's own
+ * memory); the adapter then ends the cycle after 64 BCK (rev C: 128) and latches BERR. After bus_init().
+ * The time BUSY was up in ns, by reads of the pin some 0.2 us apart; -ENODEV if it did not go up, -ETIMEDOUT if it stayed up.
+ */
+int adapter_silent_cycle(void);
 
 /*
  * Diagnostic: CS0 reads without WAIT, data sampled a fixed ns (160..600, 20 ns steps) after the start of the
  * cycle, whatever _DSACK does; 0 restores the normal timing. Writes keep WAIT. Returns the time used or -EINVAL.
  */
 int adapter_read_fixed(unsigned ns);
+
+/*
+ * The pause between two bus cycles, 70..150 ns in steps of 10 (100 at the start); 0 only asks. The adapter drives BD again as soon as the next
+ * cycle starts, so the board must have let go of it by then: a shorter pause shows no wrong data, the two only work against
+ * each other (docs/12 §3.1). Ends adapter_read_fixed(). Returns the pause used or -EINVAL.
+ */
+int adapter_gap(unsigned ns);
 
 /* GPMC error status after a bus timeout backstop (GPMC_ERR_TYPE), 0 = none; clears it. */
 uint32_t adapter_gpmc_error(uint32_t *addr);

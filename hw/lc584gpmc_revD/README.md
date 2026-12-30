@@ -23,6 +23,10 @@ rev D's. `lc584gpmc.kicad_pcb` and the PCB plots here are rev D1; `gen_pcb.py` a
 - Below the BBB's lower edge, the bottom side is too close to the shield, so the parts between the BBB and J1 are
   on the top side. The status LEDs D2/D3 are on top too.
 
+**Optional, a faster bus clock** (2026-12-29, LC584): a Si5351A breakout (Adafruit 2045) on I2C2 in place of the 16 MHz oscillator X1, with two
+pins of U18 lifted. It gives BCK 16 MHz and HBCKC 32 MHz. The firmware finds it by itself; without it X1's 16 MHz stay. Wiring, commands
+and the measured limits are in `docs/12` §11.38. Scan the delay on your own board (`clock scan`): it depends on the wiring.
+
 **Status (2026-12-17):**
 - **Schematic:** the netlist matches `circuit.py` (200 nets), ERC gives 1 known warning, and the logic simulation
   passes at 0.3×, 1× and 1.75× delays.

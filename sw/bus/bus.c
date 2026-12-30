@@ -188,6 +188,33 @@ int bus_read16_block(struct bus *bus, uint32_t addr, uint16_t *buf, size_t n)
 	return bus_read16_stride(bus, addr, 2, buf, n);
 }
 
+int bus_read16_burst(struct bus *bus, uint32_t addr, uint16_t *buf, size_t n)
+{
+	uint32_t a;
+	unsigned w;
+	size_t i;
+	bool berr;
+
+	if (bus->port->rd16_words == NULL)
+		return bus_read16_block(bus, addr, buf, n);
+	if (addr & 1)
+		return -EINVAL;
+	word_lane(bus);
+	for (i = 0; i < n; i += w) {
+		a = addr + 2 * (uint32_t)i;
+		for (w = 16; w > 1 && (a % (2 * w) != 0 || w > n - i); w /= 2)
+			;
+		select_page(bus, a);
+		if (w > 1)
+			bus->port->rd16_words(bus->port->ctx, OFF_OF(a), buf + i, w);
+		else
+			buf[i] = bus->port->rd16(bus->port->ctx, OFF_OF(a));
+	}
+	berr = berr_check(bus);
+	trace(bus, BUS_RD16, addr, (uint32_t)n, berr, 0, 0);
+	return berr ? -EIO : 0;
+}
+
 int bus_read16_stride(struct bus *bus, uint32_t addr, uint32_t stride, uint16_t *buf, size_t n)
 {
 	uint32_t a = addr;

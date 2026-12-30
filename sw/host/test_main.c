@@ -10,6 +10,7 @@
 #include <string.h>
 
 #include "bus.h"
+#include "clkgen.h"
 #include "fp.h"
 #include "fp_map.h"
 #include "mock9304.h"
@@ -107,7 +108,7 @@ static void test_block_and_trace(void)
 	struct bus_port port;
 	struct bus_trace_entry e;
 	uint16_t out[300], in[300];
-	unsigned i;
+	unsigned i, k, n, bad;
 
 	setup(&m, &port);
 	bus_trace_enable(&bus, true);
@@ -120,6 +121,22 @@ static void test_block_and_trace(void)
 		CHECK((in[i] & 0xff00) == out[i]);
 	CHECK(bus_trace_count(&bus) == 2);
 	CHECK(bus_trace_get(&bus, 1, &e) == 1 && e.op == BUS_RD16 && e.addr == 0x0201ff00 && e.data == 300);
+	CHECK(m.multi == 0);
+	/* the same several words at a time, from every start in 32 bytes, short and across the page */
+	for (k = 0; k < 16; k++)
+		for (n = 1; n <= 300 - k; n += n < 40 ? 1 : 37) {
+			memset(in, 0xee, sizeof(in));
+			CHECK(bus_read16_burst(&bus, 0x0201ff00 + 2 * k, in, n) == 0);
+			for (i = 0, bad = 0; i < n; i++)
+				bad += (in[i] & 0xff00) != out[k + i];
+			CHECK(bad == 0 && (n == 300 || in[n] == 0xeeee));
+		}
+	m.multi = 0;
+	CHECK(bus_read16_burst(&bus, 0x0201ff02, in, 299) == 0 && m.multi == 298);	/* 1, 2, 4, 8, 17 times 16, 8, 4: one alone */
+	CHECK(bus_read16_burst(&bus, 0x0201ff01, in, 2) == -EINVAL);
+	port.rd16_words = NULL;
+	m.multi = 0;
+	CHECK(bus_read16_burst(&bus, 0x0201ff00, in, 300) == 0 && m.multi == 0 && (in[299] & 0xff00) == out[299]);
 	CHECK(m.violations == 0);
 	mock9304_free(&m);
 }
@@ -258,6 +275,147 @@ static void test_lc584_buffer(void)
 	mock9304_free(&m);
 }
 
+/* a Si5351A: registers with auto-increment, and what must not happen to its outputs */
+struct si5351 {
+	uint8_t reg[256];
+	bool absent, no_lock;
+	int stuck;			/* a register that does not take a write, -1 = none */
+	unsigned lag;			/* status reads until the PLL has locked after its reset */
+	bool reset;			/* since the outputs went off */
+	unsigned violations;
+	unsigned us;
+};
+
+static int si_xfer(void *ctx, const uint8_t *w, size_t wlen, uint8_t *r, size_t rlen)
+{
+	struct si5351 *s = ctx;
+	uint8_t at = w[0];
+	size_t i;
+
+	if (s->absent)
+		return -EIO;
+	for (i = 1; i < wlen; i++, at++) {
+		const bool off = s->reg[3] == 0xff;
+
+		if (at == 3 && w[i] != 0xff && (s->lag != 0 || s->no_lock || !s->reset))
+			s->violations++;		/* on without a lock */
+		if (((at >= 15 && at <= 92) || (at >= 149 && at <= 170) || at == 177) && !off)
+			s->violations++;		/* changed under running outputs */
+		if (at == 3 && w[i] == 0xff)
+			s->reset = false;
+		if (at == 177) {
+			s->reset = true;
+			s->lag = 2;
+			continue;			/* clears itself */
+		}
+		if (at != s->stuck)
+			s->reg[at] = w[i];
+	}
+	for (i = 0; i < rlen; i++, at++) {
+		r[i] = s->reg[at];
+		if (at == 0) {
+			r[i] = s->lag != 0 || s->no_lock ? 0x21 : 0x01;
+			if (s->lag != 0)
+				s->lag--;
+		}
+	}
+	return 0;
+}
+
+static void si_delay(void *ctx, unsigned us)
+{
+	((struct si5351 *)ctx)->us += us;
+}
+
+/* a divider as AN619 has it: (P1 + 512 + P2 / P3) / 128 */
+static double si_div(const uint8_t *p)
+{
+	const uint32_t p1 = (p[2] & 3u) << 16 | p[3] << 8 | p[4];
+	const uint32_t p2 = (p[5] & 0xfu) << 16 | p[6] << 8 | p[7], p3 = (p[5] >> 4) << 16 | p[0] << 8 | p[1];
+
+	return (p1 + 512 + (double)p2 / p3) / 128;
+}
+
+static void test_clkgen(void)
+{
+	static const double bck[] = { 16, 20, 16, 800 / 48.0, 800 / 44.0, 800 / 42.0, 20 };
+	struct si5351 s = { .stuck = -1 };
+	const struct clkgen_io io = { si_xfer, si_delay, &s };
+	const struct clkgen_rate *r;
+	unsigned i, d, bad;
+	bool good[100];
+	unsigned mid;
+
+	CHECK(clkgen_probe(&io) == 0);
+	s.absent = true;
+	CHECK(clkgen_probe(&io) == -ENODEV && clkgen_set(&io, clkgen_rate(0), 0) == -EIO && !clkgen_is(&io, clkgen_rate(0), 0));
+	s.absent = false;
+	CHECK(clkgen_rate_find(32) != NULL && clkgen_rate_find(24) == NULL && clkgen_rate_find(0) == NULL);
+
+	for (i = 0; (r = clkgen_rate(i)) != NULL; i++) {
+		CHECK(clkgen_rate_find(r->mhz) == r);
+		for (bad = 0, d = 0; d < clkgen_steps(r); d++) {
+			double vco, fb, fh, th, clk2_fall, delay;
+
+			if (clkgen_set(&io, r, d) != 0 || !clkgen_is(&io, r, d) || clkgen_is(&io, r, (d + 1) % clkgen_steps(r))) {
+				bad++;
+				continue;
+			}
+			vco = 25 * si_div(s.reg + 26);
+			fb = vco / si_div(s.reg + 50);
+			fh = vco / si_div(s.reg + 58);
+			th = 1000 / fh;
+			/* CLK2's falling edge after CLK1's rising one, then the gates: two for BCK, one for HBCKC */
+			clk2_fall = s.reg[167] * 1000 / (4 * vco) + (s.reg[18] & 0x10 ? 0 : th / 2);
+			delay = fmod(clk2_fall + 5 - 10 - d * CLKGEN_STEP_NS + 2 * th, th);
+			if (fabs(vco - 800) > 1e-9 || fabs(fb - bck[i]) > 1e-9 || floor(fh) != r->mhz ||
+			    (delay > 1e-6 && delay < th - 1e-6) || s.reg[166] != 0 || s.reg[167] > 127 ||
+			    !(s.reg[16] & 0x80) || (s.reg[17] & 0xec) != 0x0c || (s.reg[18] & 0xec) != 0x0c || !(s.reg[19] & 0x80) ||
+			    s.reg[3] != 0xf9 || s.reg[15] != 0 || (s.reg[149] & 0x80) || s.reg[183] != 0xd2)
+				bad++;
+		}
+		CHECK(bad == 0);
+		CHECK(clkgen_set(&io, r, clkgen_steps(r)) == -EINVAL && r->delay < clkgen_steps(r));
+		CHECK(r->bck_div == r->hbckc_div || r->bck_div == 2 * r->hbckc_div);
+		/* 64 BCK and what comes with them before the GPMC's own time-out, and the PCD8584's 12 MHz */
+		CHECK(bck[i] >= 16 && bck[i] / 2 <= 12);
+	}
+	CHECK(i == 7);
+	CHECK(s.violations == 0);
+	/* the start without a saved setting: 32 and 16 MHz, 3.1 ns, the middle of what is good on the scope (docs/12 §11.38) */
+	r = clkgen_rate_find(CLKGEN_DEF_MHZ);
+	CHECK(r != NULL && r->hbckc_div == 25 && r->bck_div == 50 && r->delay == 10);
+	CHECK(clkgen_rate_find(16)->delay * CLKGEN_STEP_NS == 51.25 && clkgen_rate_find(40)->delay * CLKGEN_STEP_NS == 3.75);
+
+	/* no lock, or a register that does not hold: the outputs stay off */
+	s.no_lock = true;
+	CHECK(!clkgen_is(&io, clkgen_rate(6), clkgen_steps(clkgen_rate(6)) - 1));
+	CHECK(clkgen_set(&io, clkgen_rate(2), 40) == -ETIMEDOUT && s.reg[3] == 0xff);
+	s.no_lock = false;
+	s.stuck = 167;
+	CHECK(clkgen_set(&io, clkgen_rate(2), 41) == -EILSEQ && s.reg[3] == 0xff && !clkgen_is(&io, clkgen_rate(2), 41));
+	s.stuck = -1;
+	CHECK(clkgen_set(&io, clkgen_rate(2), 40) == 0 && clkgen_is(&io, clkgen_rate(2), 40));
+	memset(s.reg, 0, sizeof(s.reg));		/* its supply went */
+	CHECK(!clkgen_is(&io, clkgen_rate(2), 40));
+	CHECK(s.violations == 0);
+
+	/* the middle of the widest good run, also over the end of the circle */
+	memset(good, 0, sizeof(good));
+	CHECK(clkgen_window(good, 100, &mid) == 0);
+	good[7] = true;
+	CHECK(clkgen_window(good, 100, &mid) == 1 && mid == 7);
+	memset(good + 20, 1, 5);
+	CHECK(clkgen_window(good, 100, &mid) == 5 && mid == 22);
+	memset(good + 94, 1, 6);
+	memset(good, 1, 3);
+	CHECK(clkgen_window(good, 100, &mid) == 9 && mid == 98);
+	memset(good, 1, sizeof(good));
+	CHECK(clkgen_window(good, 100, &mid) == 100 && mid == 0);
+	good[50] = false;
+	CHECK(clkgen_window(good, 100, &mid) == 99 && mid == 0);
+}
+
 static void lc584_setup(struct mock9304 *m, struct bus_port *port)
 {
 	setup(m, port);
@@ -282,6 +440,68 @@ static unsigned di_field(const uint8_t *frame, unsigned i)
 	for (bit = 10 * i; bit < 10 * i + 10; bit++)
 		v = v << 1 | ((frame[bit / 8] >> (7 - bit % 8)) & 1);
 	return v;
+}
+
+/* the bus test of the clock command: it finds nothing on a good bus, and one wrong bit or bus error on another */
+static void test_lc584_bustest(void)
+{
+	struct mock9304 m;
+	struct bus_port port;
+	struct lc584_bustest t = { 0 };
+	const uint32_t regs = 4 * 16 + 16 + 32 * 4, words = 4 * LC584_BT_BLOCKS * LC584_BT_WORDS;
+	uint32_t seed;
+
+	lc584_setup(&m, &port);
+	for (seed = 0; seed < 40; seed++)
+		lc584_bus_test(&bus, seed, &t);
+	CHECK(t.regs == 40 * regs && t.words == 40 * words && t.regs_bad == 0 && t.words_bad == 0 && t.berr == 0 && t.bad_at == 0);
+	CHECK((bus.ctrl & (CTRL_PP1 | CTRL_PP2)) == CTRL_PP1);
+	CHECK(m.mtc[MTC428_DRAM_INC] == 0x01 && m.mnx[2][0] == 0);
+
+	memset(&t, 0, sizeof(t));
+	m.lc_flip = 1000;
+	lc584_bus_test(&bus, 1, &t);
+	/* each block takes one read more than it has words */
+	CHECK(t.words == words && t.words_bad == 1 && t.regs_bad == 0 && t.berr == 0 && (t.bad_want ^ t.bad_got) == 0x1000);
+	CHECK(t.bad_at >= LC584_BUF(0) + 2 * 3 * 0x20000u && t.bad_at < LC584_BUF(0) + 2 * 4 * 0x20000u);
+
+	/* the MNX427s' 64 registers come first: a register, then a block of the buffers */
+	memset(&t, 0, sizeof(t));
+	m.lc_fail = 10;
+	lc584_bus_test(&bus, 2, &t);
+	CHECK(t.berr == 1 && t.regs == regs - 1 && t.words == words && t.words_bad == 0);
+	memset(&t, 0, sizeof(t));
+	m.lc_fail = 64 + 5;
+	lc584_bus_test(&bus, 3, &t);
+	CHECK(t.berr == 1 && t.regs == regs && t.words == words - LC584_BT_WORDS && t.words_bad == 0);
+	/* a MAM that does not answer is left out: fewer registers */
+	memset(&t, 0, sizeof(t));
+	m.lc_mam_absent = 1u << 11;
+	lc584_bus_test(&bus, 4, &t);
+	CHECK(t.berr == 0 && t.regs == regs - 4 && t.regs_bad == 0);
+	m.lc_mam_absent = 0;
+
+	/* a record comes out of the MAMs the same again after the test */
+	{
+		static int8_t a[2][4][1000];
+		struct model_info mi;
+		struct lc584_regs r = { 0 };
+		struct lc584_acq_info ai, again;
+		int ch;
+
+		CHECK(lc584_init(&bus, &mi, &r, lc584_delay, &m, log_fn, NULL) == 0);
+		CHECK(lc584_acq(&bus, &r, 1000, 1, lc584_delay, &m, &ai) == 0);
+		for (ch = 0; ch < 4; ch++)
+			CHECK(lc584_rec_read(&bus, ch, 0, a[0][ch], 1000, 1, false) == 0);
+		lc584_bus_test(&bus, 5, &t);
+		again = ai;
+		CHECK(lc584_acq_transfer(&bus, &r, &again) == 0);
+		for (ch = 0; ch < 4; ch++)
+			CHECK(lc584_rec_read(&bus, ch, 0, a[1][ch], 1000, 1, false) == 0);
+		CHECK(memcmp(a[0], a[1], sizeof(a[0])) == 0 && again.rs == ai.rs && again.skip == ai.skip);
+	}
+	CHECK(m.violations == 0);
+	mock9304_free(&m);
 }
 
 /* BBB 2026-12-13: the set-up of docs/04 §6 ran on the instrument; SDROV read 80ff before it */
@@ -3760,7 +3980,7 @@ static void all_pers(void)
 
 static void (*const tests[])(void) = {
 	test_bus_basics, test_block_and_trace, test_serial, test_identify, test_identify_lc584,
-	test_lc584_buffer, test_lc584_init, test_lc584_calbnc, test_lc584_cal, test_lc584_acq, test_lc584_trig,
+	test_clkgen, test_lc584_bustest, test_lc584_buffer, test_lc584_init, test_lc584_calbnc, test_lc584_cal, test_lc584_acq, test_lc584_trig,
 	test_lc584_var, test_lc584_rate, test_lc584_use, test_lc584_cross, test_lc584_seq, test_ui_seq, test_ui_peak, test_ui_hist, test_ui_cross, test_lc584_ris, test_ui_ris, test_lc584_smart, test_ui_smart, test_lc584_rec_read, test_lc584_edge, test_lc584_vert, test_init,
 	test_lc584_var, test_lc584_rate, test_lc584_use, test_lc584_cross, test_lc584_seq, test_ui_seq, test_ui_burst, test_ui_hist, test_ui_cross, test_lc584_ris, test_ui_ris, test_lc584_smart, test_ui_smart, test_lc584_rec_read, test_lc584_edge, test_lc584_vert, test_init,
 	test_mtb_read, test_overload, test_fe, test_acq, test_acq_read, test_trig, test_tcal, test_vcal,

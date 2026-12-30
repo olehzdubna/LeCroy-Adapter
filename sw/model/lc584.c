@@ -69,7 +69,7 @@ int lc584_buf_read(struct bus *bus, int ch, uint32_t first, uint16_t *buf, size_
 	/* the first read returns the latch of the previous access; each later one the word read before it */
 	rv = bus_read16(bus, a, &stale);
 	if (rv == 0)
-		rv = bus_read16_block(bus, a + 2, buf, n);
+		rv = bus_read16_burst(bus, a + 2, buf, n);
 	lc584_window(bus, LC584_WIN_REGS);
 	return rv;
 }
@@ -127,6 +127,104 @@ static bool buf_test(struct bus *bus, int ch)
 	for (i = 0; ok && i < 4; i++)
 		ok = got[i] == pat[i];
 	return ok;
+}
+
+/* one more compared */
+static bool bt_same(struct lc584_bustest *t, uint32_t at, uint16_t want, uint16_t got)
+{
+	if (want == got)
+		return true;
+	if (t->bad_at == 0) {
+		t->bad_at = at;
+		t->bad_want = want;
+		t->bad_got = got;
+	}
+	return false;
+}
+
+/* a register of one or two bytes, written and read back under the mask */
+static void bt_reg(struct bus *bus, struct lc584_bustest *t, uint32_t at, unsigned len, uint16_t val, uint16_t mask)
+{
+	uint16_t v = 0;
+	uint8_t b = 0;
+
+	if (m93xx_write_be(bus, at, val, len) != 0 || (len == 1 ? bus_read8(bus, at, &b) : read_be16(bus, at, &v)) != 0) {
+		t->berr++;
+		return;
+	}
+	t->regs++;
+	if (!bt_same(t, at, val & mask, (len == 1 ? b : v) & mask))
+		t->regs_bad++;
+}
+
+/* the word of a block, by its address as well: one that goes to another place shows */
+static uint16_t bt_word(uint32_t seed, unsigned ch, uint32_t at)
+{
+	uint32_t h = (seed ^ (ch << 28) ^ at) * 2654435761u;
+
+	h ^= h >> 15;
+	return (uint16_t)((h * 2246822519u) >> 16 & 0xff00);
+}
+
+void lc584_bus_test(struct bus *bus, uint32_t seed, struct lc584_bustest *t)
+{
+	static const uint8_t pat[4] = { 0xff, 0x55, 0xaa, 0x00 };
+	static uint16_t buf[LC584_BT_WORDS];
+	const uint32_t part = LC584_BUF_WORDS / LC584_BT_BLOCKS;
+	uint32_t at;
+	uint64_t t0;
+	unsigned ch, path, chip, k, i;
+
+	lc584_window(bus, LC584_WIN_REGS);
+	for (ch = 0; ch < 4; ch++) {
+		if (bus_write8(bus, LC584_MNX(ch) + MNX_MODE, 0x80) != 0)
+			t->berr++;
+		for (i = 0; i < 16; i++)
+			bt_reg(bus, t, LC584_MNX(ch) + MNX_FORMAT, 1, pat[i % 4], 0xff);
+		if (bus_write8(bus, LC584_MNX(ch) + MNX_MODE, 0x80) != 0 || bus_write8(bus, LC584_MNX(ch) + MNX_MODE, 0x00) != 0)
+			t->berr++;
+	}
+	for (i = 0; i < 16; i++)		/* the values 9.3.0 writes there, the last one the one it leaves */
+		bt_reg(bus, t, LC584_MTC428 + MTC428_DRAM_INC, 1, i & 1 ? 0x01 : 0x0a, 0xff);
+	for (ch = 0; ch < 4; ch++)
+		for (path = 0; path < 4; path++)
+			for (chip = 0; chip < 2; chip++) {
+				const uint32_t mam = LC584_MAM(ch, path, chip);
+
+				if (!bus_probe(bus, mam, 1))	/* not fitted, or lc584_init() has told */
+					continue;
+				bt_reg(bus, t, mam + MAM_SA, 2, (uint16_t)(0x555u ^ seed), 0xfff);
+				bt_reg(bus, t, mam + MAM_MD, 2, (uint16_t)(0xaaau ^ seed), 0xfff);
+				bt_reg(bus, t, mam + MAM_SA, 2, 0, 0xfff);
+				bt_reg(bus, t, mam + MAM_MD, 2, 0, 0xfff);
+			}
+
+	/* a place in each sixteenth of a channel, another one with each seed */
+#define BT_AT(k)	((k) * part + ((seed * 7919u + (k) * 4099u) % (part / LC584_BT_WORDS - 1)) * LC584_BT_WORDS)
+	lc584_window(bus, LC584_WIN_BUF);
+	for (ch = 0; ch < 4; ch++)
+		for (k = 0; k < LC584_BT_BLOCKS; k++) {
+			for (at = BT_AT(k), i = 0; i < LC584_BT_WORDS; i++)
+				buf[i] = bt_word(seed, ch, at + i);
+			if (bus_write16_block(bus, LC584_BUF(ch) + 2 * at, buf, LC584_BT_WORDS) != 0)
+				t->berr++;
+		}
+	for (ch = 0; ch < 4; ch++)
+		for (k = 0; k < LC584_BT_BLOCKS; k++) {
+			at = BT_AT(k);
+			t0 = bus->port->now_ns(bus->port->ctx);
+			if (lc584_buf_read(bus, (int)ch, at, buf, LC584_BT_WORDS) != 0) {
+				t->berr++;
+				continue;
+			}
+			t->read_ns += bus->port->now_ns(bus->port->ctx) - t0;
+			t->words += LC584_BT_WORDS;
+			for (i = 0; i < LC584_BT_WORDS; i++)
+				if (!bt_same(t, LC584_BUF(ch) + 2 * (at + i), bt_word(seed, ch, at + i), buf[i]))
+					t->words_bad++;
+		}
+#undef BT_AT
+	lc584_window(bus, LC584_WIN_REGS);
 }
 
 /* MNX427 reset and 9.3.0's Format register test */

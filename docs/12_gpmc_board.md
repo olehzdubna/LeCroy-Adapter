@@ -138,7 +138,7 @@ so the 68k high byte (BD15..8) is the GPMC *low* byte of a halfword: `rb 0x02C0_
 | RDACCESSTIME | **≥ 16**: WAIT must not be sampled earlier than 100 ns after OE/WE (4 gate delays + LVC; with AHCT the margin grows) | access | 12 |
 | OEOFFTIME = CSRDOFFTIME = RDCYCLETIME | 18 (+ wait extension). **CS off together with OE** so U7/U8 stop driving the moment DIR turns | WE off / CS off / cycle | 12 / 14 / 15 |
 | WEOFFTIME / CSWROFFTIME / WRCYCLETIME | 18 / **25** / 25: CS0 stays low ≥ 60 ns after WE so BR_W and data outlast the strobes | | |
-| CYCLE2CYCLEDELAY | **15**, same-CS and different-CS enabled: the slave releases BD before the next write drives it | | |
+| CYCLE2CYCLEDELAY | **10** (15 until 2026-12-29, §11.39), same-CS and different-CS enabled: the slave releases BD before the adapter drives it again | | |
 | GPMC_CONFIG WAIT0PINPOLARITY | **active high** (BUSY = 1 stalls) | | |
 | GPMC_TIMEOUT_CONTROL | **disabled** (corrected 2026-11-13, see the note below) | | |
 
@@ -152,8 +152,8 @@ so the 68k high byte (BD15..8) is the GPMC *low* byte of a halfword: `rb 0x02C0_
 The firmware therefore disables the GPMC time-out and relies on U12. The WAIT0 pad gets the internal
 pull-down, so a BBB without the adapter cannot stall on CS0.
 
-**Rev D takes U12's Q6** (64 BCK = 4 µs), so the GPMC time-out can be enabled as a real backstop
-(`ad gpmcto on`). The originals time out in about 1 µs (docs/14 §4.5).
+**Rev D takes U12's Q6** (64 BCK = 4 µs), so the GPMC time-out can be enabled as a backstop
+(`ad gpmcto on`). It did not keep the BBB from hanging without BCK, though (2026-12-29, §11.38). The originals time out in about 1 µs (docs/14 §4.5).
 
 **The same change as a bodge on a built rev C board:**
 - **Where:** U12 is a 74HC4040, TSSOP-16, on the top side at (135, 78). Net `TO` leaves **pin 13 (Q7)**.
@@ -551,7 +551,7 @@ ERJ-3GEY0R00V C122704.
   - It is the MTC428's read latch, not adapter timing. With fixed sampling, nothing drives the bus before about
     500 ns, and at 600 ns the same shifted data comes back as with WAIT.
   - So a driver reads once more than it needs and drops the first word, or reads a random address twice.
-- **Open:** the HBCKC frequency the original CPU board drives.
+- The original CPU board drives HBCKC with 32 MHz (measured 2026-12-26, §11.38).
 
 ### 11.3 First acquisition in the LC584 (2026-12-13)
 - **Every chip in the register window is a byte port on BD15..8.**
@@ -3312,3 +3312,170 @@ Seen on the screen at 5 ns/div (2026-12-28, channel 2, a generator's edge of 12 
   sweeps in 66 frames, all with an edge at the trigger. Firmware 1228-2036 gave the same.
 - A frame of one sweep takes the AI-64 7.9 ms over USB (1024 points of 10,240 samples, four inputs); of 1800 with and without
   crossings none took more than 24.1. Through an ssh tunnel some take 40 ms more: that is the tunnel.
+
+### 11.38 HBCKC at 32 MHz from an I²C clock generator (in use since 2026-12-29)
+
+- **Why:** the original CPU card drives HBCKC with 32 MHz [measured by the user, 2026-12-26], the adapter with 16. HBCKC clocks
+  both MTC428s and, through the fitted 0 Ω link S6502, the buffer memory and the MNX427s [schematic]. A 16-bit read takes
+  1002 ns = 16 periods of HBCKC (§11.13), so it should come down to about 680 ns, and the transfer may take half the time
+  [calculated].
+- **BCK stays at 16 MHz.** The main board divides it by two for the PCD8584 (12 MHz at most), and U11 and U12 run from it.
+- **HBCKC and the strobes must come from one source.** On the original both come from one PLL, and the strobes change just after
+  an edge of HBCKC. Ours come out of U11 and U10, 22 ns after BCK's edge [simulated, typical]. At 32 MHz that is most of a period,
+  so HBCKC's place against BCK has to be set and tried out.
+
+**The chip:** a Si5351A at 0x60 on I2C2, on an Adafruit 2045 breakout (25 MHz crystal). `sw/board/clkgen.c` runs its PLL at
+800 MHz and divides that for CLK1 (BCK) and CLK2 (HBCKC); CLK0 is off. HBCKC's delay after BCK goes in steps of 0.3125 ns through a whole
+period.
+
+| `clock` | 16 | 20 | 32 | 33 | 36 | 38 | 40 |
+|---|---|---|---|---|---|---|---|
+| HBCKC, MHz | 16 | 20 | 32 | 33.33 | 36.36 | 38.10 | 40 |
+| BCK, MHz | 16 | 20 | 16 | 16.67 | 18.18 | 19.05 | 20 |
+
+BCK is never below 16 MHz: U12's 64 periods have to end a silent access before the GPMC's own time-out (5.11 µs). Above 32 MHz
+the parts run faster than LeCroy ran them.
+
+**Wiring** (rev D; U18 and U23 are on the bottom side):
+
+| Breakout | Adapter |
+|---|---|
+| VIN | U23 pin 8 or P9_3/4 (BBB 3.3 V). **Not 5 V:** the breakout's I²C pull-ups may go to VIN, and the BBB's pins take 3.3 V only |
+| GND | U23 pin 4 or P9_1/2, and a ground next to the clock wires at U18 pin 7 |
+| SDA, SCL | U23 pins 5, 6, or P9_20, P9_19 |
+| CLK1 | U18 pin 1, lifted off its pad (X1 stays, unused) |
+| CLK2 | U18 pin 5, lifted off its pad |
+
+**Commands** (`clock`, also over the command port):
+
+- `ad init` looks for the chip first and sets it: as saved in `/sd/clock.cfg`, else 32 MHz with 3.125 ns
+  (`CLKGEN_DEF_MHZ`; up to fw 1229-1345 it was 16 MHz with 0 ns). If the chip does not lock, or a setting is saved and the chip does not answer, the bus stays off: without BCK a bus
+  cycle never ends and the BBB hangs. Then it proves BCK.
+- **The proof** (`adapter_silent_cycle()`, every `ad init`, with X1 too): one write cycle to page 0, where nothing answers, with
+  CS0 and WE as GPIOs and BUSY read as an input. With BCK, U12 ends it after 64 periods; without, BUSY stays up, the bus is
+  let go after 20 µs and stays off. The CPU never waits for the bus. The first version read through the GPMC with its
+  time-out on, and the BBB hung (fw 1229-1146). The cause is not known: BCK was not measured then.
+- **`rtems_counter` keeps no time on this BSP:** it goes up by one a call (`bsps/shared/dev/cpucounter/cpucounterread.c`), so a
+  delay by it is longer than asked for. Fw 1229-1200 timed the proof with it: "17 ns" were 17 polls, and its limit was 20,000
+  polls. Since fw 1229-1345 the proof uses the system clock.
+- `clock` shows the setting and BCK measured by the length of such a read (64 BCK).
+- `clock <MHz> [<ns after BCK>]` sets both. Without the ns it takes the rate's own, the middle of the good range: 51.25 ns at
+  16 MHz, 3.125 at 32, 3.75 at 40; the other rates' are not measured. The clocks end with a whole cycle and stand still for some 15 ms.
+- `clock test [<passes>]` writes and reads back registers of the MNX427s, the MTC428 and the MAM424s and 4096 words of each
+  channel's buffer memory, and transfers one record again and again. It works with X1 as well.
+- `clock scan [<MHz> [<step ns>]]` does that at every delay (32 MHz, 1.25 ns). After a bad one it goes back to the good clock,
+  with `lc584 init` if the board does not work there any more. At the end it sets the middle of the widest good run and tests it
+  20 times. It never writes to the front ends or to the calibrator latch, whose bit 0 switches the supply off, at a clock under test.
+- `clock save` keeps the setting for the next start, `clock forget` deletes it.
+
+**Order of the first run:**
+
+1. Firmware on the scope, nothing changed: `clock test` at X1's 16 MHz. It has to be good.
+2. The breakout's four supply and I²C wires only. `i2c scan` has to show 60. `clock 32`, then CLK1 (16 MHz) and CLK2 (32 MHz) with
+   a probe, and VIN's regulator output at 3.0 V or more.
+3. Power off, U18's two pins lifted and wired. After power-on the start commands run as always; `clock 20` has to measure 20 MHz.
+   16 would be X1.
+4. Screen stopped, `clock 16`, `clock scan 32`. The time of a read shows whether CLK2 arrives: it has to fall from about 1000 ns.
+5. `clock save`, then the tools' tests and the screen.
+
+Until the firmware sets it, a blank chip may put its crystal's 25 MHz on all outputs: the reset values of its registers say so
+[AN619, not measured]. The main board is in reset then.
+
+**On the scope, 2026-12-29** (fw 1229-1200, `clock scan`, 1.25 ns steps, two passes a delay, **no probe on the clock lines**):
+
+| BCK/HBCKC, MHz | A buffer read | Good delays | Bad delays |
+|---|---|---|---|
+| 16/16 | 884 ns (834 to 1003 with the delay) | 42.5 to 58.75 ns; 0 and 1.25 ns alone | 2.5 to 41.25 and 60 to 61.25 ns: MAM424 registers |
+| 16/32, two scans | 700 ns | 28.75 (= −2.2) to 8.75 ns | 10 to 12.5 ns: MNX427 registers; 13.75 to 16.25 ns: records; 17.5 to 26.25 ns: MAM424 registers; 27.5 ns: one wrong record in one of the scans |
+| 20/40, two scans | 612 ns | 23.75 (= −1.25) to 8.75 ns, and 13.75 ns alone | 10 to 12.5 ns: MNX427 registers; 15 to 22.5 ns: MAM424 registers |
+
+- **In use: 32 MHz with 3.125 ns**, the middle, saved on the card (`32 10`). 900 passes at 2.5 ns, 250 at 3.125 ns and 450 at 40 MHz with
+  3.75 ns were good. The BBB and the acquisition board start with it by themselves (`lc-adapterd`), also
+  from cold, at the first try (2026-12-29).
+- **A probe moves the limits.** With one each on J1 C14 and B31 the scan at 32 MHz was bad from 22.5 to 25 ns only, and its middle,
+  8.75 ns, is the last good delay without them. Scan without probes. The probes load U18's outputs, not the breakout's wires, so 10 to
+  15 pF from B31 to ground may widen the range [not tried].
+- **A wrong MAM424 register** has its two bytes changed over; there was never a bus error.
+- **16 MHz with 0 ns, the setting without `/sd/clock.cfg` up to fw 1229-1345, was no good default:** it stands alone between bad delays. The first
+  `lc584 init` with it found none of the 32 MAM424s (status 00).
+- C14 and B31, both at 16 MHz and about 4 V: HBCKC rises some 3 ns before BCK at 0 ns and 2 ns after it at 3.125 ns [measured by the user],
+  so U18's extra gate takes about 7 ns and not the 5 the driver counts with.
+- The chip's outputs are at 8 mA, the strongest setting.
+- **Without a saved setting** fw 1229-1811 starts at 32 MHz with 3.125 ns, also when the chip was left at 16 MHz [checked: `clock forget`,
+  `clock 16`, `reboot`]. The proof's cycle by hand takes 3.6 to 4.2 µs at BCK 16 MHz, 3.25 at 20.
+- **Sweeps a second** (`tools/burst584.py`, bursts of 20 ms, no drawing; 16 MHz from §11.37, fw 1228-1920). All its checks were good
+  at 32 and at 40 MHz, live acquisition with them:
+
+  | ns a sample | Samples a point | Points | CAL, Hz | Inputs | 16 MHz | 32 MHz | 40 MHz |
+  |---|---|---|---|---|---|---|---|
+  | 0.5 | 1 | 104 | 100,000 | 1 | 3349 | 4070 | 4468 |
+  | 0.5 | 1 | 104 | 100,000 | 4 | 1493 | 1920 | 2007 |
+  | 0.5 | 1 | 104 | 5,000 | 1 | 2292 | 2392 | 2952 |
+  | 0.5 | 1 | 104 | 5,000 | 4 | 1255 | 1515 | 1727 |
+  | 0.5 | 1 | 1024 | 1,000,000 | 1 | 684 | 944 | 1002 |
+  | 0.5 | 1 | 1024 | 1,000,000 | 4 | 202 | 284 | 313 |
+  | 10 | 1 | 1072 | 20,000 | 4 | 193 | 267 | 300 |
+  | 0.5 | 10 | 1072 | 100,000 | 1 | 314 | 505 | 581 |
+  | 10 | 10 | 1072 | 2,000 | 4 | 141 | 202 | 234 |
+
+- With 32 MHz a burst often ends after 14 to 18 ms and not 20: the time it counts for reading (160 ns a sample, 1 µs a point, §11.37)
+  is that of 16 MHz. It stays so: a version that learned the real time (fw 1229-1846, not kept) filled the 20 ms and took no more sweeps
+  a second (−0.2 % on average, single cases −6 to +6), only fewer frames.
+- Not measured: a transfer by itself, and the PCD8584 with BCK at 20 MHz.
+
+**Checked on the PC:** all delays of all rates against a simulated chip (frequencies and edges worked out from the registers,
+no change under running outputs, outputs off after a failure), the bus test with wrong bits and bus errors in the simulated board,
+and the adapter's netlist with BCK at 20 MHz (`sim.py`, three delay corners).
+
+### 11.39 Several words an instruction, and a shorter pause (2026-12-29)
+
+- **Why:** at 32 MHz a buffer read still takes some 700 ns (§11.38), and a sweep of four inputs and 1024 points is 4096 of them.
+- **The pause alone changes nothing.** With 150, 120 and 100 ns between two cycles single reads take 691 ns each [measured]: the
+  processor's own way from one read to the next is longer than that.
+- **Several words an instruction** (LDR, LDM of 2, 4 or 8 registers) leave the processor out. The GPMC makes a cycle of each word,
+  in the order of the addresses, and keeps the pause between them (TRM 7.1.2.3.8.3.7.2). ns a word [measured, `ad words`, 32 MHz,
+  81,920 words each, none wrong]:
+
+  | Words an instruction | Pause 150 ns | 120 ns | 100 ns |
+  |---|---|---|---|
+  | 1 | 691 | 691 | 691 |
+  | 2 | 659 | 659 | 627 |
+  | 4 | 633 | 633 | 596 |
+  | 8 | 633 | 632 | 589 |
+  | 16 | 632 | 632 | 585 |
+
+  120 ns gives no more than 150: U11 starts each cycle at an edge of BCK (62.5 ns) [likely, not measured].
+- **How short the pause may be** cannot be seen on the scope. When it is too short, U7/U8 drive BD while the board still does, and the data
+  stay right. By the netlist (`sim.py`'s models, reads and writes in random order and phase, chips at 0.5, 1 and 1.6 times their typical
+  delay) [simulated]:
+
+  | Pause | Board off BD 20 ns after the strobes | 40 ns after |
+  |---|---|---|
+  | 100, 120 ns | no overlap | no overlap |
+  | 80, 90 ns | no overlap | overlap with slow chips |
+  | 70 ns | overlap with slow chips | overlap with typical chips |
+  | 60 ns | overlap with slow chips | overlap |
+
+  The main board's 74ABT245s let go within some 7 ns, but the time of the logic before them is not known **[verify: BD and _BDS with a
+  probe]**. So 100 ns, and not the 80 that may do.
+- **In use since fw 1229-1856:** 100 ns, and `bus_read16_burst()` in `lc584_buf_read()`, so for records and traces read sample by sample. It
+  takes as many words, up to 16, as the address and the rest allow. Traces that skip samples, registers and the other models still read
+  one word at a time.
+- `ad gap [<ns>]` shows or sets the pause (70 to 150 ns, until the next start), `ad words [<passes>]` measures the table above.
+- **The clock's delay once more** (`clock scan 32`, no probes): good from 27.5 (= −3.75) to 8.75 ns; 27.5 was once bad in §11.38. 3.125 ns stays.
+  A read in blocks takes 603 ns there, 700 before.
+- **On the scope** (fw 1229-1856, 2026-12-29, `tools/burst584.py`): all checks good. Sweeps a second against fw 1229-1811, both at 32 MHz:
+
+  | ns a sample | Samples a point | Points | CAL, Hz | Inputs | Before | Now |
+  |---|---|---|---|---|---|---|
+  | 0.5 | 1 | 104 | 100,000 | 1 | 4070 | 4331 |
+  | 0.5 | 1 | 104 | 100,000 | 4 | 1920 | 2148 |
+  | 0.5 | 1 | 1024 | 1,000,000 | 1 | 944 | 941 |
+  | 0.5 | 1 | 1024 | 1,000,000 | 4 | 284 | 318 |
+  | 10 | 1 | 1072 | 20,000 | 1 | 854 | 922 |
+  | 10 | 1 | 1072 | 20,000 | 4 | 267 | 303 |
+  | 0.5 | 10 | 1072 | 100,000 | 4 | 221 | 220 |
+  | 10 | 10 | 1072 | 2,000 | 4 | 202 | 205 |
+
+  One run each; the same case differs by several per cent from run to run. The first case of the run (1 input, 2 MHz) gave 3205, against 4130 to
+  4150 in two earlier runs that day and 3669 in a third [not looked into].

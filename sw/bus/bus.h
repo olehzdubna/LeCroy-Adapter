@@ -62,6 +62,11 @@ struct bus_port {
 	 * the port has no such mode.
 	 */
 	int (*read_fixed)(void *ctx, unsigned ns);
+	/*
+	 * 2, 4, 8 or 16 words from CS0 + off, a multiple of their size, by one instruction: the bus cycles follow each other
+	 * without the processor in between. NULL if the port cannot.
+	 */
+	void (*rd16_words)(void *ctx, uint32_t off, uint16_t *buf, unsigned words);
 	void *ctx;
 };
 
@@ -127,6 +132,8 @@ bool bus_probe(struct bus *bus, uint32_t addr, int width);
 int bus_read16_block(struct bus *bus, uint32_t addr, uint16_t *buf, size_t n);
 /* n 16-bit reads from addr, addr + stride, ... (stride in bytes, even). 0, -EINVAL or -EIO. */
 int bus_read16_stride(struct bus *bus, uint32_t addr, uint32_t stride, uint16_t *buf, size_t n);
+/* bus_read16_block() by rd16_words, some 15 % faster: for memory that keeps up with cycles close to each other (docs/12 §11.39) */
+int bus_read16_burst(struct bus *bus, uint32_t addr, uint16_t *buf, size_t n);
 int bus_write16_block(struct bus *bus, uint32_t addr, const uint16_t *buf, size_t n);
 
 /* read until (*val & mask) == want or timeout; 0, -EIO or -ETIMEDOUT */

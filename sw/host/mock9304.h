@@ -61,6 +61,7 @@ struct mock9304 {
 	uint32_t mnx_num[4], mnx_at[4];		/* samples seen, the number of the last change of zone */
 	uint32_t mtc_left;			/* of the count a full list has stopped */
 	unsigned lc_fail;			/* BERR for the read of the buffers or MNX427s after so many */
+	unsigned lc_flip;			/* a wrong bit in the read of the buffers after so many */
 	unsigned mtc_lag;			/* reads of the count until it goes on after command 2, not busy meanwhile */
 	bool lc_mnx_null;			/* lists begin with an empty entry, as it can happen */
 	uint64_t mnx_clear_ns[4];	/* when they were cleared, 0: long ago */
@@ -180,6 +181,7 @@ struct mock9304 {
 
 	/* checks */
 	unsigned violations;		/* protocol errors seen by the board */
+	unsigned multi;		/* words read by rd16_words */
 	unsigned page_writes, ctrl_writes;
 	uint64_t t_ns;
 };
