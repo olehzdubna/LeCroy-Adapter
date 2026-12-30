@@ -64,7 +64,7 @@ struct ui_fet {
 
 struct ui_settings {
 	struct ui_channel ch[UI_CHANNELS];
-	int tdiv;			/* index into the time/div table: 0 = 1 ns; -1, -2 = 500, 200 ps (RIS) */
+	int tdiv;			/* index into the time/div table: 0 = 1 ns; -1, -2, -3 = 500, 200, 100 ps (ui_tdiv_low) */
 	int trig_src;			/* 0..3 */
 	int trig_slope;			/* 0 rising, 1 falling */
 	int trig_cpl;			/* UI_TCPL_* */
@@ -202,7 +202,7 @@ double ui_trig_div(const struct ui *u);
  * RIS (off, a slower time/div, or a record too short to gain anything), a single shot.
  */
 #define UI_RIS_MAX_S	1e-6
-#define UI_TDIV_RIS	(-2)		/* its first time/div */
+#define UI_TDIV_RIS	(-3)		/* its first time/div */
 unsigned ui_ris_bins(const struct ui *u);
 void ui_ris_set(struct ui *u, bool on);
 /* the trigger type; its limits, NULL with Edge; turning one: three digits, coarser when turned fast; on or off */
@@ -268,6 +268,8 @@ unsigned ui_front_end(struct ui *u, const struct wave_hdr *h, bool current);
 /* VAR's grid, about 2 %: 1.00, 1.02 .. 1.98, 2.00, 2.05 .. 4.95, 5.0, 5.1 .. 9.9 per decade; n steps from v */
 float ui_var_step(float v, int n);
 double ui_tdiv_s(const struct ui *u);
+/* the fastest time/div now: tdiv_min; where that is 1 ns, 500 ps with two inputs at 4 GS/s, 200 ps with one at 8 GS/s, 100 ps in RIS */
+int ui_tdiv_low(const struct ui *u);
 
 /* The next request for the wave port, or false while stopped */
 bool ui_next_request(struct ui *u, struct wave_req *req);

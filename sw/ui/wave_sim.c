@@ -365,7 +365,7 @@ static size_t sim_seq(struct wave_sim *w, const struct wave_req *req, uint8_t *o
 	int8_t *data = (int8_t *)(out + sizeof(*h));
 	const double s = w->sample_ns * 1e-9;
 	const unsigned decim = w->rec / points, pct = req->trig_pct != 0 ? req->trig_pct : 50;
-	unsigned per = 0, group = 1, step = 1, slots, i, g, m = 0;
+	unsigned per = 0, group = 1, step = 1, slots, i, g, m = 0, part_n = points, from = 0;
 	int8_t part[WAVE_POINTS_MAX];
 	double pre = w->delay_s > 0 ? -w->delay_s : w->rec * s * pct / 100.0;
 	int ch, k, n;
@@ -417,7 +417,8 @@ static size_t sim_seq(struct wave_sim *w, const struct wave_req *req, uint8_t *o
 	} else {
 		k = -1;
 		w->seq_sent = true;
-		per = wave_seq_share((unsigned)w->seq_count, points, &group, &step);
+		part_n = wave_seq_part(req, points, w->delay_s > 0 ? 0 : (double)(float)(pre / s / decim) - points * pct / 100, &from);
+		per = wave_seq_share((unsigned)w->seq_count, part_n, &group, &step);
 		slots = ((unsigned)w->seq_done + group - 1) / group;
 		h->points = (uint16_t)(slots * per);
 		h->roll_first = ((unsigned)w->seq_count + group - 1) / group * per;
@@ -433,15 +434,16 @@ static size_t sim_seq(struct wave_sim *w, const struct wave_req *req, uint8_t *o
 			} else if (per > 2) {
 				if (i % per != 0)
 					continue;	/* a segment at a time */
-				for (g = 0; g < points / step; g++)
-					part[g] = sim_count(w, ch, w->seq_t[i / per] - pre + (double)g * step * decim * s);
-				wave_extremes(d + i, per, part, points / step);
+				for (g = 0; g < part_n / step; g++)
+					part[g] = sim_count(w, ch, w->seq_t[i / per] - pre + (double)(from + g * step) * decim * s);
+				wave_extremes(d + i, per, part, part_n / step);
 			} else {
 				/* the minimum, then the maximum, of 32 samples */
 				int v = i % 2 == 0 ? 127 : -128;
 
 				for (g = 0; g < 32; g++) {
-					const int c = sim_count(w, ch, w->seq_t[i / 2 * group] - pre + w->rec * s * g / 32);
+					const int c = sim_count(w, ch, w->seq_t[i / 2 * group] - pre +
+					    (from + (double)part_n * g / 32) * decim * s);
 
 					v = i % 2 == 0 ? (c < v ? c : v) : c > v ? c : v;
 				}

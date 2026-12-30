@@ -957,7 +957,7 @@ enum lc584_ilv_set {
 	LC584_ILV_1FF,		/* one input, 8 GS/s */
 	LC584_ILVS
 };
-extern const char *const lc584_ilv_names[LC584_ILVS];	/* "4f", "2", "2f", "1", "1f", "1ff" */
+extern const char *const lc584_ilv_names[LC584_ILVS + 1];	/* "4f", "2", "2f", "1", "1f", "1ff", "4" (none) */
 
 struct lc584_regs {
 	bool mtb_a;		/* MTB411A */
@@ -1019,6 +1019,11 @@ struct lc584_regs {
 	 */
 	struct lc584_level { float scale, centre, hyst; } level[4];
 	struct lc584_lz lz[4];
+	/*
+	 * by the trigger's front end and the interleave set in use, the last one without a set (four inputs below 2 GS/s): ps
+	 * from the place trig_skew_ps gives the trigger to where the record crosses its level (lc584_late_set)
+	 */
+	int16_t late[4][LC584_ILVS + 1];
 	/*
 	 * by front end, on the 1 Mohm path and on the other: codes of the offset DAC from the 0 V of the tables above to the one
 	 * lc584_zero_run() found; not kept in the calibration file
@@ -1234,8 +1239,9 @@ int lc584_var_add(struct lc584_regs *r, int k, int step, unsigned code, double s
  * r->vcal and r->trim as a file image: "L584", version, size, the arrays, a 32-bit sum (as m93xx_cal_pack()).
  * Unpack also takes version 1 (the table alone, every trim invalid).
  */
-/* 1: the table; 2: and the trims; 3: VAR; 4: the interleave sets; 5: the trigger levels; 6: with their hysteresis; 7: 50 ohm */
-#define LC584_CAL_VERSION	7
+/* 1: the table; 2: and the trims; 3: VAR; 4: the interleave sets; 5: the trigger levels; 6: with their hysteresis; 7: 50 ohm;
+ * 8: the trigger's place (late) */
+#define LC584_CAL_VERSION	8
 int lc584_cal_pack(const struct lc584_regs *r, uint8_t *buf, unsigned len);
 int lc584_cal_unpack(struct lc584_regs *r, const uint8_t *buf, unsigned len);
 /*
@@ -1370,6 +1376,9 @@ unsigned lc584_ris_points(const struct lc584_ris *q, double pos, unsigned *j, un
 /* the trigger's place in the record, in samples of an input, before or without lc584_acq_transfer(); < 0 or > n with a
  * record that does not hold it */
 double lc584_trig_pos(const struct lc584_regs *r, const struct lc584_acq_info *ai);
+/* r->late: the trigger on input src is ps later in the record, with set (LC584_ILV_*, or LC584_ILVS). 0 or -EINVAL */
+#define LC584_LATE_MAX_PS	2000
+int lc584_late_set(struct lc584_regs *r, int src, unsigned set, int ps);
 /* the trigger's time, ps on the scope's clock from the time stamp's clear (lc584_acq_arm_trig, lc584_seq_arm) on */
 int64_t lc584_trig_time(const struct lc584_regs *r, const struct lc584_acq_info *ai);
 int lc584_acq_take(struct bus *bus, struct lc584_regs *r, struct lc584_acq_info *ai);

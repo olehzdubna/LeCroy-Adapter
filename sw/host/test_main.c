@@ -1300,9 +1300,10 @@ static void test_lc584_use(void)
 	struct lc584_acq_info ai;
 	static uint32_t want[4 * 256];
 	unsigned a, p, d, j, bad;
+	unsigned set;
 	uint8_t st = 0, rec[4];
 	uint64_t first;
-	int k;
+	int k, mark;
 
 	lc584_setup(&m, &port);
 	m.lc_mam_256k = true;
@@ -1317,6 +1318,9 @@ static void test_lc584_use(void)
 	r.ilv[LC584_ILV_1FF].offset[3][1] = 5;
 	r.trims_known = false;
 	CHECK(lc584_trig_set(&bus, &r, 3, false, LTC_DC, 8192, lc584_delay, &m) == 0);
+	CHECK(lc584_late_set(&r, 4, 0, 0) == -EINVAL && lc584_late_set(&r, -1, 0, 0) == -EINVAL &&
+	    lc584_late_set(&r, 0, LC584_ILVS + 1, 0) == -EINVAL && lc584_late_set(&r, 0, 0, LC584_LATE_MAX_PS + 1) == -EINVAL &&
+	    lc584_late_set(&r, 0, 0, -LC584_LATE_MAX_PS - 1) == -EINVAL && r.late[0][0] == 0);
 	CHECK(lc584_use(&bus, &r, 0, lc584_delay, &m) == -EINVAL && lc584_use(&bus, &r, 7, lc584_delay, &m) == -EINVAL);
 	for (a = 0; a < sizeof(masks); a++) {
 		CHECK(lc584_use(&bus, &r, masks[a], lc584_delay, &m) == 0);
@@ -1331,6 +1335,14 @@ static void test_lc584_use(void)
 				continue;
 			}
 			CHECK(lc584_period_set(&r, periods[p]) == 0 && lc584_period_ps(&r) == periods[p]);
+			/* the trigger's mark is later by its input's time for this use and rate, and by no other's */
+			set = r.comb == 1 ? (periods[p] == 500 ? LC584_ILV_4F : LC584_ILVS) :
+			    r.comb == 2 ? (periods[p] == 250 ? LC584_ILV_2F : LC584_ILV_2) :
+			    periods[p] == 125 ? LC584_ILV_1FF : periods[p] == 250 ? LC584_ILV_1F : LC584_ILV_1;
+			for (j = 0; j < 4 * (LC584_ILVS + 1); j++)
+				CHECK(lc584_late_set(&r, (int)(j / (LC584_ILVS + 1)), j % (LC584_ILVS + 1), 1700) == 0);
+			mark = (int)(a * 170) - 850;
+			CHECK(lc584_late_set(&r, 3, set, mark) == 0);
 			for (j = 0; j < 5; j++) {
 				m.lc_trig_ps = 1000 + 3310 * j;
 				m.lc_trig_per_ps = 1234560;
@@ -1341,8 +1353,9 @@ static void test_lc584_use(void)
 				CHECK(lc584_acq_take(&bus, &r, &ai) == 0 && lc584_acq_transfer(&bus, &r, &ai) == 0);
 				/* the trigger within the digitizers' turn */
 				CHECK(ai.pos > (double)delay - r.comb && ai.pos <= delay + r.comb);
-				first = (uint64_t)(m.lc_trig_at - ai.pos + 0.5);
-				CHECK(fabs(m.lc_trig_at - ai.pos - (double)first) < 0.09 && first % r.comb == 0);
+				first = (uint64_t)(m.lc_trig_at + (double)mark / periods[p] - ai.pos + 0.5);
+				CHECK(fabs(m.lc_trig_at + (double)mark / periods[p] - ai.pos - (double)first) < 0.09 &&
+				    first % r.comb == 0);
 				for (k = 0; k < 4; k++) {
 					const unsigned c = lc584_in_recs(&r, k, rec);
 
@@ -1404,6 +1417,7 @@ static void test_lc584_use(void)
 		CHECK(lc584_di_trim(&bus, 3, mid, off3) == 0 && memcmp(want, m.lc_di[3], 10) == 0);
 		CHECK(m.lc_delay[0][0] == 62 && m.lc_delay[1][4] == 126);
 	}
+	memset(r.late, 0, sizeof(r.late));
 	/* from the undivided clock back to four inputs: 2 GS/s, and lc584_init from there; the mock watches the order */
 	CHECK(lc584_use(&bus, &r, 0xf, lc584_delay, &m) == 0 && lc584_period_ps(&r) == 500);
 	CHECK(lc584_acq(&bus, &r, 1000, 0, lc584_delay, &m, &ai) == 0 && m.lc_in_ps == 500);
@@ -1860,14 +1874,38 @@ static void test_ui_ris(void)
 	CHECK(!u.s.ris);				/* not without ris_ok */
 	u.ris_ok = true;
 	u.s.tdiv = 0;
+	/* a single shot: 200 ps/div at 8 GS/s, 500 ps with two inputs, 1 ns with four */
 	ui_knob(&u, "TIME/DIV", 1);
-	CHECK(u.s.tdiv == 0);
+	CHECK(u.s.tdiv == -1 && fabs(tb[0] - 0.125) < 1e-12 && fabs(ui_samples(&u) - 40) < 1e-6);
+	ui_knob(&u, "TIME/DIV", 5);
+	CHECK(u.s.tdiv == -2 && fabs(ui_tdiv_s(&u) - 200e-12) < 1e-20 && fabs(ui_samples(&u) - 16) < 1e-6);
+	CHECK(tb[1] >= 16 + 32 && tb[1] < 60);	/* the interpolation's samples on both sides */
+	u.s.chan_use = UI_USE_2;
+	ui_changed(&u, UI_CHG_TIMEBASE, 0);
+	CHECK(u.s.tdiv == -1 && fabs(tb[0] - 0.25) < 1e-12 && fabs(ui_samples(&u) - 20) < 1e-6);
+	u.s.chan_use = UI_USE_AUTO;
+	for (i = 0; i < 4; i++)
+		u.s.ch[i].on = i == 2;
+	ui_changed(&u, UI_CHG_TIMEBASE, 0);
+	ui_knob(&u, "TIME/DIV", 5);
+	CHECK(u.s.tdiv == -2 && fabs(tb[0] - 0.125) < 1e-12);
+	u.s.ch[0].on = u.s.ch[1].on = true;	/* by a trace key: with the next request */
+	CHECK(ui_next_request(&u, &req) && u.s.tdiv == 0 && fabs(tb[0] - 0.5) < 1e-12);
+	for (i = 0; i < 4; i++)
+		u.s.ch[i].on = true;
+	u.s.chan_use = UI_USE_1;
+	ui_changed(&u, UI_CHG_TIMEBASE, 0);
+	u.tdiv_min = 4;				/* a screen that does not interpolate */
+	ui_knob(&u, "TIME/DIV", 5);
+	CHECK(u.s.tdiv == 4);
+	u.tdiv_min = 0;
+	u.s.tdiv = 0;
 	ui_ris_set(&u, true);
 	CHECK(u.s.ris && ui_ris_bins(&u) == 25 && ui_inputs(&u) == 0xf && fabs(tb[0] - 0.02) < 1e-12);
 	ui_knob(&u, "TIME/DIV", 5);
-	CHECK(u.s.tdiv == UI_TDIV_RIS && fabs(ui_tdiv_s(&u) - 200e-12) < 1e-20 && fabs(ui_samples(&u) - 100) < 1e-6);
-	CHECK(tb[1] >= 100 && tb[1] < 200);
-	for (i = -2; i < 25; i++) {
+	CHECK(u.s.tdiv == UI_TDIV_RIS && fabs(ui_tdiv_s(&u) - 100e-12) < 1e-20 && fabs(ui_samples(&u) - 50) < 1e-6);
+	CHECK(tb[1] >= 50 + 32 && tb[1] < 100);
+	for (i = UI_TDIV_RIS; i < 25; i++) {
 		u.s.tdiv = i;
 		ui_changed(&u, UI_CHG_TIMEBASE, 0);
 		if (ui_ris_bins(&u) != 0) {
@@ -1896,9 +1934,17 @@ static void test_ui_ris(void)
 	h.sample_ns = 0.02;
 	ui_frame(&u, &h, data);
 	CHECK(u.ris_have == 25 && u.single_done && u.have_frame && !ui_next_request(&u, &req));
-	/* Sequence is single shot; and off again: no faster than 1 ns/div */
+	/* Sequence is single shot: the time/div stays where the inputs allow it, 1 ns with four */
 	ui_seq_set(&u, true, 10);
-	CHECK(!u.s.ris && u.s.seq && u.s.tdiv == 0 && ui_ris_bins(&u) == 0);
+	CHECK(!u.s.ris && u.s.seq && u.s.tdiv == -1 && ui_ris_bins(&u) == 0);
+	ui_seq_set(&u, false, 10);
+	ui_ris_set(&u, true);
+	u.s.tdiv = UI_TDIV_RIS;
+	ui_ris_set(&u, false);
+	CHECK(!u.s.ris && u.s.tdiv == -2);
+	u.s.chan_use = UI_USE_4;
+	ui_seq_set(&u, true, 10);
+	CHECK(u.s.seq && u.s.tdiv == 0);
 	ui_ris_set(&u, true);
 	CHECK(!u.s.ris);
 }
@@ -2184,7 +2230,7 @@ static void test_ui_hist(void)
 	CHECK(seen > 40);
 	u.s.tdiv = 14;
 	ui_seq_set(&u, true, 10);
-	CHECK(ui_next_request(&u, &req) && (req.flags & WAVE_REQ_SEQ) && req.version == 1);
+	CHECK(ui_next_request(&u, &req) && (req.flags & WAVE_REQ_SEQ) && !(req.flags & WAVE_REQ_HIST));
 	ui_seq_set(&u, false, 10);
 	/* no data: the held traces keep theirs */
 	CHECK(sim_turn(&u, &w, &req, frame, sizeof(frame)) && ui_hist(&u, 1, &from, &to) != NULL);
@@ -2413,6 +2459,79 @@ static void test_ui_seq(void)
 		for (i = 0; out[i] != 50; i++)
 			;
 		CHECK(out[i + 1] == -60 || out[i + 2] == -60);
+	}
+	/* a segment's part on the screen moves with its trigger, but not out of the segment */
+	{
+		struct wave_req r;
+		unsigned from = 9;
+
+		wave_req_init(&r);
+		r.hist_from = 16;
+		r.hist_to = 32;
+		CHECK(wave_seq_part(&r, 49, 1, &from) == 49 && from == 0);		/* version 1 */
+		r.version = 2;
+		CHECK(wave_seq_part(&r, 49, 0, &from) == 16 && from == 16);
+		CHECK(wave_seq_part(&r, 49, 2.6, &from) == 16 && from == 19);
+		CHECK(wave_seq_part(&r, 49, -1.4, &from) == 16 && from == 15);
+		CHECK(wave_seq_part(&r, 49, -40, &from) == 16 && from == 0);
+		CHECK(wave_seq_part(&r, 49, 40, &from) == 16 && from == 33);
+		CHECK(wave_seq_part(&r, 49, NAN, &from) == 16 && from == 0);
+		CHECK(wave_seq_part(&r, 31, 0, &from) == 31 && from == 0);		/* another frame's */
+		r.hist_to = 17;
+		CHECK(wave_seq_part(&r, 49, 0, &from) == 49 && from == 0);
+	}
+	/* all segments: of each only what its own frame has on the grid */
+	{
+		static const int tdivs[] = { -2, -1, 0, 3, 7, 12 }, counts[] = { 2, 10, 60, 300, 3000 };
+		static int8_t all[WAVE_POINTS_MAX];
+		unsigned t, c, per, m, x0, j;
+
+		u.tdiv_min = 0;
+		u.comb_ok = true;
+		for (t = 0; t < 6; t++)
+			for (c = 0; c < 5; c++) {
+				u.s.chan_use = t == 0 ? UI_USE_1 : t == 1 ? UI_USE_2 : UI_USE_4;
+				u.s.trig_mode = UI_TRIG_NORM;
+				ui_seq_set(&u, true, counts[c]);
+				u.s.tdiv = tdivs[t];
+				ui_changed(&u, UI_CHG_TIMEBASE, 0);
+				ui_key(&u, "SNGL");
+				for (i = 0; i < 20 && sim_turn(&u, &w, &req, frame, sizeof(frame)); i++)
+					;
+				CHECK(u.single_done && u.hdr.seg == 0 && u.hdr.seg_done == counts[c] && u.s.tdiv == tdivs[t]);
+				m = (unsigned)(req.hist_to - req.hist_from);
+				CHECK(req.version == 2 && fabs(m * u.hdr.sample_ns * u.hdr.decim - ui_tdiv_s(&u) * 1e10) <=
+				    0.5001 * u.hdr.sample_ns * u.hdr.decim);
+				CHECK(fabs(req.hist_from + ui_trig_div(&u) * m / 10 - req.points * req.trig_pct / 100) < 1);
+				per = u.hdr.roll_first / (unsigned)counts[c];
+				CHECK(u.hdr.points == u.hdr.roll_first && (t != 0 || c != 1 || (m == 16 && per == 16)));
+				memcpy(all, u.data[1], u.hdr.points);
+				bad = 0;
+				for (k = 1; k <= counts[c] && per > 2; k += counts[c] / 7 + 1) {
+					int lo = 127, hi = -128, alo = 127, ahi = -128;
+
+					ui_seq_show(&u, k);
+					CHECK(sim_turn(&u, &w, &req, frame, sizeof(frame)) && u.hdr.seg == k);
+					wave_seq_part(&req, req.points, (double)u.hdr.trig_pos - req.points * req.trig_pct / 100, &x0);
+					for (j = 0; j < m; j++) {
+						lo = u.data[1][x0 + j] < lo ? u.data[1][x0 + j] : lo;
+						hi = u.data[1][x0 + j] > hi ? u.data[1][x0 + j] : hi;
+						/* its noise is new in each frame */
+						bad += per == m && abs(all[((unsigned)k - 1) * per + j] - u.data[1][x0 + j]) > 1;
+					}
+					for (j = 0; j < per; j++) {
+						alo = all[((unsigned)k - 1) * per + j] < alo ? all[((unsigned)k - 1) * per + j] : alo;
+						ahi = all[((unsigned)k - 1) * per + j] > ahi ? all[((unsigned)k - 1) * per + j] : ahi;
+					}
+					bad += abs(alo - lo) > 2 || abs(ahi - hi) > 2;
+				}
+				CHECK(bad == 0);
+			}
+		ui_seq_set(&u, false, 20);
+		u.s.chan_use = UI_USE_4;
+		u.s.tdiv = 8;
+		u.s.trig_mode = UI_TRIG_NORM;
+		ui_changed(&u, UI_CHG_TIMEBASE, 0);
 	}
 	/* thousands: minimum and maximum; and off again */
 	ui_seq_set(&u, true, 3000);
@@ -3115,6 +3234,7 @@ static void test_lc584_vert(void)
 			r.fe[k] = r3.fe[k];
 	}
 	CHECK(lc584_lz_set(&r, 3, &(struct lc584_lz){ .att = { 0.945f, 9.1f }, .kappa = -0.94f }) == 0);
+	CHECK(lc584_late_set(&r, 0, LC584_ILV_4F, -95) == 0 && lc584_late_set(&r, 3, LC584_ILVS, 414) == 0);
 	n = lc584_cal_pack(&r, img, sizeof(img));
 	CHECK(n > 0 && lc584_cal_pack(&r, img, (unsigned)n - 1) == -ENOSPC);
 	memset(&r2, 0, sizeof(r2));
@@ -3127,9 +3247,32 @@ static void test_lc584_vert(void)
 		    lc584_level_hyst(&r2, k) == lc584_level_hyst(&r, k));
 	CHECK(r2.level[3].hyst == 0.29f && r2.level[1].scale == 0);
 	CHECK(memcmp(r2.lz, r.lz, sizeof(r.lz)) == 0 && r2.lz[3].att[1] == 9.1f);
+	CHECK(memcmp(r2.late, r.late, sizeof(r.late)) == 0 && r2.late[0][0] == -95 && r2.late[3][LC584_ILVS] == 414);
+	{	/* a version-7 file, as on the card now: without the trigger's place */
+		static uint8_t v7[M93_CAL_IMAGE_MAX];
+		unsigned t = (unsigned)n - 4 - (unsigned)sizeof(r.late), j;
+		uint32_t sum = 0;
+
+		memcpy(v7, img, t);
+		v7[4] = 7;
+		v7[6] = (uint8_t)((t - 8) >> 8);
+		v7[7] = (uint8_t)(t - 8);
+		for (j = 0; j < t; j++)
+			sum += v7[j];
+		for (j = 0; j < 4; j++)
+			v7[t + j] = (uint8_t)(sum >> (24 - 8 * j));
+		CHECK(t + 4 == 5988);				/* the size of the copy of 2026-12-30 */
+		memset(&r2, 0x5a, sizeof(r2));
+		CHECK(lc584_cal_unpack(&r2, v7, t + 4) == 0 && memcmp(r2.lz, r.lz, sizeof(r.lz)) == 0 &&
+		    memcmp(r2.level, r.level, sizeof(r.level)) == 0);
+		for (j = 0; j < 4 * (LC584_ILVS + 1); j++)
+			CHECK(r2.late[j / (LC584_ILVS + 1)][j % (LC584_ILVS + 1)] == 0);
+		v7[4] = 8;
+		CHECK(lc584_cal_unpack(&r2, v7, t + 4) == -EINVAL);
+	}
 	{	/* a version-6 file: all but the 50 ohm path */
 		static uint8_t v6[M93_CAL_IMAGE_MAX];
-		unsigned t = (unsigned)n - 4 - (unsigned)sizeof(r.lz), j;
+		unsigned t = (unsigned)n - 4 - (unsigned)(sizeof(r.lz) + sizeof(r.late)), j;
 		uint32_t sum = 0;
 
 		memcpy(v6, img, t);
@@ -3146,9 +3289,9 @@ static void test_lc584_vert(void)
 		v6[4] = 7;
 		CHECK(lc584_cal_unpack(&r2, v6, t + 4) == -EINVAL);
 	}
-	{	/* a version-5 file, as on the card now: the levels without their hysteresis */
+	{	/* a version-5 file: the levels without their hysteresis */
 		static uint8_t v5[M93_CAL_IMAGE_MAX];
-		unsigned t = (unsigned)n - 4 - (unsigned)(sizeof(r.level) + sizeof(r.lz)), j;
+		unsigned t = (unsigned)n - 4 - (unsigned)(sizeof(r.level) + sizeof(r.lz) + sizeof(r.late)), j;
 		uint32_t sum = 0;
 
 		memcpy(v5, img, t);
@@ -3170,7 +3313,7 @@ static void test_lc584_vert(void)
 	}
 	{	/* a version-4 file: all but the levels, which go back to nominal */
 		static uint8_t v4[M93_CAL_IMAGE_MAX];
-		unsigned t = (unsigned)n - 4 - (unsigned)(sizeof(r.level) + sizeof(r.lz)), j;
+		unsigned t = (unsigned)n - 4 - (unsigned)(sizeof(r.level) + sizeof(r.lz) + sizeof(r.late)), j;
 		uint32_t sum = 0;
 
 		memcpy(v4, img, t);

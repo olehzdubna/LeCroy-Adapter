@@ -175,6 +175,7 @@ docs/12 §11.18):**
   | `tb584 <sample ns> <points>` | the hardware's sample period: the longest of the LC584's periods that divides the one asked for (`lc584_rate_best()`) and is no longer than 10 ns, or than a record of 10,000 samples allows if that is longer. The periods: the MCG426's own dividers (2 GS/s down to 25 MS/s) and, from 50 ns on, the MTB411's divider behind the MCG426's ÷100 (docs/12 §11.19). At 100 points a division 100 MS/s up to 10 µs/div, then 50 MS/s at 20 µs/div, 20 MS/s at 50 µs/div, 1 MS/s at 1 ms/div, as on an LC584 set to a 10 k record. The record is `points` samples of the period asked for, so every decim-th sample of the hardware's. At most 1 ms a point (100 ms/div). |
   | `tb584 <sample ns> <samples> exact [<post> [<inputs>]]` | that sample period itself (an error if the LC584 does not have it), a record of that many samples, up to 2,095,808 with 256K MAM424s, starting `post` samples after the trigger (hardware trigger only). `inputs`: 1234 (when left out), or the two or the one to acquire, such as 23 or 2: down to 0.25 ns and twice the record, or 0.125 ns and four times the record |
   | `level584 …` | the trigger level's scale, centre and hysteresis by channel (docs/12 §11.30, §11.36); `cal save` keeps them |
+  | `late584 …` | the trigger mark's place by input and channel use (docs/12 §11.44); `cal save` keeps them |
   | `ilv584 …` | the trims and delays of the ADCs where several take one input, by interleave set (`struct lc584_ilv`); `cal save` keeps them; from `tools/ilvcal584.py` |
   | `vert <1..4\|all> <V/div> [dc\|ac\|gnd\|dc50] [offset div] [full\|200m\|25m]` | the front end from the gain calibration's table (`lc584_vert_set()`) for 1-2-5 values from 2 mV to 5 V: attenuator /1 below 100 mV, /10 below 1 V, else /100; gain stage ×5 at 2 mV, ×2 at 5 mV; the gain DAC's code; the offset DAC's code for 0 V plus the offset in divisions. 32 counts per division. Any other value from 2 mV to 10 V (`0.62`, `620m`, `10`) through VAR (`lc584_vert_var()`, docs/12 §11.20): the path of the 1-2-5 setting at or below it and the gain code from the VAR data (`vvar584`). `dc50` takes up to 1 V/div, /10 from 100 mV on, `gnd` keeps the BNC on 1 MΩ; both need the data of `lz584` (docs/12 §11.41). An overload at 50 Ω grounds the input. |
   | `trig584 <1..4> <pos\|neg> <level div>` | the trigger's source, slope and level; `hw on\|off` selects hardware or software |
@@ -193,12 +194,15 @@ docs/12 §11.18):**
 - **Traces.** Colours: ch1 yellow, ch2 pink, ch3 cyan, ch4 green. Each point is drawn at
   `x = trig_pct · width + (i − trig_pos) · decim · sample / (time/div)`, so the trigger stays at its sub-sample
   position from frame to frame.
-- **Time base.** Time/div runs 20 ns … 10 s, 1-2-5. On the LC584's screen (`tdiv_min` 0) it starts at 1 ns: at
-  2 GS/s that is 200, 100, 40 and 20 samples on the screen at 10, 5, 2 and 1 ns, and `LcScreen::drawTraces()` draws
-  sin(x)/x between them (`wm_interp()`, sw/math); as dots only the samples. The math traces are not interpolated. The sample period is max(4 ns, time/div / 100), and the record
-  is 10 divisions plus 64 points (the trigger lands on a 16-sample block, about 9 samples + 20 ns late), rounded
-  to 16. All 27 steps checked against `tb9374` and `rec`: the actual
-  periods are exact.
+- **Time base.** Time/div runs 20 ns … 10 s, 1-2-5. On the LC584's screen (`tdiv_min` 0) it starts at 1 ns: at 2 GS/s
+  that is 200, 100, 40 and 20 samples on the screen at 10, 5, 2 and 1 ns, and `LcScreen::drawTraces()` draws sin(x)/x
+  between them (`wm_interp()`, sw/math); as dots only the samples. Faster ones go with the sample rate
+  (`ui_tdiv_low()`): 500 ps with two inputs at 4 GS/s (20 samples on the screen), 200 ps with one at 8 GS/s (16; the
+  manual's fastest single shot is 500 ps) and 100 ps in RIS (50 points of 20 ps; the manual's is 200 ps). When Channel
+  Use, a channel switched on or Sampling takes that rate away, the time/div goes back to what is left. The math traces
+  are not interpolated. The sample period is max(4 ns, time/div / 100), and the record is 10 divisions plus 64 points
+  (the trigger lands on a 16-sample block, about 9 samples + 20 ns late), rounded to 16. All 27 steps checked against
+  `tb9374` and `rec`: the actual periods are exact.
 - **Record up to and DELAY on the LC584** (`rec_max`, `delay_ok`; the LeCroy operator's manual, chapters 6 and 7).
   - "Record up to" is 500 samples to 1 M per channel, 1-2.5-5, and 2 M; 10 k at the start. The rate is the fastest whose 10
     divisions fit that many samples, at most 2 GS/s: 1 GS/s for 100 k at 10 µs/div, 20 MS/s for 1 M at 5 ms/div. The
@@ -237,7 +241,7 @@ docs/12 §11.18):**
     digits, coarser when turned fast) and On / Off, "&" is inside and "OR" outside the range. 2 ns (widths 600 ps) to 20 s. The level
     and the mode then have only their own knob and keys.
   - **RIS** (`ris_ok`, docs/12 §11.26): Sampling, Single Shot or RIS; for a repetitive
-    signal from 200 ps/div to 1 µs/div, four inputs. The period is 20, 50, 100 or 250 ps, the finest "Record up to"
+    signal from 100 ps/div to 1 µs/div, four inputs. The period is 20, 50, 100 or 250 ps, the finest "Record up to"
     allows for the 10 divisions (`ui_ris_bins()`); with none of them, and on slower time bases, it stays a single shot.
     SINGLE and NORMAL wait until all is there, AUTO shows what there is each second. Sequence switches it off.
   - **Peak Detect** (`peak`, docs/12 §11.33), Off or On, off at the start: the channels are drawn from the lowest and the

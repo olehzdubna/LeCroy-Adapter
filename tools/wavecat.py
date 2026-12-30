@@ -36,19 +36,20 @@ def recv_all(s, n):
     return bytes(b)
 
 
-def frame(s, points=1024, mask=0xf, timeout_ms=200, flags=1, pct=50, roll_pos=0, hist=None, cross=0, edges=0, burst=None):
+def frame(s, points=1024, mask=0xf, timeout_ms=200, flags=1, pct=50, roll_pos=0, hist=None, cross=0, edges=0, burst=None, part=None):
     """one request (flags 1 AUTO, 2 FORCE, 4 ROLL: the points after roll_pos, 8 SEQ: segment roll_pos; wave_proto.h);
     with 16 PEAK h['peaks'] has a channel's (minimum, maximum) pairs, each over h['seg_done'] points;
     hist (from, to): h['hist'] has a channel's 256 counts of the samples from point from to point to - 1, code -128 first,
     and h['gate'] the two points; cross, a mask of channels, with hist: h['cross'] has (level, hysteresis, [(place in record
     samples from the first point, upwards), ...]) of the channels that have some, in ADC counts; edges, a mask, with cross:
     h['edges'] has [(mean time in samples, edges, one had fewer than two samples between the levels), ...] of rise 10-90 %, fall, rise
-    20-80 %, fall; burst (sweeps, ms): h['sweeps'] has the sweeps before this one, oldest first, as (trig_pos, data)"""
+    20-80 %, fall; burst (sweeps, ms): h['sweeps'] has the sweeps before this one, oldest first, as (trig_pos, data);
+    part (from, to), with SEQ: the points of a segment that go into a frame of all segments"""
     if burst:
         roll_pos, flags = burst[1] << 8 | burst[0], flags | REQ_BURST
-    req = REQ.pack(REQ_MAGIC, 2 if hist else 1, flags | (REQ_HIST if hist else 0) | (REQ_CROSS if cross | edges else 0), timeout_ms, points, mask, pct,
+    req = REQ.pack(REQ_MAGIC, 2 if hist or part else 1, flags | (REQ_HIST if hist else 0) | (REQ_CROSS if cross | edges else 0), timeout_ms, points, mask, pct,
                    roll_pos & 0xffff)
-    s.sendall(req + (REQ2.pack(*hist, cross | edges, edges) if hist else b''))
+    s.sendall(req + (REQ2.pack(*(hist or part), cross | edges, edges) if hist or part else b''))
     raw = recv_all(s, 128)
     f = HDR.unpack_from(raw)
     h = dict(zip(('magic', 'version', 'hdr_bytes', 'seq', 'status', 'points', 'ch_mask', 'bits', 'trig_src',

@@ -4728,6 +4728,43 @@ usage:
 }
 
 /*
+ * late584 <1..4> <4f|4|2|2f|1|1f|1ff> <ps>: with the trigger on this input, its mark is that much later in the record; by
+ * the set of the channel use and rate as in ilv584, 4 four inputs below 2 GS/s. late584 default: none; late584 alone
+ * shows them. cal save keeps them. From tools/late584.py.
+ */
+static int cmd_late584(int argc, char **argv)
+{
+	unsigned set = 0;
+	char *end;
+	int i;
+
+	if (argc == 4) {
+		const int k = (int)strtol(argv[1], NULL, 10) - 1, ps = (int)strtol(argv[3], &end, 10);
+
+		while (set <= LC584_ILVS && strcmp(argv[2], lc584_ilv_names[set]) != 0)
+			set++;
+		if (*end != 0 || end == argv[3] || lc584_late_set(&lregs, k, set, ps) != 0)
+			goto usage;
+	} else if (argc == 2 && strcmp(argv[1], "default") == 0) {
+		memset(lregs.late, 0, sizeof(lregs.late));
+	} else if (argc != 1) {
+		goto usage;
+	}
+	if (argc != 1)
+		lregs.gen++;		/* an unfinished RIS frame starts again */
+	for (i = 0; i < 4; i++) {
+		printf("ch%d:", i + 1);
+		for (set = 0; set <= LC584_ILVS; set++)
+			printf(" %s %d", lc584_ilv_names[set], lregs.late[i][set]);
+		printf(" ps\n");
+	}
+	return 0;
+usage:
+	printf("usage: late584 [<1..4> <4f|4|2|2f|1|1f|1ff> <-%d..%d ps> | default]\n", LC584_LATE_MAX_PS, LC584_LATE_MAX_PS);
+	return 1;
+}
+
+/*
  * vvar584 <1..4> att <÷10> <÷100>: the attenuator factors of an input's VAR data (the knots go);
  * vvar584 <1..4> <1|2|5> <code hex> <counts/V> <zero code> <kappa>: one knot of a gain step, codes rising;
  * vvar584 alone: the knots of each input. From cal_frame*.json by tools/lc584_proto/gaincal/vcal584.py; cal save
@@ -5171,7 +5208,9 @@ static size_t wave_seq_lc584(const struct wave_req *req, uint32_t seq, uint8_t *
 	const uint64_t t0 = rtems_clock_get_uptime_nanoseconds();
 	struct lc584_acq_info ai;
 	static int8_t part[WAVE_POINTS_MAX];	/* cmd_lock */
-	unsigned k, j, c, nch = 0, per, group, step, slots, id, chs[4];
+	unsigned k, j, c, nch = 0, per, group, step, slots, id, chs[4], n, from;
+	double ask;
+	bool margins;
 	uint8_t recs[4];
 
 	wave_hdr_init(h, seq, 0);
@@ -5240,7 +5279,11 @@ static size_t wave_seq_lc584(const struct wave_req *req, uint32_t seq, uint8_t *
 		h->seg_time = (float)seq_time(k);
 		goto good;
 	}
-	per = wave_seq_share(l584s.count, l584s.points, &group, &step);
+	/* the points of a segment that are on the screen, which move with its trigger; the others are margins */
+	ask = l584.post > 0 ? -(double)l584.post / l584s.decim : l584s.points * l584s.pct / 100;
+	n = wave_seq_part(req, l584s.points, 0, &from);
+	margins = (l584s.points - n) * 6 > n;		/* worth reading the points instead of the extremes of all samples */
+	per = wave_seq_share(l584s.count, n, &group, &step);
 	slots = (l584s.done + group - 1) / group;
 	h->points = (uint16_t)(slots * per);
 	h->roll_first = (l584s.count + group - 1) / group * per;
@@ -5248,20 +5291,33 @@ static size_t wave_seq_lc584(const struct wave_req *req, uint32_t seq, uint8_t *
 	for (k = 0; k < l584s.done; k++) {
 		if (seq_fetch(k, &ai) != 0)
 			goto fail;
+		/* the trigger's place as the segment's own frame has it */
+		wave_seq_part(req, l584s.points, (double)(float)(ai.pos / l584s.decim) - ask, &from);
 		for (c = 0; c < nch; c++) {
 			int8_t *d = data + c * h->points + k / group * per;
 
 			if (per > 2) {
-				const unsigned dec = step * l584s.decim, n = l584s.points / step;
+				const unsigned dec = step * l584s.decim;
 
-				if (lc584_in_read(&bus, &lregs, (int)chs[c], 0, part, n, dec, l584.stride && dec > 1) != 0)
+				if (lc584_in_read(&bus, &lregs, (int)chs[c], from * l584s.decim, part, n / step, dec,
+				    l584.stride && dec > 1) != 0)
 					goto fail;
-				wave_extremes(d, per, part, n);
+				wave_extremes(d, per, part, n / step);
 				continue;
 			}
 			if (k % group == 0) {
 				d[0] = INT8_MAX;
 				d[1] = INT8_MIN;
+			}
+			if (margins) {
+				if (lc584_in_read(&bus, &lregs, (int)chs[c], from * l584s.decim, part, n, l584s.decim,
+				    l584.stride && l584s.decim > 1) != 0)
+					goto fail;
+				for (j = 0; j < n; j++) {
+					d[0] = part[j] < d[0] ? part[j] : d[0];
+					d[1] = part[j] > d[1] ? part[j] : d[1];
+				}
+				continue;
 			}
 			/* the MNX427s found them on the way */
 			for (j = lc584_in_recs(&lregs, (int)chs[c], recs); j-- > 0; ) {
@@ -6320,6 +6376,7 @@ LOCKED(cmd_roll584)
 LOCKED(cmd_vcal584)
 LOCKED(cmd_ilv584)
 LOCKED(cmd_level584)
+LOCKED(cmd_late584)
 LOCKED(cmd_lz584)
 LOCKED(cmd_zero584)
 LOCKED(cmd_probe584)
@@ -6411,6 +6468,8 @@ static rtems_task Init(rtems_task_argument arg)
 	    "[<Hz>] [<mV>]]: LC584 CAL BNC", cmd_calbnc_locked);
 	rtems_shell_add_cmd("level584", "adapter", "level584 [<1..4> <scale> <centre div> [<half hyst div>] | default]: LC584 trigger level "
 	    "(cal save keeps it)", cmd_level584_locked);
+	rtems_shell_add_cmd("late584", "adapter", "late584 [<1..4> <set> <ps> | default]: LC584 trigger mark by input and "
+	    "channel use (cal save keeps it)", cmd_late584_locked);
 	rtems_shell_add_cmd("ilv584", "adapter", "ilv584 [<set> <1..4> <gain x4> <offset x4> <delay x4> | ref ...]: "
 	    "trims for combined channels", cmd_ilv584_locked);
 	rtems_shell_add_cmd("vcal584", "adapter", "vcal584 [<1..4> <range> <gain> <zero> <codes per div>]: LC584 V/div "

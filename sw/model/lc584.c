@@ -786,6 +786,18 @@ static uint64_t dig_ps(const struct lc584_regs *r)
 	return lc584_period_ps(r) * comb_of(r);
 }
 
+/* the interleave set of the channel use and rate; LC584_ILVS: the trims alone */
+static unsigned ilv_set(const struct lc584_regs *r)
+{
+	const unsigned c = comb_of(r);
+
+	if (c == 1)
+		return dig_ps(r) <= 500 ? LC584_ILV_4F : LC584_ILVS;
+	if (c == 2)
+		return div_n(r) == 1 ? LC584_ILV_2F : LC584_ILV_2;
+	return r->over8 ? LC584_ILV_1FF : div_n(r) == 1 ? LC584_ILV_1F : LC584_ILV_1;
+}
+
 /*
  * The pipeline latency 9.3.0 allows for, in samples of the input: its table at 0xa3214 for 1, 2 and 4 digitizers an
  * input, and twice the row of two at 8 GS/s, which runs with the clock of two
@@ -989,6 +1001,14 @@ int lc584_level_set(struct lc584_regs *r, int src, float scale, float centre, fl
 	if (src < 0 || src > 3 || !level_ok(&l))
 		return -EINVAL;
 	r->level[src] = l;
+	return 0;
+}
+
+int lc584_late_set(struct lc584_regs *r, int src, unsigned set, int ps)
+{
+	if (src < 0 || src > 3 || set > LC584_ILVS || ps < -LC584_LATE_MAX_PS || ps > LC584_LATE_MAX_PS)
+		return -EINVAL;
+	r->late[src][set] = (int16_t)ps;
 	return 0;
 }
 
@@ -1509,7 +1529,8 @@ static int64_t to_block(const struct lc584_acq_info *ai)
 /* ps from the start of the record to the end of the stop block, not rounded to samples */
 static int64_t to_start(const struct lc584_regs *r, const struct lc584_acq_info *ai)
 {
-	const int32_t skew = r->trig_skew_ps + (r->smart.type == LSM_SLEW ? LC584_SLEW_SKEW_PS : 0);
+	const int32_t skew = r->trig_skew_ps + (r->smart.type == LSM_SLEW ? LC584_SLEW_SKEW_PS : 0) +
+	    r->late[r->trig.src & 3][ilv_set(r)];
 
 	return to_block(ai) - skew + ((int64_t)r->post * LC584_MAM_BLOCK + r->delay) * (int64_t)dig_ps(r) -
 	    (int64_t)(latency(r) * lc584_period_ps(r));
@@ -2787,7 +2808,7 @@ int lc584_cal_pack(const struct lc584_regs *r, uint8_t *buf, unsigned len)
 	unsigned n = CAL_HEAD + sizeof(r->vcal) + sizeof(r->trim) + sizeof(r->var), at = n;
 	uint32_t s;
 
-	n += sizeof(r->ilv) + sizeof(r->ref_gain) + sizeof(r->ref_offset) + sizeof(r->level) + sizeof(r->lz);
+	n += sizeof(r->ilv) + sizeof(r->ref_gain) + sizeof(r->ref_offset) + sizeof(r->level) + sizeof(r->lz) + sizeof(r->late);
 	if (len < n + 4)
 		return -ENOSPC;
 	memcpy(buf, "L584", 4);
@@ -2801,8 +2822,9 @@ int lc584_cal_pack(const struct lc584_regs *r, uint8_t *buf, unsigned len)
 	memcpy(buf + at, r->ilv, sizeof(r->ilv));
 	memcpy(buf + at + sizeof(r->ilv), r->ref_gain, sizeof(r->ref_gain));
 	memcpy(buf + at + sizeof(r->ilv) + sizeof(r->ref_gain), r->ref_offset, sizeof(r->ref_offset));
-	memcpy(buf + n - sizeof(r->lz) - sizeof(r->level), r->level, sizeof(r->level));
-	memcpy(buf + n - sizeof(r->lz), r->lz, sizeof(r->lz));
+	memcpy(buf + n - sizeof(r->late) - sizeof(r->lz) - sizeof(r->level), r->level, sizeof(r->level));
+	memcpy(buf + n - sizeof(r->late) - sizeof(r->lz), r->lz, sizeof(r->lz));
+	memcpy(buf + n - sizeof(r->late), r->late, sizeof(r->late));
 	s = cal_sum(buf, n);
 	buf[n] = (uint8_t)(s >> 24);
 	buf[n + 1] = (uint8_t)(s >> 16);
@@ -2815,7 +2837,7 @@ int lc584_cal_unpack(struct lc584_regs *r, const uint8_t *buf, unsigned len)
 {
 	/*
 	 * version 1 the table alone (the ADC trims stay mid-scale), 2 and the trims, 3 VAR, 4 the interleave, 5 the levels
-	 * (scale and centre), 6 with the hysteresis, 7 the 50 ohm path
+	 * (scale and centre), 6 with the hysteresis, 7 the 50 ohm path, 8 the trigger's place
 	 */
 	const unsigned ver = len >= 5 ? buf[4] : 0;
 	unsigned n = CAL_HEAD + sizeof(r->vcal) + (ver >= 2 ? sizeof(r->trim) : 0) + (ver >= 3 ? sizeof(r->var) : 0);
@@ -2824,7 +2846,7 @@ int lc584_cal_unpack(struct lc584_regs *r, const uint8_t *buf, unsigned len)
 	uint32_t s;
 
 	n += ver >= 4 ? sizeof(r->ilv) + sizeof(r->ref_gain) + sizeof(r->ref_offset) : 0;
-	n += 4 * level + (ver >= 7 ? sizeof(r->lz) : 0);
+	n += 4 * level + (ver >= 7 ? sizeof(r->lz) : 0) + (ver >= 8 ? sizeof(r->late) : 0);
 	if (ver < 1 || ver > LC584_CAL_VERSION || len != n + 4 || memcmp(buf, "L584", 4) != 0 ||
 	    (unsigned)(buf[6] << 8 | buf[7]) != n - CAL_HEAD)
 		return -EINVAL;
@@ -2847,6 +2869,11 @@ int lc584_cal_unpack(struct lc584_regs *r, const uint8_t *buf, unsigned len)
 	} else {
 		lc584_ilv_default(r);
 	}
+	memset(r->late, 0, sizeof(r->late));
+	if (ver >= 8) {
+		n -= sizeof(r->late);
+		memcpy(r->late, buf + n, sizeof(r->late));
+	}
 	memset(r->lz, 0, sizeof(r->lz));
 	lc584_zero_clear(r);
 	if (ver >= 7) {
@@ -2862,7 +2889,7 @@ int lc584_cal_unpack(struct lc584_regs *r, const uint8_t *buf, unsigned len)
 	return 0;
 }
 
-const char *const lc584_ilv_names[LC584_ILVS] = { "4f", "2", "2f", "1", "1f", "1ff" };
+const char *const lc584_ilv_names[LC584_ILVS + 1] = { "4f", "2", "2f", "1", "1f", "1ff", "4" };
 
 void lc584_ilv_default(struct lc584_regs *r)
 {
@@ -2885,18 +2912,6 @@ void lc584_ilv_default(struct lc584_regs *r)
 	memcpy(r->ilv[LC584_ILV_1F].delay, d1f, 16);
 	memcpy(r->ilv[LC584_ILV_1FF].delay, d1ff, 16);
 	r->trims_known = false;
-}
-
-/* the interleave set of the channel use and rate; LC584_ILVS: the trims alone */
-static unsigned ilv_set(const struct lc584_regs *r)
-{
-	const unsigned c = comb_of(r);
-
-	if (c == 1)
-		return dig_ps(r) <= 500 ? LC584_ILV_4F : LC584_ILVS;
-	if (c == 2)
-		return div_n(r) == 1 ? LC584_ILV_2F : LC584_ILV_2;
-	return r->over8 ? LC584_ILV_1FF : div_n(r) == 1 ? LC584_ILV_1F : LC584_ILV_1;
 }
 
 static uint16_t trim_code(int v)

@@ -2965,10 +2965,27 @@ Firmware 1224-1426, `lc584_use()`; the CAL output on BNC 1, the other inputs ope
   - All 54 frames complete, at 20, 50, 100 and 250 ps and 20 kHz to 1 MHz. At 20 ps a point (25 sets): 17 to 20 ms a
     frame, 100 to 400 triggers, counted in whole batches of 100.
   - A rising edge at 20 ps against the mean of 60 single shots at 8 GS/s: 90 ps later, and with that taken off at most
-    1.6 counts different (rms 0.7), steepest 105 counts/ns. Where the 90 ps come from is not known.
+    1.6 counts different (rms 0.7), steepest 105 counts/ns. The 90 ps are the trigger's fixed
+    time, which is not the same with four inputs and with one (below).
   - From point to point rms 1.4 counts, worst 6.
   - 500 Hz in requests of 40 ms: 15, 21, 23, 23, 25 of 25 sets. AUTO without a trigger shows an untriggered record.
   - Not measured: signals from another generator, delay after the trigger, inputs 2 to 4.
+- **Below 1 ns/div** (2026-12-30, scopegui r0.59, firmware 1230-1331; `tools/fast584.py`, the CAL square wave of 1 V on BNC 3
+  through the AP020): 200 ps/div with one input at 8 GS/s, 500 ps/div with two at 4 GS/s, 100 ps/div in RIS (docs/20 §3).
+  - The short frames the screen asks for (49, 53 and 83 points) are complete and at most 1.3 counts from long records of the
+    same rate; 1 to 2 ms each, RIS 12 ms. All four on the real screen.
+  - The record crosses the trigger level after the trigger's mark, ns, 60 frames a slope:
+
+    | Inputs | Rising | Falling | Spread (sd) | Fixed time | Divisions at the fastest |
+    |---|---|---|---|---|---|
+    | 1, 8 GS/s | 0.279 | 0.254 | 0.016 to 0.026 | 0.27 | 1.3 |
+    | 2, 4 GS/s | 0.172 | 0.123 | 0.013 to 0.019 | 0.15 | 0.3 |
+    | 4, 2 GS/s | 0.425 | 0.404 | 0.024 to 0.028 | 0.41 | 0.4 |
+    | RIS (4) | 0.398 | 0.372 | 0.010 to 0.012 | 0.39 | 3.9 |
+
+    Both slopes agree, so it is not the hysteresis (§11.36) but a time of the input's own, and it changes with the number of
+    inputs in use. RIS has that of four inputs. §11.36 has 0.24 ns for input 1 and 0.08 for input 2.
+  - Corrected since: §11.44.
 - An unfinished frame starts again when a setting changes: `lregs.gen`, and the gain and offset DACs, which `gen` does
   not count.
 
@@ -3630,7 +3647,9 @@ and the adapter's netlist with BCK at 20 MHz (`sim.py`, three delay corners).
   100 ms. So nothing is acquired for 100 ms after a run with an input at DC 1 MΩ, 150 ms with one at AC 1 MΩ (fw 1230-1215). The first
   frame of an open input at 2 mV/div is then still 0.10 to 0.16 div from where it settles, against 0.4 div and off the screen.
 - With CAL on input 2, the run that was due came once and first, before plain frames (the picture stands for 0.27 s), a sequence of
-  10 segments and a roll, and all three worked [measured]. Not tried: a change of temperature, the hourly run, RIS [open].
+  10 segments and a roll, and all three worked [measured]. A change of temperature: in the first 3.3 minutes after a
+  cold start, the board going from 12 to 19 °C, it ran 7 times without a failure, the last at 19.0 °C [measured 2026-12-30]. Not
+  tried: the hourly run, RIS [open].
 
 ### 11.43 ProBus: the AP020 FET probe (2026-12-30)
 
@@ -3700,3 +3719,58 @@ and the adapter's netlist with BCK at 20 MHz (`sim.py`, three delay corners).
   Offsets above 1 V at the tip are not measured: they need a higher known voltage [open].
 - **The trigger level's volts** on the screen now have the offset in them, on every input: `level584.py` found the level at the same place on the screen with
   offsets of -2.5 to +0.5 div (§11.30), so the source's voltage there is (level - offset) x V/div.
+
+### 11.44 The trigger's mark by input and channel use (2026-12-30)
+
+- **Seen** below 1 ns/div (§11.26): the record crosses the trigger level after the mark by a time that is the same on rising
+  and falling edges, 0.15 to 0.41 ns on channel 3. §11.24's table for input 1 has the same in it: 125 ps with four inputs at
+  2 GS/s, -95 with two at 4 GS/s, 30 with one at 8 GS/s, all with a spread of about 20 ps. `LC584_TRIG_SKEW_PS` (§11.23) is one
+  number for all of them.
+- **Why it depends on both** [inferred]: the input, because its comparator and its samples have paths of their own; the channel
+  use and rate, because each interleave set has other digitizers and delay codes (§11.12, §11.24).
+- **In the firmware:** `r->late[input][set]`, ps, added to the trigger's place in `to_start()`, so for frames, RIS, Sequence and
+  bursts alike. The sets are those of `ilv584`, and `4` for four inputs below 2 GS/s, which has none. The input is the
+  trigger's source; the other traces of the frame move with it. `late584 [<1..4> <set> <ps> | default]` shows and sets
+  them, `cal save` keeps them: `cal584.bin` **version 8**, 56 bytes more. Versions 1 to 7 still load, with no correction. An
+  older firmware refuses version 8: keep the version-7 copy (tools/lc584_proto/calibration/2026-12-30).
+- `tools/late584.py HOST CH [--x10] [--set]` measures an input with the CAL signal, both slopes in each set and with two
+  inputs each partner, sets the times and measures again.
+- **On the scope** (firmware 1230-1453; the CAL signal by cable, on input 3 through the AP020; 60 edges a slope). The times, ps:
+
+  | Input | 4, 2 GS/s and RIS (`4f`) | 4, slower (`4`) | 2, 4 GS/s (`2f`) | 2, slower (`2`) | 1, 8 GS/s (`1ff`) | 1, 4 GS/s (`1f`) | 1, slower (`1`) |
+  |---|---|---|---|---|---|---|---|
+  | 1 | 241 | 309 | 14 | 90 | 137 | 110 | 87 |
+  | 2 | 240 | 296 | 54 | 116 | 179 | 149 | 130 |
+  | 3 | 351 | 430 | 80 | 139 | 201 | 174 | 163 |
+  | 4 | 300 | 346 | 55 | 93 | 178 | 152 | 133 |
+
+  - With them set, both slopes' mean is within 5 ps in most sets and 23 ps in all. The largest are two inputs at 2 GS/s,
+    where the partner decides which pair of digitizers an input gets: 40 to 45 ps between them on inputs 2 and 3.
+  - The same at 10 to 100 mV/div (20 to 100 at the tip): within 22 ps. What is left of the hysteresis puts each slope
+    up to 36 ps to its side.
+  - RIS and 8 GS/s, 90 ps apart in §11.26, are now within 20 ps (input 4, `tools/fast584.py`).
+  - Input 3 the same after a restart of the adapter (351 and 199 ps against 351 and 201), and within 5 ps over a minute. But
+    some 4 minutes after the scope was switched on all its times were 65 ps longer: the warm-up.
+  - **Warm-up** [measured 2026-12-30, input 2 through the AP020, both slopes' mean, after 65 minutes switched off]: the edge comes
+    187 ps after the mark 1.6 minutes after the start and 121 ps after 3.2 minutes, against 32 ps 12 minutes after a start (one
+    input at 8 GS/s: 181, 110 and 19). That fits an exponential of 175 s within 2 ps, and gives 70 ps at 4 minutes, as seen on
+    input 3. So less than 10 ps is left after some 10 minutes [from the fit]. Not corrected: 0.16 ns is a division only at the
+    fastest time bases. Run `tools/late584.py --set` 15 minutes after the start or later.
+  - Saved, `cal584.bin` version 8 (tools/lc584_proto/calibration/2026-12-30b).
+- Not measured: the SMART types with it (they get the same times), other inputs' traces against the trigger's.
+
+### 11.45 All segments of a sequence without the margins (2026-12-30)
+
+- A segment has more points than the screen's 10 divisions: 1 % on both sides, and at the fastest time bases 16 points each for
+  the interpolation (docs/20 §3). The frame of all segments put them all into a segment's share: at 200 ps/div 49 points for
+  the 16 on the screen, so a segment looked three times as long as it is. At 50 ns/div and slower it is 2 to 5 %.
+- A request of version 2 now says which points are the screen's, for the trigger at the point asked for (`hist_from`,
+  `hist_to`; `seq_points()` in sw/ui/ui.c). The adapter moves them with each segment's own trigger (`wave_seq_part()`). An older
+  firmware ignores them, and a request without them (`tools/seq584.py`) gets all points as before.
+- Many segments, of which only the minimum and maximum are shown: where the margins are more than a sixth of the screen's
+  points the adapter reads the points themselves, as the MNX427s' extremes are over all samples.
+- `tools/overview584.py HOST [CH] [--x10]` compares each segment's share with that segment's own frame.
+- On the scope 2026-12-30 (firmware 1230-1544, scopegui r0.60), CAL on channel 2 through the AP020: 0 bad at 8, 4 and
+  2 GS/s with 10, 100, 600 and 3000 segments (up to 16 segments compared in each). The frame of all segments takes 2 ms for 10
+  segments, 0.3 s for 3000 at the fastest time bases and 0.64 s for 3000 at 10 ns/div. The screen at 200 ps/div and 1 ns/div
+  shows each segment's edge in the middle of its share.

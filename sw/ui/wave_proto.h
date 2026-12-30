@@ -22,7 +22,9 @@
  * other, WAVE_SEQ_ALL all of them again. WAVE_ST_RETRY: there is none (any more).
  * All segments: one after the other in equal shares of roll_first points, of which the first hdr.points are there; with
  * less than 16 for each, pairs of a segment's (or several segments') minimum and maximum; a segment with more points
- * than its share is evenly divided into pairs of extremes, in the order they come.
+ * than its share is evenly divided into pairs of extremes, in the order they come. A request of version 2 (without
+ * WAVE_REQ_HIST) says with hist_from and hist_to which of a segment's points are the screen's, for the trigger at the point
+ * asked for: only these are in it then, moved with each segment's trigger (wave_seq_part()).
  *
  * RIS (the LC584 after tb584 ... ris): a frame is put together from many triggers. Until it is complete an answer has
  * WAVE_ST_TIMEOUT, and the next request goes on with it; with WAVE_REQ_AUTO it comes after timeout_ms as far as it is.
@@ -92,7 +94,7 @@ struct wave_req {
 	uint8_t trig_pct;		/* trigger position in the record, percent from the start; 0 = 50 */
 	uint16_t roll_pos;		/* roll: the low 16 bits of the next point wanted (hdr.roll_first + hdr.points);
 					   sequence: the segment; burst: wave_req_burst() */
-	uint16_t hist_from, hist_to;	/* histogram: the first point and the one after the last */
+	uint16_t hist_from, hist_to;	/* histogram, or all segments of a sequence: the first point and the one after the last */
 	uint8_t cross_mask;		/* level crossings: of these channels */
 	uint8_t edge_mask;		/* and the times of the edges there: of these */
 	uint8_t zero[2];
@@ -260,6 +262,24 @@ static inline unsigned wave_peak_group(unsigned points, uint32_t decim)
 static inline uint32_t wave_roll_from(uint32_t wr, uint16_t roll_pos)
 {
 	return wr - (uint16_t)(wr - roll_pos);
+}
+
+/*
+ * All segments of a sequence: the points of a segment that are the screen's, and *from, the first of them, in the segment
+ * whose trigger lies late points after the one asked for.
+ */
+static inline unsigned wave_seq_part(const struct wave_req *r, unsigned points, double late, unsigned *from)
+{
+	unsigned n;
+	double at;
+
+	*from = 0;
+	if (r->version < 2 || r->hist_to > points || r->hist_to < r->hist_from + 2u)
+		return points;
+	n = r->hist_to - r->hist_from;
+	at = r->hist_from + late + 0.5;
+	*from = !(at >= 1) ? 0 : at >= points - n ? points - n : (unsigned)at;
+	return n;
 }
 
 /*

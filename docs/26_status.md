@@ -82,8 +82,9 @@ The adapter's DS3231 (I2C2, 0x68) keeps the time for both computers, in UTC. The
   after all, its time goes over both.
 - **BBB:** takes its date from the chip at boot, unless the chip's OSF bit says that it has stopped, and from `rtc set`. Files on its card
   get this date (UTC). `rtc` shows both clocks.
-- **Battery:** J8, a CR2032 (docs/12). Without one the chip runs as long as the scope is on: the time survives a restart of either
-  computer, not the scope's power switch. Nothing changes in the software when a battery comes.
+- **Battery:** J8, a CR2032 (docs/12), fitted 2026-12-30. Without one the chip runs as long as the scope is on: the time survives a
+  restart of either computer, not the scope's power switch. The software is the same with and without. The chip cannot report
+  its battery: a flat one shows as "none in the adapter" in the log of `lc-adapterd` after a power-off.
 - Code: `sw/board/ds3231.c` (host test: every day of 2000-2099), `date_from_chip()` and `rtc` in `sw/app/adaptertest/init.c`,
   `take_time()` and `give_time()` in `lc-adapterd`.
 
@@ -96,4 +97,6 @@ The adapter's DS3231 (I2C2, 0x68) keeps the time for both computers, in UTC. The
   and no more later. Texts of the System page and the processor use corrected in r0.52, installed and checked the same day.
 - The clock (§4) on the scope 2026-12-29 (firmware 1229-2053, `lc-adapterd` r0.3, scopegui r0.53): the first BBB start found the chip
   without a time, the service set it within 0.01 s of the second, and the next start took the date from it. Without a network only
-  tried as a dry run (`lc-adapterd --settime`, prints instead of setting) and against a stand-in BBB; no battery yet.
+  tried as a dry run (`lc-adapterd --settime`, prints instead of setting) and against a stand-in BBB.
+- The battery on the scope 2026-12-30: after 65 minutes switched off the BBB took its date from the chip, and `lc-adapterd` set the
+  AI-64, 3886 s behind, by it before the network was there. The network time 36 s later agreed within a second.

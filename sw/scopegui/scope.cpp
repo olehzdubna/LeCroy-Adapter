@@ -131,14 +131,14 @@ Scope::Scope(QObject *parent)
 	host.sequence = hostSequence;
 	ui_init(u, &host);
 	u->sample_min_ns = 0.5;		// LC584: 2 GS/s with four channels
-	u->tdiv_min = 0;		// 1 ns/div: LcScreen::drawTraces interpolates
+	u->tdiv_min = 0;		// 1 ns/div, faster with one or two inputs (ui_tdiv_low): LcScreen::drawTraces interpolates
 	u->range_max = UI_RANGES - 1;	// and 10 V/div, and VAR (any V/div, lc584_vert_var)
 	u->var_ok = true;
 	u->rec_max = 2000000;		// "record up to": an LC584AL, both MAM424s of a path (lc584_acq_max)
 	u->comb_ok = true;		// Channel Use: 4 GS/s and 4 M on two inputs, 8 GS/s and 8 M on one
 	u->delay_ok = true;		// post-trigger delay (tb584 ... exact <post>)
 	u->smart_ok = true;		// pulse width, interval and dropout (trig584 width, interval, dropout; docs/12 §11.27)
-	u->ris_ok = true;		// RIS, to 200 ps/div (tb584 ... ris, docs/12 §11.26)
+	u->ris_ok = true;		// RIS, to 100 ps/div (tb584 ... ris, docs/12 §11.26)
 	u->seq_ok = true;		// Sequence (seq584, docs/12 §11.25)
 	u->roll_from_s = 0.1;		// roll from 100 ms/div (WAVE_REQ_ROLL, docs/12 §11.22)
 	ui_apply_all(u);
