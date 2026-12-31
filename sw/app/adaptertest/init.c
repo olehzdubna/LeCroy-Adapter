@@ -144,16 +144,12 @@ static struct {
 	bool off;		/* zero584 auto off */
 	uint8_t raw;		/* front ends set by hand since their last vert: left alone */
 	uint64_t set_ns;	/* the last vert */
-	uint64_t at_ns[4][2];	/* the last try */
-	float temp[4][2];	/* the board's then */
+	struct lc584_zero_plan plan[4][2];	/* when the next one is due */
 	uint64_t hold_ns;	/* no acquisitions until then */
 	unsigned runs, fails, ms;
 	int rv;
 } zc;
 #define ZERO_QUIET_NS	500000000u		/* not while a V/div knob turns */
-#define ZERO_AGAIN_NS	60000000000ull		/* no sooner for the temperature, or after a failure */
-#define ZERO_LONG_NS	3600000000000ull
-#define ZERO_TEMP	1.0f			/* degrees */
 /* an input with nothing on it needs this long after the clamp, a driven one no time (docs/12 §11.42) */
 #define ZERO_HOLD_DC_MS	100u
 #define ZERO_HOLD_AC_MS	150u
@@ -972,14 +968,36 @@ static int cmd_beep(int argc, char **argv)
 static bool l584_seq_runs(void);
 static bool l584_acq_free(void);
 
+/* the offset DAC codes of a division at an input's V/div; 0: not known */
+static float l584_zero_codes(unsigned k)
+{
+	static struct {
+		float vdiv, codes;
+		int cpl;
+	} at[4];
+	struct lc584_vcal v;
+	int range;
+
+	if (at[k].vdiv != lregs.vdiv[k] || at[k].cpl != (int)lregs.cpl[k]) {
+		at[k].vdiv = lregs.vdiv[k];
+		at[k].cpl = (int)lregs.cpl[k];
+		at[k].codes = lc584_var_point(&lregs, (int)k, (double)lregs.vdiv[k], lregs.cpl[k], &range, &v) == 0 ? v.per_div : 0;
+	}
+	return at[k].codes;
+}
+
+static double uptime_s(void)
+{
+	return (double)rtems_clock_get_uptime_nanoseconds() * 1e-9;
+}
+
 /*
- * The inputs' zeros again (lc584_zero_run), as 9.3.0 does it: once an input has its V/div, on each path it is switched to, then when the
- * board is a degree warmer or colder than the last time, and every hour. Some 0.1 s, in which nothing is acquired. The
- * caller has the lock.
+ * The inputs' zeros again (lc584_zero_run): once an input has its V/div, on each path it is switched to, then as lc584_zero_plan has
+ * it. Some 0.1 s, in which nothing is acquired. The caller has the lock.
  */
 static unsigned l584_zero_due(void)
 {
-	const uint64_t now = rtems_clock_get_uptime_nanoseconds();
+	const double now = uptime_s();
 	unsigned k, in = 0, first = 0;
 	bool due = false;
 
@@ -987,15 +1005,19 @@ static unsigned l584_zero_due(void)
 		return 0;
 	for (k = 0; k < 4; k++) {
 		const unsigned p = lregs.fe[k] & LFE_HZ ? 0 : 1;
-		const uint64_t age = now - zc.at_ns[k][p];
+		struct lc584_zero_plan *z = &zc.plan[k][p];
 
 		if (!(lregs.inputs & ~zc.raw & (1u << k)) || !(lregs.vdiv[k] > 0) || (p == 1 && !(lregs.lz[k].att[0] > 0)))
 			continue;
 		in |= 1u << k;
 		if (!lregs.zset[k][p])
-			first |= zc.at_ns[k][p] == 0 || age > ZERO_AGAIN_NS ? 1u << k : 0;
-		else if (age > ZERO_LONG_NS || (age > ZERO_AGAIN_NS && fabsf(probes.temp - zc.temp[k][p]) >= ZERO_TEMP))
+			z->set = false;			/* new tables */
+		if (!lc584_zero_due(z, now, probes.temp, l584_zero_codes(k)))
+			continue;
+		if (z->set)
 			due = true;
+		else
+			first |= 1u << k;
 	}
 	return due ? in : first;
 }
@@ -1015,9 +1037,7 @@ static int l584_zero(unsigned inputs)
 
 		if (!(inputs & (1u << k)))
 			continue;
-		zc.at_ns[k][p] = t0;
-		if (done & (1u << k))
-			zc.temp[k][p] = probes.temp;
+		lc584_zero_took(&zc.plan[k][p], (double)t0 * 1e-9, probes.temp, done & (1u << k), lregs.zshift[k][p]);
 		if (p == 0 && hold < ZERO_HOLD_AC_MS)
 			hold = lregs.cpl[k] == CPL_AC1M ? ZERO_HOLD_AC_MS : ZERO_HOLD_DC_MS;
 	}
@@ -1086,7 +1106,7 @@ static void l584_zero_watch(void)
  */
 static int cmd_zero584(int argc, char **argv)
 {
-	const uint64_t now = rtems_clock_get_uptime_nanoseconds();
+	const double now = uptime_s();
 	int rv = 0;
 	unsigned k, p;
 
@@ -1113,7 +1133,7 @@ static int cmd_zero584(int argc, char **argv)
 	} else if (argc == 2 && strcmp(argv[1], "clear") == 0) {
 		zc.off = true;
 		lc584_zero_clear(&lregs);
-		memset(zc.at_ns, 0, sizeof(zc.at_ns));
+		memset(zc.plan, 0, sizeof(zc.plan));
 	} else if (argc != 1) {
 		printf("usage: zero584 [now | auto on|off | clear]\n");
 		return 1;
@@ -1125,10 +1145,16 @@ static int cmd_zero584(int argc, char **argv)
 		for (p = 0; p < 2; p++)
 			if (lregs.zset[k][p])
 				printf(" %s %+.1f codes, %.1f C, %lu s ago%s", p == 0 ? "1 Mohm" : "50 ohm and grounded",
-				    (double)lregs.zshift[k][p], (double)zc.temp[k][p],
-				    (unsigned long)((now > zc.at_ns[k][p] ? now - zc.at_ns[k][p] : 0) / 1000000000u),
-				    p == 0 && lregs.zset[k][1] ? ";" : "");
-		printf("%s\n", lregs.zset[k][0] || lregs.zset[k][1] ? "" : " the table's");
+				    (double)lregs.zshift[k][p], (double)zc.plan[k][p].temp,
+				    (unsigned long)fmax(now - zc.plan[k][p].try_s, 0), p == 0 && lregs.zset[k][1] ? ";" : "");
+		p = lregs.fe[k] & LFE_HZ ? 0 : 1;
+		if (!lregs.zset[k][0] && !lregs.zset[k][1])
+			printf(" the table's\n");
+		else if (!lregs.zset[k][p])
+			printf("\n");
+		else
+			printf("; %.2f codes a minute, again after %.0f s\n", 60 * (double)zc.plan[k][p].rate,
+			    lc584_zero_wait(&zc.plan[k][p], l584_zero_codes(k)));
 	}
 	return 0;
 }
@@ -1260,13 +1286,13 @@ static void l584_probe_new(int k)
 }
 
 /*
- * The LC584 every 30 ms: the overload of the inputs on 50 ohm, and twice a second the ADC0858 with the probes' rings
+ * The LC584 every 30 ms: the overload of the inputs on 50 ohm, EXT's too, and twice a second the ADC0858 with the probes' rings
  * (about 1 ms), but not into a sequence. It waits up to a second for a moment when nobody has the bus.
  */
 static void lc_watch(void)
 {
 	static unsigned since, dead;
-	unsigned hit, k, on = 0;
+	unsigned hit, k, on = lregs.ext.ohm50;
 	uint8_t v[8], c;
 
 	for (k = 0; k < 4; k++)
@@ -1280,6 +1306,8 @@ static void lc_watch(void)
 		for (k = 0; k < 4; k++)
 			if (hit & (1u << k))
 				printf("OVERLOAD on ch%u: grounded\n", k + 1);
+		if (hit & LC584_OVL_EXT)
+			printf("OVERLOAD on EXT: 1 Mohm\n");
 	}
 	l584_zero_watch();
 	if (++since < (dead < 3 ? 16 : 330) || l584_seq_runs())
@@ -2647,10 +2675,11 @@ static struct {
 	uint32_t rec;		/* record in samples of the hardware rate (tb584) */
 	int64_t post;		/* samples from the trigger to the record (post-trigger delay), 0 = none */
 	unsigned ris;		/* RIS: steps to a sample of 500 ps, rec and post count these; 0 = off */
-	int src;		/* trigger source: front end 0..3 (BNC 1..4) */
+	int src;		/* trigger source: front end 0..3 (BNC 1..4), and with hw LC584_SRC_EXT, LC584_SRC_LINE */
 	bool falling;
-	float level;		/* counts; the lower level of a runt or slew */
+	float level;		/* counts, EXT: volts x LC584_COUNTS_PER_DIV; the lower level of a runt or slew */
 	float upper;		/* and its upper one */
+	float window;		/* the edge trigger's window, this far on both sides of the level; 0 = none, a slope */
 	bool hw;		/* the hardware trigger (docs/12 §11.23); else lc584_edge() */
 	uint8_t cpl;		/* its coupling, enum lc584_tcpl */
 	bool stride;		/* decimated reads with lc584_rec_read()'s stride (docs/12 §11.18) */
@@ -2659,6 +2688,21 @@ static struct {
 static unsigned l584_cross_bad;		/* frames whose level crossings failed (wave_cross_find) */
 static int8_t l584_src[100000];
 static int l584_trig_apply(void);
+
+/* the edge trigger's slope as wave_hdr.trig_slope has it */
+static uint8_t l584_slope(void)
+{
+	return l584.window > 0 && l584.hw && lregs.smart.type == LSM_EDGE ? WAVE_SLOPE_WINDOW : l584.falling;
+}
+
+/* the trigger part of a frame header; src: the source the frame was taken with */
+static void l584_trig_hdr(struct wave_hdr *h, int src)
+{
+	h->trig_src = (uint8_t)(src + 1);
+	h->trig_slope = l584_slope();
+	h->trig_level_div = src < 4 ? l584.level / LC584_COUNTS_PER_DIV : NAN;
+}
+
 static void l584_delay(void *ctx, unsigned ms);
 
 /*
@@ -2933,7 +2977,7 @@ static int l584_init(model_log_fn log)
 		printf("lc584 init: %s\n", rv == 0 ? "done" : rv == -EIO ? "done, with failed steps" :
 		    "no LC584 acquisition board");
 	zc.raw = 0;
-	memset(zc.at_ns, 0, sizeof(zc.at_ns));
+	memset(zc.plan, 0, sizeof(zc.plan));
 	memset(pb, 0, sizeof(pb));	/* the probes again, by the next scan */
 	l584.rec = 1072;		/* lc584_init: 100 MS/s */
 	l584.ris = 0;
@@ -3137,10 +3181,14 @@ static int cmd_tb584(int argc, char **argv)
 /* the trig584 setting to the hardware, the level by the input's line and, for an edge, its hysteresis (level584) */
 static int l584_trig_apply(void)
 {
-	const uint16_t code = lc584_two_levels(&lregs, l584.src, l584.falling, l584.level / LC584_COUNTS_PER_DIV,
-	    l584.upper / LC584_COUNTS_PER_DIV);
+	const bool window = l584_slope() == WAVE_SLOPE_WINDOW;
+	const int cpl = (l584.cpl == LTC_HF && lregs.smart.type != LSM_EDGE ? LTC_AC : l584.cpl) |	/* as 9.3.0 */
+	    (window ? LTC_WINDOW : 0);
+	const uint16_t code = lc584_two_levels(&lregs, l584.src, l584.falling, cpl,
+	    (window ? l584.level - l584.window : l584.level) / LC584_COUNTS_PER_DIV,
+	    (window ? l584.level + l584.window : l584.upper) / LC584_COUNTS_PER_DIV);
 
-	return lc584_trig_set(&bus, &lregs, l584.src, l584.falling, l584.cpl, code, delay_ms, NULL);
+	return lc584_trig_set(&bus, &lregs, l584.src, l584.falling, cpl, code, delay_ms, NULL);
 }
 
 #define L584_READ_NS(n, points)	(160ull * (n) + 1000ull * (points) + 100000u)
@@ -4256,9 +4304,14 @@ static int l584_probe(unsigned shots, uint32_t n)
 }
 
 /*
- * trig584 [<1..4> <pos|neg> <level div>]: the LC584's edge trigger. In software (lc584_edge()), or in hardware:
+ * trig584 [<1..4> <pos|neg> <level div> [dc|ac|lfrej|hfrej|hf]]: the LC584's edge trigger. In software (lc584_edge(), which
+ * takes no coupling), or in hardware (DC if none is given; HF only rising, and AC with a SMART trigger):
+ *   trig584 <1..4> win <level div> dc|ac|lfrej|hfrej <div>	(hardware, edge) when the signal leaves the level +- div (docs/12 §11.49)
+ *   trig584 ext|ext5 pos|neg|win <level V> ...	(hardware) the external input, 1.2 V or through its divider 6 V: every level that the
+ *				channels have in div is in volts; trig584 ext50 on|off: on 50 ohm
+ *   trig584 line pos|neg	(hardware) the mains, an edge trigger whatever the type is (docs/12 §11.50)
  *   trig584 hw on|off		(on after lc584 init; off disconnects the trigger's sources)
- *   trig584 cpl dc|ac|lfrej|hfrej, trig584 code <threshold DAC, hex>, trig584 skew <ps>	(hardware only)
+ *   trig584 cpl dc|ac|lfrej|hfrej|hf, trig584 code <threshold DAC, hex>, trig584 skew <ps>	(hardware only)
  *   trig584 probe <shots> [<points>]	l584_probe()
  *   trig584 edge | width|interval [lt <ns>] [gt <ns>] | dropout gt <ns>	the SMART triggers (lc584_smart_set); slope neg: negative pulses,
  *				falling edges
@@ -4305,35 +4358,86 @@ static int l584_std_load(model_log_fn log)
 	return lc584_std_parse(&lregs, ee, log, NULL);
 }
 
+/* once: without them the times are some ns off, and there are none below 100 ns */
+static void l584_std_try(void)
+{
+	if (lregs.std_valid || l584.std_tried)
+		return;
+	l584.std_tried = true;
+	if (l584_std_load(NULL) != 0)
+		printf("trig584: no factory curves of the delay lines\n");
+}
+
+/* "1" .. "4", "ext", "ext5", "line", or -1 */
+static int l584_src_of(const char *s)
+{
+	return s[0] >= '1' && s[0] <= '4' && s[1] == 0 ? s[0] - '1' : strcmp(s, "ext") == 0 || strcmp(s, "ext5") == 0 ? LC584_SRC_EXT :
+	    strcmp(s, "line") == 0 ? LC584_SRC_LINE : -1;
+}
+
+static const char *l584_src_name(void)
+{
+	static const char *const names[] = { "ch1", "ch2", "ch3", "ch4", "EXT", "line" };
+
+	return l584.src == LC584_SRC_EXT && lregs.ext.div5 ? "EXT/5" : names[l584.src];
+}
+
 static int cmd_trig584(int argc, char **argv)
 {
 	static const char *const tests[] = { ">=", "<=", "inside", "outside", "any time" };
 	static const char *const types[] = { "edge", "width", "interval", "dropout", "runt", "slew" };
 	static const struct { const char *name; uint8_t cpl; } cpls[] = {
 		{ "dc", LTC_DC }, { "ac", LTC_AC }, { "lfrej", LTC_LFREJ }, { "hfrej", LTC_HFREJ },
+		{ "hf", LTC_HF },
 	};
-	int src = argc == 4 ? (int)strtol(argv[1], NULL, 10) - 1 : -1, rv = 0;
-	double lvl = argc == 4 ? strtod(argv[3], NULL) * LC584_COUNTS_PER_DIV : 0;
+	const unsigned ncpl = sizeof(cpls) / sizeof(cpls[0]);
+	const bool win = argc == 6 && strcmp(argv[2], "win") == 0;
+	const double size = win ? strtod(argv[5], NULL) : 0;
+	const int src = argc >= 3 ? l584_src_of(argv[1]) : -1;
+	const bool ext = src == LC584_SRC_EXT, ext5 = ext && argv[1][3] == '5';
+	const double least = ext ? 0.05 : 0.1, most = !ext ? 8 : ext5 ? 2 * (double)LC584_EXT5_MAX_V : 2 * (double)LC584_EXT_MAX_V;
+	double lvl = argc >= 4 ? strtod(argv[3], NULL) * LC584_COUNTS_PER_DIV : 0;
+	const bool set = src == LC584_SRC_LINE ? argc == 3 : src >= 0 && (argc == 4 || argc == 5 || win);
 	unsigned i, n;
+	int rv = 0;
 
-	if (argc == 4 && src >= 0 && src <= 3 && (strcmp(argv[2], "pos") == 0 || strcmp(argv[2], "neg") == 0)) {
+	if (set && (win || strcmp(argv[2], "pos") == 0 || strcmp(argv[2], "neg") == 0)) {
+		for (i = 0; argc >= 5 && i < ncpl && strcmp(argv[4], cpls[i].name) != 0; i++)
+			;
+		if (i == ncpl || (cpls[i].cpl == LTC_HF && argv[2][0] != 'p') || (win && !(l584.hw && size >= least && size <= most)) ||
+		    (src > 3 && !l584.hw) || (ext && !(fabs(lvl) <= most / 2 * 1.001 * LC584_COUNTS_PER_DIV)))
+			goto usage;
+		if (ext) {
+			l584_std_try();
+			lregs.ext.div5 = ext5;		/* lc584_trig_set() writes it */
+		}
+		l584.window = (float)(size * LC584_COUNTS_PER_DIV);
+		l584.cpl = cpls[i].cpl;
 		l584.src = src;
 		l584.falling = argv[2][0] == 'n';
-		l584.level = (float)(lvl < -127 ? -127 : lvl > 127 ? 127 : lvl);
+		l584.level = (float)(ext ? lvl : lvl < -127 ? -127 : lvl > 127 ? 127 : lvl);
 		rv = l584.hw ? l584_trig_apply() : 0;
 	} else if (argc >= 3 && lc584_ready && strcmp(argv[1], "hw") == 0) {
 		l584_bg_stop();
 		l584.hw = strcmp(argv[2], "on") == 0;
+		if (!l584.hw && l584.src > 3) {		/* the software trigger has the four records alone */
+			l584.src = 0;
+			l584.level = 0;
+		}
 		rv = l584.hw ? l584_trig_apply() : lc584_trig_off(&bus, &lregs, delay_ms, NULL);
+	} else if (argc == 3 && lc584_ready && strcmp(argv[1], "ext50") == 0) {
+		rv = lc584_ext_set(&bus, &lregs, lregs.ext.div5, strcmp(argv[2], "on") == 0);
+		printf("trig584: EXT on %s\n", lregs.ext.ohm50 ? "50 ohm" : "1 Mohm");
+		return rv != 0;
 	} else if (argc >= 3 && l584.hw && strcmp(argv[1], "cpl") == 0) {
-		for (i = 0; i < 4 && strcmp(argv[2], cpls[i].name) != 0; i++)
+		for (i = 0; i < ncpl && strcmp(argv[2], cpls[i].name) != 0; i++)
 			;
-		if (i == 4)
+		if (i == ncpl || (cpls[i].cpl == LTC_HF && (l584.falling || l584.window > 0)))
 			goto usage;
 		l584.cpl = cpls[i].cpl;
 		rv = l584_trig_apply();
 	} else if (argc >= 3 && l584.hw && strcmp(argv[1], "code") == 0) {
-		rv = lc584_trig_set(&bus, &lregs, l584.src, l584.falling, l584.cpl, (uint16_t)hex(argv[2]), delay_ms, NULL);
+		rv = lc584_trig_set(&bus, &lregs, l584.src, l584.falling, lregs.trig.cpl, (uint16_t)hex(argv[2]), delay_ms, NULL);
 	} else if (argc == 2 && lc584_ready && strcmp(argv[1], "std") == 0) {
 		rv = l584_std_load(l584_log);
 	} else if (argc >= 2 && l584.hw && (strcmp(argv[1], "edge") == 0 || strcmp(argv[1], "width") == 0 ||
@@ -4352,11 +4456,8 @@ static int cmd_trig584(int argc, char **argv)
 		if (i != (unsigned)argc || (type == LSM_EDGE && argc != 2) ||
 		    (type != LSM_EDGE && type < LSM_RUNT && argc == 2))
 			goto usage;
-		if (type != LSM_EDGE && !lregs.std_valid && !l584.std_tried) {
-			l584.std_tried = true;		/* once: without it the limits are some ns off */
-			if (l584_std_load(NULL) != 0)
-				printf("trig584: no factory curves of the delay lines\n");
-		}
+		if (type != LSM_EDGE)
+			l584_std_try();
 		rv = lc584_smart_set(&lregs, type, lim[0], lim[1]);
 		if (rv == -ENOENT) {
 			printf("trig584: below 100 ns only with the factory curves (trig584 std)\n");
@@ -4365,6 +4466,29 @@ static int cmd_trig584(int argc, char **argv)
 		if (rv != 0)
 			goto usage;
 		rv = l584_trig_apply();
+	} else if (argc >= 3 && l584.hw && strcmp(argv[1], "holdoff") == 0) {
+		const struct lc584_hold was = lregs.hold;
+		const double v = argc == 4 ? strtod(argv[3], NULL) : 0;
+
+		if (argc == 3 && strcmp(argv[2], "off") == 0) {
+			rv = lc584_hold_set(&lregs, 0, 0);
+		} else if (argc == 4 && strcmp(argv[2], "time") == 0 && v >= 1 && v <= 21e9) {
+			l584_std_try();
+			rv = lc584_hold_set(&lregs, (uint64_t)(v * 1000 + 0.5), 0);
+		} else if (argc == 4 && strcmp(argv[2], "events") == 0 && v >= 1 && v <= LC584_HOLD_EVENTS_MAX) {
+			l584_std_try();
+			rv = lc584_hold_set(&lregs, 0, (uint32_t)v);
+		} else {
+			goto usage;
+		}
+		if (rv == -ENOENT) {
+			printf("trig584: below 100 ns only with the factory curves (trig584 std)\n");
+			return 1;
+		}
+		if (rv != 0)
+			goto usage;
+		if (lregs.hold.ps != was.ps || lregs.hold.events != was.events)		/* the same: the count goes on */
+			rv = l584_trig_apply();
 	} else if (argc == 3 && l584.hw && strcmp(argv[1], "upper") == 0) {
 		char *end;
 
@@ -4378,7 +4502,7 @@ static int cmd_trig584(int argc, char **argv)
 	} else if (argc >= 3 && l584.hw && strcmp(argv[1], "probe") == 0) {
 		i = (unsigned)strtoul(argv[2], NULL, 10);
 		n = argc > 3 ? (unsigned)strtoul(argv[3], NULL, 10) : 1072;
-		if (i < 1 || i > 1000 || n < LC584_ACQ_MIN || n > 20000)
+		if (i < 1 || i > 1000 || n < LC584_ACQ_MIN || n > 20000 || l584.src > 3)
 			goto usage;
 		l584_bg_stop();
 		if (!lregs.trig.on && l584_trig_apply() != 0)
@@ -4387,18 +4511,30 @@ static int cmd_trig584(int argc, char **argv)
 	} else if (argc != 1) {
 		goto usage;
 	}
-	printf("trig584: ch%d %s, %.1f counts (%.2f div), ", l584.src + 1, l584.falling ? "falling" : "rising",
-	    (double)l584.level, (double)l584.level / LC584_COUNTS_PER_DIV);
+	printf("trig584: %s %s, ", l584_src_name(), l584_slope() == WAVE_SLOPE_WINDOW ? "window" : l584.falling ? "falling" : "rising");
+	if (l584.src < 4)
+		printf("%.1f counts (%.2f div), ", (double)l584.level, (double)l584.level / LC584_COUNTS_PER_DIV);
+	else if (l584.src == LC584_SRC_EXT)
+		printf("%.3f V, %s, ", (double)l584.level / LC584_COUNTS_PER_DIV, lregs.ext.ohm50 ? "50 ohm" : "1 Mohm");
 	if (!l584.hw)
 		printf("software\n");
-	else
-		printf("hardware, code %04x, coupling %u, skew %ld ps\n", lregs.trig.code, lregs.trig.cpl,
-		    (long)lregs.trig_skew_ps);
+	else {
+		for (i = 0; i < ncpl - 1 && cpls[i].cpl != (lregs.trig.cpl & ~LTC_WINDOW); i++)
+			;
+		printf("hardware, code %04x, coupling %s, skew %ld ps\n", lregs.trig.code, cpls[i].name, (long)lregs.trig_skew_ps);
+	}
 	if (l584.hw && lregs.smart.type != LSM_EDGE)
 		printf("trig584: %s %s %.3f%s%.3f ns\n", types[lregs.smart.type],
 		    tests[lregs.smart.test], lregs.smart.ps[0] / 1000.0,
 		    lregs.smart.test == LSL_IN || lregs.smart.test == LSL_OUT ? " .. " : ", ",
 		    lregs.smart.ps[1] / 1000.0);
+	if (l584_slope() == WAVE_SLOPE_WINDOW)
+		printf("trig584: leaving %.2f .. %.2f %s, second code %04x\n", (double)(l584.level - l584.window) / LC584_COUNTS_PER_DIV,
+		    (double)(l584.level + l584.window) / LC584_COUNTS_PER_DIV, l584.src == LC584_SRC_EXT ? "V" : "div", lregs.second);
+	if (l584.hw && lregs.smart.type == LSM_EDGE && lregs.hold.ps != 0)
+		printf("trig584: hold-off %.3f ns\n", lregs.hold.ps / 1000.0);
+	if (l584.hw && lregs.smart.type == LSM_EDGE && lregs.hold.events != 0)
+		printf("trig584: hold-off %lu events\n", (unsigned long)lregs.hold.events);
 	if (l584.hw && lregs.smart.type >= LSM_RUNT)
 		printf("trig584: between %.2f and %.2f div%s, second code %04x\n", (double)l584.level / LC584_COUNTS_PER_DIV,
 		    (double)l584.upper / LC584_COUNTS_PER_DIV, l584.upper > l584.level ? "" : " (the upper level is not above the lower)",
@@ -4407,10 +4543,13 @@ static int cmd_trig584(int argc, char **argv)
 		printf("trig584: error %d\n", rv);
 	return rv != 0;
 usage:
-	printf("usage: trig584 [<1..4> <pos|neg> <level div> | hw on|off | skew <ps>]\n"
-	    "       with hw on: trig584 cpl dc|ac|lfrej|hfrej | code <hex> | probe <shots 1..1000> [<points>] |\n"
+	printf("usage: trig584 [<1..4> <pos|neg> <level div> [dc|ac|lfrej|hfrej|hf] | hw on|off | skew <ps>]	(hf: pos)\n"
+	    "       with hw on: trig584 ext|ext5 as the channels, all levels in V (1.2 V, 6 V) | ext50 on|off | line pos|neg |\n"
+	    "       with hw on: trig584 <1..4> win <level div> dc|ac|lfrej|hfrej <div> (0.1 .. 8 each way) |\n"
+	    "       cpl dc|ac|lfrej|hfrej|hf | code <hex> | probe <shots 1..1000> [<points>] |\n"
 	    "       edge | width|interval [lt <ns>] [gt <ns>] | dropout gt <ns> (2 ns, widths 0.6 ns, .. 20 s) | std |\n"
-	    "       runt|slew [lt <ns>] [gt <ns>] | upper <div>	(the level is the lower one)\n");
+	    "       runt|slew [lt <ns>] [gt <ns>] | upper <div>	(the level is the lower one) |\n"
+	    "       holdoff off | time <ns> (2 ns .. 20 s) | events <1..%u>	(with edge)\n", LC584_HOLD_EVENTS_MAX);
 	return 1;
 }
 
@@ -5041,17 +5180,15 @@ static int cmd_about(int argc, char **argv)
 	if (probes.known)
 		printf("probes %u %u %u %u\n", probes.raw[0], probes.raw[1], probes.raw[2], probes.raw[3]);
 	if (lc584_ready && zc.runs != 0) {
-		uint64_t at = 0;
-		float t = 0;
+		const struct lc584_zero_plan *z = &zc.plan[0][0];
 
-		for (i = 0; i < 8; i++)
-			if (zc.at_ns[i / 2][i % 2] > at) {
-				at = zc.at_ns[i / 2][i % 2];
-				t = zc.temp[i / 2][i % 2];
-			}
+		for (i = 1; i < 8; i++)
+			if (zc.plan[i / 2][i % 2].try_s > z->try_s)
+				z = &zc.plan[i / 2][i % 2];
 		printf("zero %s %lu %.1f %.1f\n", zc.rv != 0 ? "failed" : zc.off ? "off" : "on",
-		    (unsigned long)((rtems_clock_get_uptime_nanoseconds() - at) / 1000000000u), (double)t, (double)probes.temp);
+		    (unsigned long)fmax(uptime_s() - z->try_s, 0), (double)z->temp, (double)probes.temp);
 	}
+
 	printf("gap %d\n", adapter_gap(0));
 	printf("dma %d\n", adapter_dma(-1));
 	printf("silent %lu\n", (unsigned long)bus.berr_count);
@@ -5085,6 +5222,7 @@ static void wave_ch_lc584(struct wave_ch *c, int k)
 	_Static_assert((int)WAVE_PR_X10 == LPR_X10 && (int)WAVE_PR_CODES == LPR_CODES, "probe codes");
 	/* a ProBus probe once probe584 knows it */
 	c->flags = (uint8_t)((lregs.overload & (1u << k) ? WAVE_CH_OVERLOAD : 0) |
+	    (k == 0 && (lregs.overload & LC584_OVL_EXT) ? WAVE_CH_EXT_OVERLOAD : 0) |
 	    (probes.known && (probes.code[k] != LPR_BUS || pb[k].done) ? WAVE_CH_PROBE | (unsigned)probes.code[k] << 4 : 0));
 	if (lregs.range[k] == 0)
 		return;
@@ -5262,9 +5400,7 @@ static size_t wave_seq_lc584(const struct wave_req *req, uint32_t seq, uint8_t *
 		if ((req->ch_mask & (1u << k)) && lc584_in_recs(&lregs, (int)k, recs) != 0)
 			chs[nch++] = k;
 	}
-	h->trig_src = (uint8_t)(l584.src + 1);
-	h->trig_slope = l584.falling;
-	h->trig_level_div = l584.level / LC584_COUNTS_PER_DIV;
+	l584_trig_hdr(h, l584.src);
 	if (req->roll_pos != 0 && req->roll_pos != WAVE_SEQ_ALL) {
 		k = req->roll_pos - 1u;
 		if (seq_fetch(k, &ai) != 0)
@@ -5554,9 +5690,7 @@ again:
 	h->rec_points = points * decim;
 	h->sample_ns = 0.5 / l584x.q.bins;
 	h->trig_pos = (float)(-(double)q0 / decim);
-	h->trig_src = (uint8_t)(l584.src + 1);
-	h->trig_slope = l584.falling;
-	h->trig_level_div = l584.level / LC584_COUNTS_PER_DIV;
+	l584_trig_hdr(h, l584.src);
 	for (ch = 0; ch < 4; ch++) {
 		wave_ch_lc584(&h->ch[ch], (int)ch);
 		if (!(req->ch_mask & (1u << ch)))
@@ -5821,9 +5955,7 @@ static size_t wave_frame_lc584(const struct wave_req *req, uint32_t seq, uint8_t
 	h->sample_ns = lc584_period_ps(&lregs) / 1000.0;
 	for (k = 0; k < 4; k++)
 		wave_ch_lc584(&h->ch[k], (int)k);
-	h->trig_src = (uint8_t)(src + 1);
-	h->trig_slope = l584.falling;
-	h->trig_level_div = l584.level / LC584_COUNTS_PER_DIV;
+	l584_trig_hdr(h, src);
 	if (hw && rv == -EINTR) {
 		h->status = WAVE_ST_TIMEOUT;		/* the set-up kept changing: nothing to show */
 		goto out;
@@ -6459,7 +6591,7 @@ static rtems_task Init(rtems_task_argument arg)
 	    cmd_cross584_locked);
 	rtems_shell_add_cmd("peak584", "adapter", "peak584 [<points> [<from> <to>]]: LC584 peak detect and histogram against the record",
 	    cmd_peak584_locked);
-	rtems_shell_add_cmd("trig584", "adapter", "trig584 [<1..4> <pos|neg> <level div> | hw on|off | probe <shots>]: "
+	rtems_shell_add_cmd("trig584", "adapter", "trig584 [<1..4|ext|ext5> <pos|neg> <level> [<coupling>] | line pos|neg | hw on|off | probe <shots>]: "
 	    "LC584 edge trigger, in software or hardware",
 	    cmd_trig584_locked);
 	rtems_shell_add_cmd("roll584", "adapter", "roll584 <us a sample> <blocks> [word|byte]: LC584 roll probe: blocks "

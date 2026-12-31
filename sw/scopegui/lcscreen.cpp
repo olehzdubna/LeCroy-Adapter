@@ -629,7 +629,6 @@ void LcScreen::drawMarkers(QPainter &p)
 {
 	const struct ui &u = scope->engine();
 	const double cy = GY + GH / 2.0;
-	const QColor tc = chCol[u.s.trig_src];
 	double y, x;
 
 	p.setRenderHint(QPainter::Antialiasing, true);
@@ -655,13 +654,16 @@ void LcScreen::drawMarkers(QPainter &p)
 		p.drawText(QPointF(GX + GW + 13, y + 1), QString(QChar('A' + t)));
 		p.drawLine(QPointF(GX + GW + 21, y), QPointF(GX + GW + 25, y));
 	}
-	// the trigger level, or the two of a runt or slew rate: arrows on both sides of the grid
-	for (int i = 0; i < (ui_two_levels(&u) ? 2 : 1); i++) {
-		y = cy - (i == 0 ? u.s.trig_level_div : u.s.trig_upper_div) * DIV;
+	// the trigger level, or the two of a runt, a slew rate or a window: arrows on both sides of the grid
+	const auto &tin = UI_SRC(u.s);
+	const bool window = ui_window(&u);
+	for (int i = 0; ui_src_shown(&u) && i < (window || ui_two_levels(&u) ? 2 : 1); i++) {
+		y = cy - ui_level_pos(&u, window ? tin.level_div + (i == 0 ? -tin.window_div : tin.window_div) :
+			i == 0 ? tin.level_div : tin.upper_div) * DIV;
 		if (y < GY || y > GY + GH)
 			continue;
 		p.setPen(Qt::NoPen);
-		p.setBrush(tc);
+		p.setBrush(chCol[u.s.trig_src]);
 		p.drawPolygon(QPolygonF{ QPointF(GX - 8, y - 4), QPointF(GX - 1, y), QPointF(GX - 8, y + 4) });
 		p.drawPolygon(QPolygonF{ QPointF(GX + GW + 9, y - 4), QPointF(GX + GW + 2, y),
 			QPointF(GX + GW + 9, y + 4) });
@@ -943,20 +945,31 @@ void LcScreen::drawBottom(QPainter &p)
 	p.setPen(ink);
 	t = lcEng(-ui_trig_div(&u) * ui_tdiv_s(&u), "s");
 	p.drawText(QPointF(RX, meas ? 458 : ROW0 + ROW), "Delay " + (u.s.delay_div > 0 ? "+" + t : ui_trig_div(&u) == 0 ? "0 s" : t));
-	// the trigger configuration: an edge icon, source, coupling, level
+	// the trigger configuration: an edge icon, source, coupling, level; the line has neither of these
 	base = meas ? 474 : ROW0 + 3 * ROW;
 	{
 		const double x = RX, hi = base - 11, lo = base - 1;
-		const bool pos = u.s.trig_slope == 0;
+		const bool pos = UI_SRC(u.s).slope == 0;
 
 		p.setPen(cosmetic(ink, 1.2));
-		p.drawPolyline(QPolygonF{ QPointF(x, pos ? lo : hi), QPointF(x + 10, pos ? lo : hi),
-			QPointF(x + 10, pos ? hi : lo), QPointF(x + 22, pos ? hi : lo) });
-		p.setPen(chCol[ts]);
-		p.drawText(QPointF(x + 32, base), QString::number(ts + 1));
+		if (ui_window(&u)) {	// out of it upwards and downwards
+			const double mid = (hi + lo) / 2;
+
+			p.drawPolyline(QPolygonF{ QPointF(x, mid), QPointF(x + 5, mid), QPointF(x + 5, hi), QPointF(x + 9, hi),
+				QPointF(x + 9, mid), QPointF(x + 15, mid), QPointF(x + 15, lo), QPointF(x + 19, lo), QPointF(x + 19, mid),
+				QPointF(x + 24, mid) });
+		} else {
+			p.drawPolyline(QPolygonF{ QPointF(x, pos ? lo : hi), QPointF(x + 10, pos ? lo : hi),
+				QPointF(x + 10, pos ? hi : lo), QPointF(x + 22, pos ? hi : lo) });
+		}
+		const QString src = ui_src_names[ts];
+		p.setPen(ui_src_shown(&u) ? chCol[ts] : ink);
+		p.drawText(QPointF(x + 32, base), src);
 		p.setPen(ink);
-		p.drawText(QPointF(x + 46, base), QString("%1 %2").arg(tcplNames[u.s.trig_cpl])
-			.arg(lcEng(ui_level_volts(&u, u.s.trig_level_div), "V")));
+		if (ts != UI_SRC_LINE)
+			p.drawText(QPointF(x + 32 + (ui_src_shown(&u) ? 14 : QFontMetricsF(font).horizontalAdvance(src + " ")), base),
+				QString("%1 %2").arg(tcplNames[ui_trig_cpl(&u)], lcEng(ui_level_volts(&u, UI_SRC(u.s).level_div), "V") +
+				(ui_window(&u) ? " " + scope->windowText() : QString())));
 		if (const QString q = scope->smartText(); !q.isEmpty()) {
 			if (meas)
 				p.setFont(small);

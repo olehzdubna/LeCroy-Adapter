@@ -14,7 +14,7 @@ set(PANEL ${CMAKE_CURRENT_SOURCE_DIR}/../panel)
 set(MATH ${CMAKE_CURRENT_SOURCE_DIR}/../math)
 add_executable(scopepanel
 	main.cpp mainwindow.cpp mainwindow.h panel.cpp panel.h screen.cpp screen.h link.cpp link.h
-	${UI}/ui.c ${UI}/ui_draw.c ${UI}/font_8x16.c ${UI}/font_6x12.c ${UI}/wave_sim.c ${PANEL}/fp_map.c
+	${UI}/ui.c ${UI}/autoset.c ${UI}/ui_draw.c ${UI}/font_8x16.c ${UI}/font_6x12.c ${UI}/wave_sim.c ${PANEL}/fp_map.c
 	${MATH}/wmeas.c)
 target_include_directories(scopepanel PRIVATE ${UI} ${PANEL} ${MATH})
 target_compile_options(scopepanel PRIVATE -Wall -Wextra)

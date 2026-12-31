@@ -144,10 +144,12 @@ struct wave_edges {			/* rising 10 to 90 %, falling 90 to 10 %, rising 20 to 80 
 enum { WAVE_CPL_DC1M, WAVE_CPL_AC1M, WAVE_CPL_GND, WAVE_CPL_DC50 };
 /* wave_ch.bwl */
 enum { WAVE_BWL_FULL, WAVE_BWL_200M, WAVE_BWL_25M };
+#define WAVE_SLOPE_WINDOW	2	/* wave_hdr.trig_slope: either way out of a range around trig_level_div */
 /* wave_ch.flags */
 #define WAVE_CH_SET		0x01u	/* range, offset and coupling are known (set through vert) */
 #define WAVE_CH_OVERLOAD	0x02u	/* too much for the 50 ohm input: grounded, until its next vert */
 #define WAVE_CH_PROBE		0x04u	/* the probe's code is known: */
+#define WAVE_CH_EXT_OVERLOAD	0x08u	/* in ch[0]: too much for the external trigger input on 50 ohm: on 1 Mohm, until it is set again */
 #define WAVE_CH_PROBE_CODE(f)	((unsigned)(f) >> 4)	/* WAVE_PR_* */
 /* what the ring on the probe's connector says, as the LC584's firmware tells the resistors apart; _A: an active one */
 enum { WAVE_PR_NONE, WAVE_PR_X1, WAVE_PR_X10, WAVE_PR_X100, WAVE_PR_X1A, WAVE_PR_X2, WAVE_PR_X5, WAVE_PR_X20, WAVE_PR_X50,
@@ -172,8 +174,8 @@ struct wave_hdr {
 	uint16_t points;		/* per channel */
 	uint8_t ch_mask;		/* channels in the data, bit 0 = ch1 */
 	uint8_t bits;			/* 8 */
-	uint8_t trig_src;		/* 0 none, 1..4 channel, 5 EXT */
-	uint8_t trig_slope;		/* 0 rising, 1 falling */
+	uint8_t trig_src;		/* 0 none, 1..4 channel, 5 EXT, 6 the mains */
+	uint8_t trig_slope;		/* 0 rising, 1 falling, WAVE_SLOPE_WINDOW */
 	uint32_t decim;			/* record samples per point */
 	uint32_t rec_points;		/* record length */
 	uint32_t roll_first;		/* roll: the number of the first point, counted on the adapter; sequence, all

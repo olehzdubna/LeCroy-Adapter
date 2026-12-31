@@ -97,7 +97,15 @@ Curve fields (FUN_00083f1c): `[0]` n points, `[1]` iterator index, `[2]` name, `
 * **Warm-up**: at boot a +100 offset is added to the temperature reading and removed by a one-shot
   timer after 1.2e9 units (≈20 min, guess) → one full recalibration after warm-up.
 * Temperature: object 0x309dc4 {cur, prev}; FUN_000c52f8 = monitor channel 2 (FUN_0010ec60(2), the
-  ADC0858 thermistor THAM per schematic) + warm-up offset; integer, unit °C (guess).
+  ADC0858 thermistor THAM per schematic) + warm-up offset; integer. On the LC58x the unit is one **count of the ADC**, not a degree
+  [read: the conversion of this family returns its argument]: some 2.5 counts per °C at 25 °C with our NTC data, so a step is 0.4 °C.
+  A sample every 10 s, the mean of the last 6 (a minute), taken over when it has moved by more than half a count [read].
+* **How often** (the scope recalibrates about every minute, says the user [seen with the original CPU card]): one step of this reading starts a run at the
+  next acquisition, and the work points and the trigger delay (threshold 1) are measured again; the curves wait for 10 counts (FE
+  gain x2, x5: 5, 2). No rule by the clock was found, and no shortest interval. With the board temperatures of 2026-12-30 (12 °C
+  at the start, 19 after 3 minutes, 25 after 17) that makes 12 runs in the first 3 minutes and one in 50 s up to minute 17; warm and steady
+  a few an hour, but one in 1 to 2 minutes when moving air changes the reading by ±0.4 to 0.7 °C [simulated]. So it is designed, with a
+  step too fine for it, not a fault of its own.
 * Order inside one run: CalFEGO.update → CalDiD.update → CalDiO.update → CalDiG.update (if DiG
   changed, CalDiO again with force) → CalFEGO.tune (only when the knob timer has expired) →
   CalTrT.update (forced if any vertical cal changed) → CalTPD (FUN_00088c28).

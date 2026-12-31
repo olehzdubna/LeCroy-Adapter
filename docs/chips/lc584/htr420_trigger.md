@@ -40,6 +40,9 @@ A is sent first, so it ends farthest down the chain [inferred].
 | 4 | `_O1NEG` | invert trigger output | slope code ∈ {0, 3} |
 | 3:0 | `_HADB` coupling | 0 LF rej, 1 AC, 2 DC, 4/5/6 = same + 25 MHz BWL, 8 HF rej, 9 "vlfr" | table 0xB74DB {DC→2, AC→1, LFREJ→0, HFREJ→8} |
 
+- Window mode, both outputs inverted, VTH1 the lower and VTH2 the upper level: OUT1 has an edge when the signal leaves the range between them
+  either way, if it was in it for 0.45 ns or longer; the hysteresis of both comparators is the same as for an edge [measured 2026-12-30,
+  docs/12 §11.49].
 - Per-source set-up: `b6a40` from `c26b0` [read].
 - Flush: `b6ed0` writes the chain and both threshold DACs per source (`c25e8`) [read].
 - Bit 2 (trigger BWL) is never set by the normal path [read]; the calibration flag `TcThrCalUseBWL` may [open].
@@ -69,15 +72,16 @@ Nominal code = 8192 + 1000·level_div; unused = 0x3FFF [read: docs/05 §3.4].
 |---|---|---|---|---|
 | 7 | QH | `_TVINV` (TV polarity) | = (param_4 == 0), `TvExtReg_setTv` c83d8 | [read][schematic] |
 | 6 | QG | n.c.? | 0 | [read]; [open] |
-| 5 | QF | `DIVDIS` (EXT ÷10 relay disable) | 1 unless EXT/10, `TvExtReg_setExt` c8374 | [read][schematic] |
+| 5 | QF | `DIVDIS` (EXT divider disable) | 1 unless Ext5 (÷5), `TvExtReg_setExt` c8374 | [read][schematic] |
 | 4 | QE | `T50EN` (EXT 50 Ω) | 1 = 50 Ω, c8374 | [read][schematic] |
 | 3 | QD | `SETHDTV` | cleared by c83d8 | [read][schematic] |
 | 2 | QC | `SET875` | cleared by c83d8 | [read][schematic] |
-| 1:0 | QB/QA | `MB/MA` (74HCT153 select TV1/TV2) | param_3 & 3 if a TV source is used, else 0 | [read][schematic] |
+| 1:0 | QB/QA | `MB/MA` (74HCT153 select TV1/TV2) | param_3 & 3 if a TV source is used, else 0 (the mains LINE on both) | [read][schematic] |
 
 - Constructor request value: bit 5 = 1, bit 4 = 0, then `setTv(0, 2, 0)` → bit 7 = 1, bits 3:2 = 0,
   bits 1:0 = 2 → **0xA2** [read]. It is not written until the first trigger apply.
 - TV line counting is done by the MST429 in mode VITV (mst429.md) [read].
+- EXT's threshold lines, its divider and its path come from the EEPROM record "9614-3 E": docs/12 §11.50 [read].
 
 ## 4. Open questions
 

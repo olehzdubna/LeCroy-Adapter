@@ -24,6 +24,7 @@ ST_PEAK, ST_HIST, ST_CROSS, ST_EDGES, ST_BURST = 0x200, 0x400, 0x800, 0x1000, 0x
 CROSS_MAX, EDGES_NONE = 201, 0xffff
 CPL = ['DC1M', 'AC1M', 'GND', 'DC50']
 BWL = ['full', '200M', '25M']
+SRC = ['none', 'ch1', 'ch2', 'ch3', 'ch4', 'EXT', 'line']
 
 
 def recv_all(s, n):
@@ -120,9 +121,9 @@ def main():
     for _ in range(a.n):
         h = frame(s, a.points, a.mask, a.timeout, flags, a.pct)
         st = '|'.join(v for k, v in ST.items() if h['status'] & k) or '0'
-        print('#%d %s: %d points x ch %s, decim %d of %d at %g ns, trigger ch%d %s at %.2f (level %.2f div)' % (
+        print('#%d %s: %d points x ch %s, decim %d of %d at %g ns, trigger %s %s at %.2f (level %.2f div)' % (
             h['seq'], st, h['points'], ''.join(str(c) for c in h['data']), h['decim'], h['rec_points'],
-            h['sample_ns'], h['trig_src'], 'neg' if h['trig_slope'] else 'pos', h['trig_pos'], h['trig_level_div']))
+            h['sample_ns'], SRC[h['trig_src']], ('pos', 'neg', 'win')[h['trig_slope']], h['trig_pos'], h['trig_level_div']))
         for c, d in h['data'].items():
             ci = h['ch'][c - 1]
             print('   ch%d %g V/div %s %s offset %+.2f div: min %d max %d mean %.1f' % (

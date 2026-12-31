@@ -285,7 +285,7 @@ void Scope::statusAcquisition()
 	put(kValue, 13, use.size() == 4 ? "4" : QString("%1 (input %2)").arg(use.size()).arg(use.join(", ")));
 	put(36, 13, QString("Peak Detect  %1").arg(u->peak ? "On" : "Off"));
 
-	const QString level = lcEng(ui_level_volts(u, s.trig_level_div), "V"), smart = smartText();
+	const QString level = lcEng(ui_level_volts(u, UI_SRC(s).level_div), "V"), smart = smartText();
 	const double pos = ui_trig_div(u);
 
 	put(0, 15, "Trigger", StatusItem::HEAD);
@@ -293,8 +293,13 @@ void Scope::statusAcquisition()
 	put(kValue, 16, types[std::clamp(s.trig_type, 0, 5)]);
 	put(36, 16, QString("Mode      %1").arg(modes[s.trig_mode]));
 	put(kLabel, 17, "Source");
-	putSource(kValue, 17, s.trig_src);
-	put(kValue + 3, 17, QString("%1  %2 %3").arg(s.trig_slope ? "Neg" : "Pos", cpl[s.trig_cpl], level));
+	if (ui_src_shown(u))
+		putSource(kValue, 17, s.trig_src);
+	else
+		put(kValue, 17, ui_src_names[s.trig_src]);
+	const QString slope = ui_window(u) ? "Window" : UI_SRC(s).slope ? "Neg" : "Pos";
+	put(kValue + (ui_src_shown(u) ? 3 : 6), 17, s.trig_src == UI_SRC_LINE ? slope : QString("%1  %2 %3").arg(slope, cpl[ui_trig_cpl(u)],
+	    ui_window(u) ? level + " " + windowText() : level) + (ui_src_shown(u) ? "" : s.ext50 ? "  50\u03a9" : "  1M\u03a9"));
 	if (!smart.isEmpty()) {
 		put(kLabel, 18, "Condition");
 		put(kValue, 18, smart);

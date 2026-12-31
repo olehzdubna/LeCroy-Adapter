@@ -133,7 +133,7 @@ int8_t mock_lc584_code(int ch, uint64_t t)
 }
 
 /* a front end's level and a little noise, by its record */
-static int8_t lc_level_code(const struct mock9304 *m, int rec, uint32_t p)
+static int8_t lc_level_code(const struct mock9304 *m, int rec, uint32_t p, uint64_t id)
 {
 	const int k = rec == 0 ? 0 : rec == 1 ? 2 : rec == 2 ? 1 : 3;		/* LC584_FE_REC() the other way */
 	const uint32_t fe = m->lc_fe[k];
@@ -143,6 +143,17 @@ static int8_t lc_level_code(const struct mock9304 *m, int rec, uint32_t p)
 	const double c = m->lc_curve(m->lc_dac[k / 2][LDAC_GAIN(k)], fe & LFE_GAIN_X5 ? 5 : fe & LFE_GAIN_X2 ? 2 : 1);
 	double v = (m->lc_dac[k / 2][LDAC_OFFSET(k)] - m->lc_zero[k][other]) * m->lc_kappa * (other ? -1 : 1);
 
+	if (m->lc_wander != 0) {
+		uint64_t x = id * 4 + (unsigned)k + 1;
+		double g = -6;
+		int i;
+
+		for (i = 0; i < 12; i++) {
+			x = (x ^ (x >> 31)) * 0x9e3779b97f4a7c15ull + 0x632be59bd9b4e019ull;
+			g += (double)(x >> 32) / 4294967296.0;
+		}
+		v += g * m->lc_wander * m->lc_kappa;
+	}
 	if (other ? (fe & LFE_LZ) != 0 : !(fe & LFE_CLAMP))
 		v += m->lc_volts[k] / att;
 	v = v * c + (int)(p % 5) - 2;
@@ -159,7 +170,7 @@ static int8_t lc_ring_code(const struct mock9304 *m, int ch, uint32_t p)
 		return -128;					/* never written */
 	p -= q->base;
 	if (m->lc_curve != NULL)
-		return lc_level_code(m, m->lc_sig[ch], p);
+		return lc_level_code(m, m->lc_sig[ch], p, k + ((uint64_t)q->off << 20));
 	return mock_lc584_code(m->lc_sig[ch], (q->samples - 1 - (q->samples - 1 - p) % q->ring) * m->lc_comb +
 	    m->lc_turn[ch] + q->off);
 }

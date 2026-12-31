@@ -22,7 +22,7 @@ set(MATH ${CMAKE_CURRENT_SOURCE_DIR}/../math)
 add_executable(scopegui
 	main.cpp scope.cpp scope.h measure.cpp persist.cpp status.cpp lcscreen.cpp lcscreen.h panellink.cpp panellink.h splash.cpp splash.h
 	${CMAKE_CURRENT_SOURCE_DIR}/../scopepanel/link.cpp ${CMAKE_CURRENT_SOURCE_DIR}/../scopepanel/link.h
-	${UI}/ui.c ${UI}/ui_draw.c ${UI}/font_8x16.c ${UI}/font_6x12.c ${UI}/wave_sim.c ${PANEL}/fp_map.c
+	${UI}/ui.c ${UI}/autoset.c ${UI}/ui_draw.c ${UI}/font_8x16.c ${UI}/font_6x12.c ${UI}/wave_sim.c ${PANEL}/fp_map.c
 	${MATH}/fft.c ${MATH}/wmath.c ${MATH}/wmeas.c ${MATH}/demod.c ${MATH}/wpers.c)
 target_include_directories(scopegui PRIVATE ${UI} ${PANEL} ${MATH})
 target_compile_options(scopegui PRIVATE -Wall -Wextra)

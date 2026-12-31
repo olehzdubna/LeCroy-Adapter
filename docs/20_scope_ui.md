@@ -22,6 +22,7 @@ The screen and the panel controls are written once, in portable C (`sw/ui/`), an
 | `sw/app/adaptertest/init.c` `wave_frame()` | builds one frame: arm, wait, TDC position, decimated read; `wave_frame_lc584()` for the LC584 |
 | `sw/model/m93xx_acq.c` `m93xx_acq_read_decim()` | every n-th sample of the record (`bus_read16_stride()`) |
 | `sw/ui/ui.[ch]` | settings, key/knob handling, menus, the screen |
+| `sw/ui/autoset.c` | AUTO SETUP (§7) |
 | `sw/ui/ui_draw.[ch]`, `font_8x16.c`, `font_6x12.c` | RGB565 drawing, 4-bit antialiased DejaVu Sans Mono (`tools/font/mkfont.py`) |
 | `sw/ui/wave_sim.[ch]` | simulated scope with the frame function's contract |
 | `sw/scopepanel/` | the Qt6 app (screen, soft keys, panel, link) |
@@ -54,7 +55,7 @@ are little-endian and naturally aligned; the structs have no padding (checked wi
 | 8 | `seq` u32 | frame number per connection |
 | 12 | `status` u16 | 1 TRIGGERED, 2 AUTO (untriggered), 4 TIMEOUT (no data), 8 ERROR (no data), 16 RETRY (no data: another acquisition, or a new record or time base, came in between; ask again), 32 ROLL (new points), 64 ROLL_START (started again), 128 SEQ, 256 RIS, 512 PEAK (pairs of extremes after the points), 0x400 HIST, 0x800 CROSS, 0x1000 EDGES, 0x2000 BURST (below) |
 | 14 | `points` u16 | per channel |
-| 16 | `ch_mask`, `bits`, `trig_src`, `trig_slope` u8 | channels sent, 8, 0 none / 1..4 / 5 EXT, 0 rising / 1 falling |
+| 16 | `ch_mask`, `bits`, `trig_src`, `trig_slope` u8 | channels sent, 8, 0 none / 1..4 / 5 EXT / 6 the mains, 0 rising / 1 falling |
 | 20 | `decim` u32 | record samples per point |
 | 24 | `rec_points` u32 | record length |
 | 28 | `roll_first` u32 | ROLL: the number of the first point (the adapter counts the points of a roll); BURST: the sweeps at the frame's end |
@@ -178,7 +179,8 @@ docs/12 §11.18):**
   | `late584 …` | the trigger mark's place by input and channel use (docs/12 §11.44); `cal save` keeps them |
   | `ilv584 …` | the trims and delays of the ADCs where several take one input, by interleave set (`struct lc584_ilv`); `cal save` keeps them; from `tools/ilvcal584.py` |
   | `vert <1..4\|all> <V/div> [dc\|ac\|gnd\|dc50] [offset div] [full\|200m\|25m]` | the front end from the gain calibration's table (`lc584_vert_set()`) for 1-2-5 values from 2 mV to 5 V: attenuator /1 below 100 mV, /10 below 1 V, else /100; gain stage ×5 at 2 mV, ×2 at 5 mV; the gain DAC's code; the offset DAC's code for 0 V plus the offset in divisions. 32 counts per division. Any other value from 2 mV to 10 V (`0.62`, `620m`, `10`) through VAR (`lc584_vert_var()`, docs/12 §11.20): the path of the 1-2-5 setting at or below it and the gain code from the VAR data (`vvar584`). `dc50` takes up to 1 V/div, /10 from 100 mV on, `gnd` keeps the BNC on 1 MΩ; both need the data of `lz584` (docs/12 §11.41). An overload at 50 Ω grounds the input. |
-  | `trig584 <1..4> <pos\|neg> <level div>` | the trigger's source, slope and level; `hw on\|off` selects hardware or software |
+  | `trig584 <1..4> <pos\|neg> <level div> [dc\|ac\|lfrej\|hfrej\|hf]` | the trigger's source, slope, level and coupling (DC if none is given; docs/12 §11.47); `hw on\|off` selects hardware or software |
+  | `trig584 ext\|ext5 …`, `trig584 line …`, `trig584 ext50 on\|off` | the external input, with levels in volts, the mains, and 50 Ω at EXT (docs/12 §11.50) |
   | `vcal584 <1..4> <range> <gain> <zero> <codes per div>` | one entry of the V/div table; `tools/lc584_proto/gaincal/vcal584.py HOST` sends all 44 from `cal_frame0..3.json`, and the ADC trims each input was calibrated with (`lc584 trim`), then `cal save` (`/sd/cal584.bin`, loaded by `lc584 init`, which also sets those trims again; a file from before the trims still loads, with the trims at mid-scale). The calibration has no zero code for 2 mV (and 5 mV on input 4); those entries take it from the next range up on the same attenuator, with the slope scaled by the V/div. |
 
 ## 3. Screen core (`sw/ui/ui.c`)
@@ -188,7 +190,8 @@ docs/12 §11.18):**
     frames/s.
   - A 10 × 8 division grid.
   - Ground markers on the left, the trigger level on the right, the trigger time on top. The level stays at its place on the screen; its volts are the
-    source's there, offset included (but not with the trigger coupled AC or LF REJ).
+    source's there, offset included. With the trigger coupled AC, LF REJ or HF the comparator has neither the signal's mean nor
+    the offset: the volts are from the mean, and the level's mark that far from the source's ground.
   - The menu column (title, up to 7 soft-key boxes).
   - Channel, trigger and notice lines.
 - **Traces.** Colours: ch1 yellow, ch2 pink, ch3 cyan, ch4 green. Each point is drawn at
@@ -240,6 +243,17 @@ docs/12 §11.18):**
     levels, dT, the limits of the time between them, or Slope). Two levels have arrows at the grid each. "at end of" picks positive or negative pulses, "between" the edges; "≤" and "≥" have a knob (three
     digits, coarser when turned fast) and On / Off, "&" is inside and "OR" outside the range. 2 ns (widths 600 ps) to 20 s. The level
     and the mode then have only their own knob and keys.
+  - **Hold-off** (`hold_ok`, docs/12 §11.48), for the edge trigger: Off, Time (2 ns to 20 s) or Evts (1 to 99 999 999), the value on the
+    lower menu knob, three digits, coarser when turned fast. It also shows under the trigger line, "H'off 1.32 µs", and on the status
+    page. AUTO SETUP switches it off. By time the chip counts from the first edge after the trigger.
+  - **Slope Window** (`window_ok`, `UI_SLOPE_WINDOW`, docs/12 §11.49), for the edge trigger, not with HF: a trigger when the signal leaves the
+    level ± the window size (0.4 divisions or more, `window_div`). The upper menu knob has the size then, its key the smallest one, and
+    LEVEL moves the whole window, up to where it would leave 4.8 divisions. Arrows at both ends of it, "DC 72 mV ± 148 mV" in the
+    trigger line. A SMART type or HF makes the rising slope of it.
+  - **Ext, Ext5, Line** (`ext_ok`, `UI_SRC_EXT` and on, docs/12 §11.50), after the four channels in the list. The levels of Ext and Ext5 are in volts,
+    ±1.2 V in steps of 5 mV and ±6 V in steps of 25 mV, without arrows on the grid. MENU 5 is "External" for them, DC 1MΩ or DC 50Ω; the mode has its
+    own keys on the panel. An overload at 50 Ω goes back to 1 MΩ with a notice. Line has a slope and a hold-off, nothing else; SMART types leave it out.
+  - **Level and slope of each source** (`trig_in[]`, `UI_SRC()`): as the coupling, each channel keeps its own, and its upper level.
   - **RIS** (`ris_ok`, docs/12 §11.26): Sampling, Single Shot or RIS; for a repetitive
     signal from 100 ps/div to 1 µs/div, four inputs. The period is 20, 50, 100 or 250 ps, the finest "Record up to"
     allows for the 10 divisions (`ui_ris_bins()`); with none of them, and on slower time bases, it stays a single shot.
@@ -273,7 +287,7 @@ docs/12 §11.18):**
 
   The other keys and knobs (zoom, math, cursors, store/recall, utilities, menu knobs) show "not implemented yet".
 - **Host interface** (`struct ui_host`):
-  - `vert(ch, settings)`, `timebase(sample_ns, rec)`, `trigger(src, slope, cpl, level_div)`;
+  - `vert(ch, settings)`, `timebase(sample_ns, rec)`, `trigger(src, slope, cpl, level_div)`, `holdoff(s, events)`;
   - `ui_next_request()` says what to ask the wave port next (nothing while stopped), and `ui_frame()` takes the
     answer.
   - A RETRY frame changes nothing on the screen.
@@ -363,13 +377,12 @@ scope stop
 2. **Roll mode for slow time bases:** in on the LC584 (docs/12 §11.22): free-running, the trigger not used yet
    (NORMAL and SINGLE roll as AUTO). A roll that stops on a trigger (the operator's manual's NORMAL roll) needs
    the hardware trigger.
-3. Persistence, AUTO SETUP (VAR: docs/12 §11.20). (On the AI-64 screen: zoom and math docs/22, cursors and parameters
+3. Persistence (VAR: docs/12 §11.20; AUTO SETUP: §7). (On the AI-64 screen: zoom and math docs/22, cursors and parameters
    docs/24, persistence docs/25.)
 4. **Faster than 4 ns per sample** on the 9374 (combined channels, docs/19 §3 item 2).
 5. **The AI-64 screen (§7):** the iPad 3 panel. (The 9304 item is done: `wave_frame()` serves it since c799940.)
 6. **The LC584 on the wave port:** slow time bases through
-   the MTB411 divider (MCG FD code 0x7D, docs/chips/lc584/mcg426.md §3.4); the trigger coupling (the firmware has
-   `trig584 cpl`, the menu does not send it) and level calibration; a forced or AUTO frame needs no search margin, which would halve the transfer at slow time bases; 1- and 2-channel modes with their longer records and 4 and 8 GS/s; trims for each rate
+   the MTB411 divider (MCG FD code 0x7D, docs/chips/lc584/mcg426.md §3.4); a forced or AUTO frame needs no search margin, which would halve the transfer at slow time bases; 1- and 2-channel modes with their longer records and 4 and 8 GS/s; trims for each rate
    (the alternating ADC offsets at 2 GS/s, docs/12 §11.11); the time between the four inputs.
 
 ## 7. The screen on the AI-64 (`sw/scopegui`, 2026-12-20)
@@ -438,7 +451,7 @@ DisplayPort for now; the iPad 3 panel later.
   |---|---|---|---|
   | CHANNEL n (CHANNEL n) | trace On/Off, coupling (opens the next one), bandwidth Full/200/25 MHz, FIND OFFSET | offset (key: zero) | V/div |
   | CHANNEL n (COUPLING) | the manual's: Coupling DC 50 Ω, Grounded, DC 1 MΩ, Grounded, AC 1 MΩ, a list with a key up and one down; V/div Offset NORMAL, ECL (200 mV/div, +1.25 V), TTL (1 V/div, −3 V), as 9.3.0's data have them; BWL OFF, 25, 200 MHz (of this channel) | Probe Atten ×1 to ×10000, a list too; with a coding ring on the connector `Probe sensed` ×n instead. An AP020 FET probe (docs/12 §11.43): `Probe sensed` AP020 ×10, and Coupling DC 1 MΩ, Grounded, AC 1 MΩ, the probe's own | |
-  | TRIGGER SETUP | type Edge, trigger on 1–4, coupling DC/AC/LFREJ/HFREJ/HF, slope Pos/Neg | level (key: zero) | mode Auto/Norm/Single/Stop |
+  | TRIGGER SETUP | type Edge, trigger on 1–4, Ext, Ext5, Line, coupling DC/AC/LFREJ/HFREJ/HF, one for each source (HF, the last, has the rising slope alone; a SMART type has none and makes AC of it), slope Pos/Neg/Window; MENU 5: mode Auto/Norm/Single/Stop, with Ext and Ext5 External DC 1MΩ/50Ω | level (key: zero), with Window its size (key: the smallest) | holdoff Off/Time/Evts |
   | TIMEBASE SETUP | the manual's TIMEBASE group for the LC584: Sampling, Sample Clock, Channel Use, Peak Detect (SELECT SEGMENT with Sequence), what is acquired | Sequence | Record up to |
   | DISPLAY SETUP | persistence (docs/25 §1), Dot Join, trace labels | For trace (persistence) | grid intensity, or saturate at (persistence) |
   | MATH SETUP, UTILITIES | the traces A–D and the CAL BNC: docs/22 §3; MATH SETUP, DEMODULATION: docs/23 §4 | | |
@@ -447,6 +460,29 @@ DisplayPort for now; the iPad 3 panel later.
 
   RETURN goes up one level or closes the menus. Keys without a function yet show "not available yet" on the
   message line.
+- **AUTO SETUP** (`sw/ui/autoset.c`, 2026-12-30), as the manual describes it (p. 4-2): V/div and offset for every channel that is on,
+  or for all four when none is, then trigger and time/div for the one with the lowest number that has a signal. It works
+  with frames of its own, some 10 to 30; the traces stay as they were until it is done.
+  - **V/div:** from 2 V/div on, each channel's extremes at 1 µs, 100 µs and 10 ms/div, 100 k samples each with peak detect.
+    A signal from 10 Hz on with a duty cycle of 0.1 % or more shows in one of them (the manual: 50 Hz, 0.1 %; 9.3.0 looks
+    at 10 µs and 2 ms/div). It ends at the most sensitive 1-2-5 step on which the signal takes 6 divisions or less, in
+    the middle. The extremes of so many samples lie some 3 counts of noise outside the signal [measured], so 4 counts of
+    the height do not count. Less than 5 mV at the BNC is no signal.
+  - **Time/div:** triggered at half the height on a rising edge, from 20 ns/div to 20 ms/div in steps of 10 until a record has
+    two such edges. From fast to slow, so that no signal shows as a slower one. The screen gets 2.5 to 6.3 periods. A pulse
+    shorter than 1/100 of its period gets 1.2 to 3 divisions instead, triggered on its first edge (9.3.0: from 1/500 on). The
+    notice says the frequency to two digits, or "single pulses" when the samples were too far apart to see each of them.
+  - **A DC level** of 10 mV or more is shown within 3 divisions of 0 V. A channel with nothing keeps its settings, and without
+    a signal on any channel so do the trigger and the time base.
+  - **Set besides:** Edge, DC, AUTO, the trigger in the middle, no delay, no Sequence, DC 1 MΩ for a grounded input. AC, 50 Ω, the
+    bandwidth limit, RIS and "Record up to" stay. A Channel Use without one of the signals' channels becomes Automatic.
+  - **Any other key or knob** stops it and brings back the settings from before.
+  - Host tests `test_ui_auto`, `test_ui_auto_rest`: 19 chosen signals and 60 random ones, 20 Hz to 200 MHz, 10 mV to 30 V, on the
+    simulator (`struct wave_sim_own`); 2400 more in a longer run.
+  - **On the scope** (scopegui r0.64, firmware 1230-1759, 2026-12-30), the CAL BNC on input 4, the others off: squares of 500 Hz to
+    2 MHz, 50 mV to 1 V, and 25 ns pulses at 50 kHz and 1 MHz, 11 signals, all right, in 0.43 to 0.87 s and 10 to 18 frames.
+    25 ns at 500 Hz, 0.001 %, is shown right too, as "single pulses" (r0.63 named it 170 Hz). Not tried there: several
+    channels at once, DC, no signal, the key on the panel.
 - **Menu knobs:** the upper one works the menu beside MENU 6, the lower one the menu beside MENU 7; lines on the
   LC panel join each knob to its key (the operator's manual's front panel drawing).
 - **Key map:** `fp_map_lc584` (`sw/panel/fp_map.c`), measured 2026-12-20: every key pressed and every knob turned
@@ -462,8 +498,9 @@ DisplayPort for now; the iPad 3 panel later.
   `id` and `lc584 init` (`sw/ai64/README.md`, "The adapter service"). The app meanwhile tries its links again, 3 s at
   most a try, and sends its settings once frames come. The panel port says hello again when `id` finds the model
   after the panel came up, so the key map follows.
-- **Auto Recal** (UTILITIES > SPECIAL MODES, On at the start): the adapter finds the inputs' zeros by itself, after the start, when the
-  scope warms up or cools down, and every hour (`zero584`, docs/12 §11.42). Off where no trigger may be missed.
+- **Auto Recal** (UTILITIES > SPECIAL MODES, On at the start): the adapter finds the inputs' zeros by itself: after the start, then
+  as often as they drift, from every minute to every hour, less at a coarse V/div (`zero584`, docs/12 §11.42, §11.46). Off where no
+  trigger may be missed.
 - **POWER OFF** (UTILITIES, in the place of the LC's HARDCOPY SETUP): a "Shutting down..." banner counts 10 s down;
   any key cancels. The scope's supply feeds the BBB and the AI-64 as well, so the order is:
   1. scopegui sends the adapter `poweroff arm`: acquisitions stop, `/sd` is flushed, a 90 s timer starts.

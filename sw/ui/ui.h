@@ -41,7 +41,11 @@ struct ui_limits {
 #define UI_WIDTH_MIN_S	600e-12
 #define UI_RUNT_GAP	0.28f	/* divisions; the comparators have a hysteresis of 0.17 to 0.24 */
 #define UI_LIMIT_MAX_S	20.0
-enum ui_trig_cpl { UI_TCPL_DC, UI_TCPL_AC, UI_TCPL_LFREJ, UI_TCPL_HFREJ, UI_TCPL_HF };
+#define UI_SLOPE_WINDOW	WAVE_SLOPE_WINDOW	/* struct ui_trig_in: a trigger when the signal leaves the level +- window_div */
+#define UI_WINDOW_MIN	0.4f	/* divisions, as 9.3.0's */
+enum ui_hold { UI_HOLD_OFF, UI_HOLD_TIME, UI_HOLD_EVENTS };
+#define UI_HOLD_EVENTS_MAX	99999999
+enum ui_tcpl { UI_TCPL_DC, UI_TCPL_AC, UI_TCPL_LFREJ, UI_TCPL_HFREJ, UI_TCPL_HF };
 
 struct ui_channel {
 	bool on;
@@ -62,16 +66,29 @@ struct ui_fet {
 	float offset_max;		/* volts at the BNC, both ways; 0 = as an input without it */
 };
 
+/* the trigger sources: the channels, and with ui.ext_ok the external input, that behind its divider by 5, and the mains */
+enum { UI_SRC_EXT = UI_CHANNELS, UI_SRC_EXT5, UI_SRC_LINE, UI_SOURCES };
+/* what a "division" of the external input's levels is, volts: 1.2 V at their end, and 6 V with the divider */
+#define UI_EXT_VDIV	0.25
+#define UI_EXT5_VDIV	1.25
+
 struct ui_settings {
 	struct ui_channel ch[UI_CHANNELS];
 	int tdiv;			/* index into the time/div table: 0 = 1 ns; -1, -2, -3 = 500, 200, 100 ps (ui_tdiv_low) */
-	int trig_src;			/* 0..3 */
-	int trig_slope;			/* 0 rising, 1 falling */
-	int trig_cpl;			/* UI_TCPL_* */
+	int trig_src;			/* 0..3, UI_SRC_* (ui_trig_src_next) */
+	struct ui_trig_in {		/* each source has its own, as the manual has it; UI_SRC(): the present one's */
+		int slope;		/* 0 rising, 1 falling, UI_SLOPE_WINDOW */
+		int cpl;		/* UI_TCPL_* (ui_trig_cpl) */
+		float level_div;	/* on its trace; ui_two_levels(): the lower one */
+		float upper_div;	/* ui_two_levels(): the upper level, UI_RUNT_GAP or more above it */
+		float window_div;	/* UI_SLOPE_WINDOW: from the level to each side, UI_WINDOW_MIN or more */
+	} trig_in[UI_SOURCES];
+	bool ext50;			/* the external input on 50 ohm */
+	int hold;			/* UI_HOLD_*: the edge trigger's hold-off (u->hold_ok), */
+	double hold_s;			/* its time and */
+	int hold_n;			/* its number of events, kept while they are not chosen */
 	int trig_type;			/* UI_TRIG_EDGE .. (u->smart_ok); with a limit on, the slope means the pulse's sign */
 	struct ui_limits lim[5];	/* UI_TRIG_WIDTH's ..; UI_TRIG_DROPOUT's time is gt_s, always on; those of UI_TRIG_RUNT, _SLEW may be off */
-	float trig_level_div;		/* on the source trace; ui_two_levels(): the lower one */
-	float trig_upper_div;		/* ui_two_levels(): the upper level, UI_RUNT_GAP or more above it */
 	int trig_pct;			/* trigger position on the screen, 0..100 % from the left */
 	double delay_div;		/* post-trigger delay: the left edge this many divisions after the trigger */
 	int rec;			/* "record up to": index into ui_records (u->rec_max != 0) */
@@ -83,6 +100,9 @@ struct ui_settings {
 	double seq_auto_s;		/* AUTO: a sequence ends when no trigger comes for this long */
 };
 
+/* the trigger source's own settings, of a struct ui_settings */
+#define UI_SRC(s)	((s).trig_in[(s).trig_src])
+
 /* The host applies settings (the desktop app sends shell commands, the firmware calls the model) */
 struct ui_host {
 	void *ctx;
@@ -93,6 +113,27 @@ struct ui_host {
 	void (*sequence)(void *ctx, int count, double auto_s);
 	/* the SMART trigger: UI_TRIG_* and its limits in s, 0 = off; sent before trigger(). May be NULL. */
 	void (*smart)(void *ctx, int type, double lt_s, double gt_s);
+	/* the edge trigger's hold-off: a time in s or a number of events, both 0 = off; as smart(). May be NULL. */
+	void (*holdoff)(void *ctx, double s, int events);
+	/* the external trigger input on 50 ohm or 1 Mohm. May be NULL. */
+	void (*ext50)(void *ctx, bool on);
+};
+
+/* AUTO SETUP on its way (autoset.c) */
+enum ui_auto_phase { UI_AUTO_OFF, UI_AUTO_LEVELS, UI_AUTO_TIMES };
+struct ui_auto {
+	uint8_t phase;			/* UI_AUTO_* */
+	bool asked;			/* a request of its own is out, maybe still after its end */
+	uint8_t todo;			/* the channels still without their V/div, bit 0 = channel 1 */
+	uint8_t found, levels;	/* those with a signal, and with a DC level */
+	uint8_t floor[UI_CHANNELS];	/* the ranges below were too sensitive */
+	uint16_t clipped[UI_CHANNELS];	/* the ranges in which it left the screen, bit 0 = the first */
+	int step, frames, missed;
+	int8_t lo[UI_CHANNELS], hi[UI_CHANNELS];	/* the extremes at this V/div, ADC counts */
+	double mid[UI_CHANNELS], height[UI_CHANNELS];	/* volts at the BNC */
+	double high, low;		/* the source's pulses, s; 0 = not seen */
+	struct ui_settings was;		/* the settings at its start */
+	bool single_done;
 };
 
 enum ui_menu { UI_MENU_NONE, UI_MENU_CHANNEL, UI_MENU_TRIGGER, UI_MENU_TIMEBASE, UI_MENU_DISPLAY };
@@ -140,6 +181,9 @@ struct ui {
 	double roll_from_s;		/* roll from this time/div on (the LC584: 0.1 s), 0 = never */
 	uint32_t roll_next;		/* roll: the point the next request asks for (wave_req.roll_pos) */
 	bool smart_ok;			/* triggers on pulse width and interval (the LC584) */
+	bool hold_ok;			/* and the hold-off of its edge trigger, */
+	bool window_ok;			/* and its slope Window */
+	bool ext_ok;			/* the sources UI_SRC_* */
 	bool ris_ok;			/* RIS, down to 200 ps/div (the LC584) */
 	int ris_have, ris_need;		/* the sets of points of the one on its way */
 	bool seq_ok;			/* Sequence (WAVE_REQ_SEQ, the LC584) */
@@ -152,6 +196,8 @@ struct ui {
 	/* the soft-key boxes beside the MENU 1..7 keys: box 1's centre and the pitch, in screen pixels; pitch 0
 	   (ui_init) spreads them evenly over the grid's height */
 	float menu_y0, menu_pitch;
+	struct ui_auto as;
+	bool busy;			/* set by the host: settings are still on their way to the adapter */
 };
 
 void ui_init(struct ui *u, const struct ui_host *host);
@@ -169,6 +215,19 @@ void ui_knob(struct ui *u, const char *name, int delta);	/* + = clockwise */
 #define UI_CHG_TIMEBASE	2u
 #define UI_CHG_TRIGGER	4u
 void ui_changed(struct ui *u, unsigned what, int ch);
+
+/*
+ * AUTO SETUP: V/div and offset for each channel that is on (none: all of them), then the trigger and time/div for the one with
+ * the lowest number that has a signal. It takes some 10 to 30 requests and frames; the traces stay as they were until then.
+ * ui_auto_stop() ends it with the settings from before, as do ui_key() and ui_knob(); a host's own menus call it first.
+ * Without a signal the settings come back too, but for channels with a DC level.
+ */
+void ui_auto_start(struct ui *u);
+void ui_auto_stop(struct ui *u);
+bool ui_auto_running(const struct ui *u);
+/* for ui_next_request() and ui_frame() */
+bool ui_auto_request(struct ui *u, struct wave_req *req);
+void ui_auto_frame(struct ui *u, const struct wave_hdr *h, const int8_t *data);
 
 /* A bottom-line notice, as for an unknown key (the host's errors) */
 void ui_notice(struct ui *u, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
@@ -207,6 +266,32 @@ unsigned ui_ris_bins(const struct ui *u);
 void ui_ris_set(struct ui *u, bool on);
 /* the trigger type; its limits, NULL with Edge; turning one: three digits, coarser when turned fast; on or off */
 void ui_trig_type_set(struct ui *u, int type);
+/* the next trigger source; how many there are: a SMART trigger does not take the mains, it goes to the active channel instead */
+extern const char *const ui_src_names[UI_SOURCES];	/* "1" .. "4", "Ext", "Ext5", "Line" */
+int ui_trig_srcs(const struct ui *u);
+void ui_trig_src_next(struct ui *u);
+void ui_ext50_set(struct ui *u, bool on);
+/* the source is one of the channels, and so its level is somewhere on the screen */
+bool ui_src_shown(const struct ui *u);
+/* volts of a division of the source's levels, at the tip of its probe; 0 for the mains, which has none */
+double ui_src_vdiv(const struct ui *u);
+/* the trigger coupling of the present source; the number there is to choose from: HF, the last, only for an edge, where it
+ * leaves the rising slope alone. A SMART trigger makes AC of it */
+int ui_trig_cpl(const struct ui *u);
+int ui_trig_cpls(const struct ui *u);
+void ui_trig_cpl_next(struct ui *u);
+/* the number of slopes there is to choose from: positive, negative, and Window for an edge (not with HF, which has one) */
+int ui_slopes(const struct ui *u);
+void ui_slope_next(struct ui *u);
+bool ui_window(const struct ui *u);	/* it is Window; LEVEL moves the whole of it, ui_window_turn() its size */
+void ui_window_turn(struct ui *u, int delta);
+/*
+ * Hold-off, for an edge: after a trigger the next one waits for a time, or for a number of edges that would have been triggers.
+ * The present one, UI_HOLD_OFF with a SMART trigger; the next one of Off, Time, Evts; turning its value as a limit's.
+ */
+int ui_hold(const struct ui *u);
+void ui_hold_next(struct ui *u);
+void ui_hold_turn(struct ui *u, int delta);
 struct ui_limits *ui_limits(struct ui *u);
 void ui_limit_turn(struct ui *u, bool gt, int delta);
 void ui_limit_press(struct ui *u, bool gt);
@@ -241,12 +326,16 @@ double ui_atten(const struct ui_channel *c);
 double ui_vdiv(const struct ui_channel *c);
 /*
  * A trigger level in volts of the source: level_div is counted from the screen's middle, where the offset has put another
- * voltage than 0; not with the trigger coupled AC or LF REJ, which takes the offset away as well.
+ * voltage than 0; not with the trigger coupled AC, LF REJ or HF, which takes the offset away as well. The external input's are
+ * from 0 V.
  */
 double ui_level_volts(const struct ui *u, float level_div);
+/* and its place on the screen, divisions from the middle: these volts from the source's ground (ui_src_shown) */
+float ui_level_pos(const struct ui *u, float level_div);
 /* the offset's limit, divisions: 10, or a FET probe's own, which can be many screens. With one the offset keeps its volts
  * when V/div changes, else its divisions */
 float ui_offset_max(const struct ui *u, int ch);
+int ui_range_max(const struct ui *u, int ch);	/* a channel's least sensitive range with its coupling or FET probe */
 /* 50 ohm takes the V/div down to 1 V at the BNC; a FET probe has no 50 ohm, and AC only if it can */
 void ui_coupling_set(struct ui *u, int ch, int coupling);
 /* what the adapter says of the FET probe on a channel (probe584), after a frame with its ring; ui_front_end() ends it */
@@ -262,7 +351,8 @@ int ui_preset(const struct ui *u, int ch);
 void ui_preset_next(struct ui *u, int ch);
 /*
  * What the adapter says of the inputs in a frame's header: the probes' attenuations into the settings, and an input it took
- * off 50 ohm (or a FET probe) to Grounded, if the frame was asked for with the settings of now. The inputs so grounded, bit 0 = channel 1.
+ * off 50 ohm (or a FET probe) to Grounded, if the frame was asked for with the settings of now. The inputs so grounded, bit 0 =
+ * channel 1; bit UI_SRC_EXT: the external trigger input, which is on 1 Mohm now.
  */
 unsigned ui_front_end(struct ui *u, const struct wave_hdr *h, bool current);
 /* VAR's grid, about 2 %: 1.00, 1.02 .. 1.98, 2.00, 2.05 .. 4.95, 5.0, 5.1 .. 9.9 per decade; n steps from v */
@@ -275,6 +365,9 @@ int ui_tdiv_low(const struct ui *u);
 bool ui_next_request(struct ui *u, struct wave_req *req);
 /* A frame from the wave port (header, then the channels in hdr->ch_mask order). */
 void ui_frame(struct ui *u, const struct wave_hdr *hdr, const int8_t *data);
+
+/* a value with its prefix and unit */
+void ui_fmt_eng(char *b, size_t n, double v, const char *unit);
 
 /* Draw the whole screen. */
 void ui_render(struct ui *u, struct ui_canvas *c);

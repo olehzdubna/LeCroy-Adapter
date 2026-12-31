@@ -300,7 +300,9 @@ typedef void (*model_log_fn)(void *arg, const char *fmt, ...);
 #define   LTC_O2NEG		0x0020u
 #define   LTC_O1NEG		0x0010u		/* falling edge */
 #define LC584_SER_TRTV		0x34415000u
-#define   LTV_NONE		0xa0u		/* no TV source; the external input without its divider, 1 Mohm */
+#define   LTV_IDLE		0x80u		/* no TV source: the mains (LINE) on the MST429's TV inputs */
+#define   LTV_DIVDIS		0x20u		/* the external input without its divider by 5 */
+#define   LTV_T50		0x10u		/* and on 50 ohm; the board opens it itself while SDROV has its overload */
 /*
  * AD9850 DDS, the source of the calibration square wave: 125 MHz clock, 32-bit tuning word. It works only with
  * CALOSC_OSC set: it keeps its word for 0.2 s with the bit clear, not for 0.5 s, and takes no word after that. Not
@@ -944,8 +946,11 @@ struct lc584_lz {
 	float shift[2];		/* codes to add to it at /10, and when grounded */
 };
 
-/* couplings of a trigger comparator, as its control word takes them */
-enum lc584_tcpl { LTC_LFREJ = 0, LTC_AC = 1, LTC_DC = 2, LTC_HFREJ = 8 };
+/* couplings of a trigger comparator, as its control word takes them: bits 3..0, and for 9.3.0's HF, which is AC, the mode in
+ * bits 7..6 as well */
+enum lc584_tcpl { LTC_LFREJ = 0, LTC_AC = 1, LTC_DC = 2, LTC_HFREJ = 8, LTC_HF = 0x41 };
+/* with one of the first four: the comparator's window mode, a trigger when the signal leaves the range between two levels */
+#define LTC_WINDOW	0x80
 
 /* interleave sets: digitizers at up to 1 GS/s with one input each have the trims alone */
 enum lc584_ilv_set {
@@ -1018,6 +1023,14 @@ struct lc584_regs {
 	 * edge, hyst less on a falling one (half the comparator's hysteresis); scale 0 = not measured
 	 */
 	struct lc584_level { float scale, centre, hyst; } level[4];
+	/* the external trigger input; what it holds in volts is behind the divider */
+	struct lc584_ext {
+		bool div5, ohm50;		/* lc584_ext_set() */
+		bool valid;			/* lc584_std_parse() found its factory record: */
+		struct lc584_level th[2];	/* trigger and validate comparator, as level[] but in volts: scale x 1000 codes */
+		float atten;			/* the divider */
+		int32_t path_ps;		/* its path, as 9.3.0 has LC584_PATH_PS for the four inputs */
+	} ext;
 	struct lc584_lz lz[4];
 	/*
 	 * by the trigger's front end and the interleave set in use, the last one without a set (four inputs below 2 GS/s): ps
@@ -1031,14 +1044,15 @@ struct lc584_regs {
 	float zshift[4][2];
 	bool zset[4][2];
 	bool allow_50ohm;		/* somebody calls lc584_overload_poll() */
-	uint8_t overload;		/* the inputs lc584_overload_ground() grounded, until their next lc584_vert_var() */
+	/* the inputs lc584_overload_ground() grounded, until their next lc584_vert_var(); LC584_OVL_EXT until lc584_ext_set() */
+	uint8_t overload;
 	/* by front-end frame: the V/div set (lc584_vert_set, lc584_vert_var), 0 = not set */
 	float vdiv[4];
 	struct lc584_trig {		/* the hardware trigger as lc584_trig_set() left it */
 		bool on;
-		uint8_t src;		/* front end 0..3 (BNC - 1) */
+		uint8_t src;		/* front end 0..3 (BNC - 1), LC584_SRC_EXT, LC584_SRC_LINE */
 		bool falling;
-		uint8_t cpl;		/* enum lc584_tcpl */
+		uint8_t cpl;		/* enum lc584_tcpl, LTC_WINDOW */
 		uint16_t code;		/* threshold DAC */
 	} trig;
 	struct lc584_smart {		/* lc584_smart_set(): what the MST429 asks of the pulse or period */
@@ -1046,7 +1060,11 @@ struct lc584_regs {
 		uint8_t test;		/* enum lc584_limit */
 		uint64_t ps[2];		/* the limit, or the lower and the upper one */
 	} smart;
-	uint16_t second;		/* LSM_RUNT, LSM_SLEW: the validate threshold's DAC code */
+	struct lc584_hold {		/* lc584_hold_set(): the edge trigger's hold-off, one of the two or none */
+		uint64_t ps;
+		uint32_t events;
+	} hold;
+	uint16_t second;		/* LSM_RUNT, LSM_SLEW, LTC_WINDOW: the validate threshold's DAC code */
 	bool std_valid;
 	/* lc584_std_parse(): the delay lines of units trig, qual3; for widths, intervals; up to 10, 100 ns: code and s */
 	struct { uint16_t code; float s; } std[2][2][2][6];
@@ -1182,6 +1200,25 @@ int lc584_lz_set(struct lc584_regs *r, int k, const struct lc584_lz *lz);	/* -EI
  */
 #define LC584_ZSHIFT_MAX	1000
 int lc584_zero_run(struct bus *bus, struct lc584_regs *r, unsigned inputs, m93xx_delay_fn delay, void *darg, unsigned *done);
+/*
+ * When an input's zero on a path is due again, by what the runs before it found (docs/12 §11.46). The time from one to the next is what the
+ * last drift takes for LC584_ZERO_LIMIT divisions at the V/div in use, at most twice the time before, from a minute to an hour. So
+ * the runs follow a warm-up by themselves, whatever the front ends lag behind the board, and rest at a coarse V/div. A board
+ * LC584_ZERO_TEMP degrees from the last run makes one due at once. Times in s, shifts in offset DAC codes; all zero: never run.
+ */
+#define LC584_ZERO_LIMIT	0.05
+#define LC584_ZERO_TEMP		2.0
+#define LC584_ZERO_MIN_S	60.0
+#define LC584_ZERO_MAX_S	3600.0
+struct lc584_zero_plan {
+	double try_s, ref_s;		/* the last run; the one the drift counts from */
+	float ref, temp;		/* the shift found by that one; the board at the last that found it */
+	float rate, gap_s;		/* codes a second between the last two that count, and the time between them */
+	bool tried, set, miss;		/* a run; one that found it; the last did not */
+};
+double lc584_zero_wait(const struct lc584_zero_plan *z, float per_div);		/* from the last run to the next, s; codes per division */
+bool lc584_zero_due(const struct lc584_zero_plan *z, double now_s, float temp, float per_div);
+void lc584_zero_took(struct lc584_zero_plan *z, double now_s, float temp, bool found, float shift);
 void lc584_zero_clear(struct lc584_regs *r);		/* the tables' own zeros again, from the next lc584_vert_var() on */
 /*
  * The 50 ohm terminations (0.5 W): a sensor on each switches its relay off when it gets too hot (strap_status_165.md §4).
@@ -1262,7 +1299,10 @@ uint32_t lc584_acq_max(const struct lc584_regs *r);	/* per input: twice or four 
 int lc584_acq_arm(struct bus *bus, struct lc584_regs *r, uint32_t n);
 /*
  * The hardware edge trigger (docs/12 §11.23). lc584_trig_set(): the source's pick-off, the comparators, both
- * threshold DACs and the MST429's edge program; src is the front end 0..3, code the threshold (lc584_trig_code()).
+ * threshold DACs and the MST429's edge program; src is the front end 0..3, LC584_SRC_EXT or LC584_SRC_LINE (which leaves code
+ * alone), code the threshold (lc584_trig_code()), cpl one of
+ * enum lc584_tcpl, LTC_HF for rising edges only. With LTC_WINDOW (LSM_EDGE only, not falling, not LTC_HF) it triggers when the signal
+ * goes below code or above r->second (docs/12 §11.49).
  * lc584_trig_off() disconnects every source. Either way an acquisition still waits for lc584_acq_stop() or its
  * trigger. 0, -EINVAL or -EIO.
  * lc584_acq_arm_trig() arms with the trigger point `delay` samples (up to n) into the record, or -delay samples (up
@@ -1274,9 +1314,26 @@ int lc584_acq_arm(struct bus *bus, struct lc584_regs *r, uint32_t n);
 #define LC584_IT_PS		10u		/* the interpolator covers about 190 steps of a 2 ns period */
 #define LC584_TRIG_SKEW_PS	(-13400)	/* measured on all four channels, within 0.45 ns (docs/12 §11.23) */
 #define LC584_SLEW_SKEW_PS	(-2000)		/* LSM_SLEW's path, added to it; 9.3.0 has the same 2 ns (§11.32) */
+#define LC584_EVENTS_SKEW_PS	440		/* a hold-off by events, as 9.3.0; measured within 0.04 ns (§11.48) */
 #define LC584_TRIG_CODE_ZERO	8192.0f		/* 9.3.0's nominal threshold: the centre of the screen, */
 #define LC584_TRIG_CODE_DIV	1000.0f		/* and codes a division */
 #define LC584_HYST_DIV	0.3f		/* lc584_level.hyst where it is not measured (0.34 and 0.29 on two inputs, §11.36) */
+/*
+ * The other sources (docs/12 §11.50). The external input's levels are volts at its BNC, up to LC584_EXT_MAX_V, or
+ * with the divider LC584_EXT5_MAX_V: 9.3.0's nominal line for it is 3200 codes a volt, the factory's own in the board's EEPROM.
+ * The mains has no level and no coupling but LTC_DC, and triggers on edges whatever r->smart says.
+ */
+#define LC584_SRC_EXT		4
+#define LC584_SRC_LINE		5
+#define LC584_EXT_MAX_V		1.2f
+#define LC584_EXT5_MAX_V	6.0f
+#define LC584_EXT_SCALE		0.3125f
+#define LC584_EXT_HYST_V	0.028f		/* what this instrument's record has */
+#define LC584_EXT_ATTEN		5.0f
+#define LC584_PATH_PS		12400		/* LC584_TRIG_SKEW_PS holds this much; the mains' path is 0 */
+#define LC584_OVL_EXT		0x10u		/* the external input in r->overload and lc584_overload_poll() */
+/* the divider and the termination, at once. -EPERM: 50 ohm without r->allow_50ohm */
+int lc584_ext_set(struct bus *bus, struct lc584_regs *r, bool div5, bool ohm50);
 /*
  * The SMART triggers on a pulse's width or on the time between two like edges, as 9.3.0 programs the MST429 and the
  * MTB411's timers (docs/12 §11.27). lt, gt: "not longer than", "not shorter than", ps; 0 = off. Both: inside the
@@ -1301,18 +1358,30 @@ enum lc584_limit { LSL_GT, LSL_LT, LSL_IN, LSL_OUT, LSL_NONE };
 #define LC584_LINE_PS	100000ull		/* below it the delay lines measure, from it on the timers */
 #define LC584_SMART_MAX_PS	20000000000000ull	/* 20 s */
 int lc584_smart_set(struct lc584_regs *r, int type, uint64_t lt, uint64_t gt);
+/*
+ * Hold-off, for LSM_EDGE only (docs/12 §11.48): the MST429 leaves out what comes before a time (2 ns to 20 s, below 100 ns with the
+ * factory curves, else -ENOENT) or a number of edges (1 to 99999999) after the last trigger. The time starts with the first
+ * edge after the trigger, which is left out in any case. It counts on its own, whether an acquisition waits for the trigger
+ * or not. Both 0: off. Takes effect with the next lc584_trig_set().
+ */
+#define LC584_HOLD_EVENTS_MAX	99999999u
+int lc584_hold_set(struct lc584_regs *r, uint64_t ps, uint32_t events);
+uint8_t lc584_hold_events(uint32_t events, uint32_t *timer);	/* as lc584_smart_time() */
 #define LC584_EE_SIZE	2048u
 int lc584_ee_read(struct bus *bus, uint8_t ee[LC584_EE_SIZE], void (*delay_us)(unsigned), model_log_fn log, void *arg);
 int lc584_std_parse(struct lc584_regs *r, const uint8_t ee[LC584_EE_SIZE], model_log_fn log, void *arg);
 /* a limit as the MST429's time register and the MTB411's timer hold it; the timer is 0 below 100 ns */
 uint8_t lc584_smart_time(uint64_t ps, uint32_t *timer);
-/* the threshold for a level of front end src: 9.3.0's nominal line, corrected by r->level (docs/12 §11.30) */
+/* the threshold for a level of front end src: 9.3.0's nominal line, corrected by r->level (docs/12 §11.30); LC584_SRC_EXT: for
+ * volts, by r->ext, as in the next ones */
 uint16_t lc584_trig_code(const struct lc584_regs *r, int src, float level_div);
 /*
  * The trigger's code for a lower and an upper level by r->smart's type and the slope; sets r->second. For an edge, with
- * the lower one, the comparator's hysteresis is taken off, so that it turns at the level; the other types have the middle.
+ * the lower one, the comparator's hysteresis is taken off, so that it turns at the level; the other types have the middle, and
+ * so has LTC_HF, in which the comparator has none [measured 2026-12-30, docs/12 §11.47]. With LTC_WINDOW both levels are an edge's,
+ * the lower one falling, the upper one rising.
  */
-uint16_t lc584_two_levels(struct lc584_regs *r, int src, bool falling, float lower_div, float upper_div);
+uint16_t lc584_two_levels(struct lc584_regs *r, int src, bool falling, int cpl, float lower_div, float upper_div);
 /* lc584_trig_code() for the validate comparator: the scale is the input's, its centre is not measured */
 uint16_t lc584_second_code(const struct lc584_regs *r, int src, float level_div);
 /* r->level[src]; scale 1, centre 0 is the nominal line. -EINVAL: scale not 0.8 .. 1.25, centre over a division, hyst

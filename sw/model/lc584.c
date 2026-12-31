@@ -619,6 +619,7 @@ int lc584_init(struct bus *bus, struct model_info *mi, struct lc584_regs *r, m93
 	}
 
 	r->overload = 0;
+	r->ext.ohm50 = false;			/* after _RESET */
 
 	failed += lc584_calbnc(bus, r, LCB_CAL, false, LCB_HZ_DEFAULT, LCB_MV_DEFAULT) != 0;
 
@@ -994,6 +995,17 @@ static const struct lc584_level *level_of(const struct lc584_regs *r, int src)
 	return src >= 0 && src <= 3 && level_ok(&r->level[src]) ? &r->level[src] : NULL;
 }
 
+/* the external input's, of the trigger or the validate comparator */
+static struct lc584_level ext_level(const struct lc584_regs *r, bool vali)
+{
+	return r->ext.valid ? r->ext.th[vali] : (struct lc584_level){ LC584_EXT_SCALE, 0, LC584_EXT_HYST_V };
+}
+
+static float ext_atten(const struct lc584_regs *r)
+{
+	return !r->ext.div5 ? 1 : r->ext.valid ? r->ext.atten : LC584_EXT_ATTEN;
+}
+
 int lc584_level_set(struct lc584_regs *r, int src, float scale, float centre, float hyst)
 {
 	const struct lc584_level l = { scale, centre, hyst };
@@ -1016,36 +1028,49 @@ float lc584_level_hyst(const struct lc584_regs *r, int src)
 {
 	const struct lc584_level *l = level_of(r, src);
 
+	if (src == LC584_SRC_EXT)
+		return ext_level(r, false).hyst * ext_atten(r);
 	return l != NULL ? l->hyst : LC584_HYST_DIV;
+}
+
+static uint16_t level_code(struct lc584_level l, float level)
+{
+	const float code = LC584_TRIG_CODE_ZERO + LC584_TRIG_CODE_DIV * ((level - l.centre) / l.scale);
+
+	/* 0x3fff is the code of a comparator that is not used */
+	return (uint16_t)(code < 0 ? 0 : code > (float)(LDAC_CODE_MAX - 1) ? LDAC_CODE_MAX - 1 : code + 0.5f);
 }
 
 uint16_t lc584_second_code(const struct lc584_regs *r, int src, float level_div)
 {
 	const struct lc584_level *l = level_of(r, src);
 
+	if (src == LC584_SRC_EXT)
+		return level_code(ext_level(r, true), level_div / ext_atten(r));
 	/* lc584_trig_code() takes the trigger comparator's centre off */
 	return lc584_trig_code(r, src, level_div + (l != NULL ? l->centre : 0));
 }
 
-uint16_t lc584_two_levels(struct lc584_regs *r, int src, bool falling, float lower_div, float upper_div)
+uint16_t lc584_two_levels(struct lc584_regs *r, int src, bool falling, int cpl, float lower_div, float upper_div)
 {
 	/* the trigger comparator has a runt's first level but a slew's last one: from above for a negative runt */
 	const bool upper = r->smart.type == LSM_SLEW ? !falling : r->smart.type == LSM_RUNT && falling;
 
+	if (r->smart.type == LSM_EDGE && cpl != LTC_HF) {
+		upper_div -= lc584_level_hyst(r, src);
+		lower_div += falling || (cpl & LTC_WINDOW) ? lc584_level_hyst(r, src) : -lc584_level_hyst(r, src);
+	}
 	r->second = lc584_second_code(r, src, upper ? lower_div : upper_div);
-	if (r->smart.type == LSM_EDGE)
-		lower_div += falling ? lc584_level_hyst(r, src) : -lc584_level_hyst(r, src);
 	return lc584_trig_code(r, src, upper ? upper_div : lower_div);
 }
 
 uint16_t lc584_trig_code(const struct lc584_regs *r, int src, float level_div)
 {
-	const struct lc584_level *l = level_of(r, src);
-	const float set = l != NULL ? (level_div - l->centre) / l->scale : level_div;
-	const float code = LC584_TRIG_CODE_ZERO + LC584_TRIG_CODE_DIV * set;
+	const struct lc584_level *l = level_of(r, src), nominal = { 1, 0, 0 };
 
-	/* 0x3fff is the code of a comparator that is not used */
-	return (uint16_t)(code < 0 ? 0 : code > (float)(LDAC_CODE_MAX - 1) ? LDAC_CODE_MAX - 1 : code + 0.5f);
+	if (src == LC584_SRC_EXT)
+		return level_code(ext_level(r, false), level_div / ext_atten(r));
+	return level_code(l != NULL ? *l : nominal, level_div);
 }
 
 int lc584_smart_set(struct lc584_regs *r, int type, uint64_t lt, uint64_t gt)
@@ -1084,6 +1109,24 @@ uint8_t lc584_smart_time(uint64_t ps, uint32_t *timer)
 		return ps < 10000 ? 0xe0 : 0xa0;	/* the delay line alone: its short range, its long one */
 	*timer = (uint32_t)(n / 16 * 2 - 1);
 	return (uint8_t)(0x40 | (n & 15));
+}
+
+int lc584_hold_set(struct lc584_regs *r, uint64_t ps, uint32_t events)
+{
+	if ((ps != 0 && (events != 0 || ps < LC584_SMART_MIN_PS || ps > LC584_SMART_MAX_PS)) || events > LC584_HOLD_EVENTS_MAX)
+		return -EINVAL;
+	if (ps != 0 && ps < LC584_LINE_PS && !r->std_valid)
+		return -ENOENT;
+	r->hold = (struct lc584_hold){ ps, events };
+	return 0;
+}
+
+uint8_t lc584_hold_events(uint32_t events, uint32_t *timer)
+{
+	const uint32_t n = events - 1;
+
+	*timer = n < 16 ? 0 : n / 16 * 2 - 1;
+	return (uint8_t)((n < 16 ? 0x30 : 0x10) | (n & 15));
 }
 
 /* the delay line's code for a limit: the 10 ns the timers count with, or the limit itself on the range it takes */
@@ -1155,25 +1198,67 @@ int lc584_ee_read(struct bus *bus, uint8_t ee[LC584_EE_SIZE], void (*delay_us)(u
 	return rv;
 }
 
+static float le_float(const uint8_t *p)
+{
+	const union { uint32_t u; float f; } v = { (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24 };
+
+	return v.f;
+}
+
+/*
+ * The external input's record: its path, s, the divider, then for each comparator the threshold at which it turns on a rising
+ * and on a falling edge, two points of code and volts each. Without a good one the nominal values stay.
+ */
+static void ext_parse(struct lc584_regs *r, const uint8_t *p, model_log_fn log, void *arg)
+{
+	struct lc584_ext e = { .div5 = r->ext.div5, .ohm50 = r->ext.ohm50, .valid = true, .atten = le_float(p + 8) };
+	const float path = le_float(p) * 1e12f;
+	float k[2], zero[2];
+	unsigned c, d;
+
+	for (c = 0; c < 2; c++) {
+		for (d = 0; d < 2; d++) {
+			const uint8_t *q = p + 12 + 32 * c + 16 * d;
+			const float c0 = (float)(q[0] | q[1] << 8), c1 = (float)(q[8] | q[9] << 8), v0 = le_float(q + 4), v1 = le_float(q + 12);
+
+			k[d] = (c1 - c0) / (v1 - v0);
+			zero[d] = c0 - k[d] * v0;
+			e.valid = e.valid && k[d] >= 2500 && k[d] <= 4000 && zero[d] >= 7000 && zero[d] <= 9400;	/* false for a NaN too */
+		}
+		k[0] = (k[0] + k[1]) / 2;
+		e.th[c] = (struct lc584_level){ LC584_TRIG_CODE_DIV / k[0], (LC584_TRIG_CODE_ZERO - (zero[0] + zero[1]) / 2) / k[0],
+		    (zero[1] - zero[0]) / 2 / k[0] };
+		e.valid = e.valid && e.th[c].hyst >= 0;
+	}
+	if (!(e.valid && e.atten >= 4 && e.atten <= 7)) {
+		LOG("   the external input's record is implausible\n");
+		return;
+	}
+	e.path_ps = path > 1000 && path < 30000 ? (int32_t)(path + 0.5f) : LC584_PATH_PS;
+	r->ext = e;
+	LOG("   external input: %.1f codes a volt, 0 V = %.0f +- %.0f, / %.3f, path %ld ps\n", (double)(LC584_TRIG_CODE_DIV / e.th[0].scale),
+	    (double)(LC584_TRIG_CODE_ZERO - LC584_TRIG_CODE_DIV * e.th[0].centre / e.th[0].scale),
+	    (double)(LC584_TRIG_CODE_DIV * e.th[0].hyst / e.th[0].scale), (double)e.atten, (long)e.path_ps);
+}
+
 /* the 24 points of an STd record's payload into unit u's curves */
 static int std_parse(struct lc584_regs *r, unsigned u, const uint8_t *p, model_log_fn log, void *arg)
 {
 	unsigned k;
 
 	for (k = 0; k < 24; k++, p += 8) {
-		union { uint32_t u; float f; } v = { (uint32_t)p[4] | (uint32_t)p[5] << 8 | (uint32_t)p[6] << 16 |
-		    (uint32_t)p[7] << 24 };
+		const float s = le_float(p + 4);
 		const unsigned g = k / 6, n = k % 6;
 
-		if ((p[2] | p[3]) != 0 || p[1] > 0x3f || !(v.f > -200e-9f && v.f < 200e-9f) ||
-		    (n != 0 && v.f == r->std[u][g / 2][g % 2][n - 1].s)) {
+		if ((p[2] | p[3]) != 0 || p[1] > 0x3f || !(s > -200e-9f && s < 200e-9f) ||
+		    (n != 0 && s == r->std[u][g / 2][g % 2][n - 1].s)) {
 			LOG("   STd%u: point %u implausible\n", u + 1, k);
 			return -ERANGE;
 		}
 		r->std[u][g / 2][g % 2][n].code = (uint16_t)(p[0] | p[1] << 8);
-		r->std[u][g / 2][g % 2][n].s = v.f;
+		r->std[u][g / 2][g % 2][n].s = s;
 		LOG("%s%04x %7.3f ns%s", n == 0 ? (g / 2 ? "   interval:" : "   width:   ") : ",", (unsigned)(p[0] | p[1] << 8),
-		    (double)v.f * 1e9, n == 5 ? "\n" : "");
+		    (double)s * 1e9, n == 5 ? "\n" : "");
 	}
 	return 0;
 }
@@ -1198,6 +1283,8 @@ int lc584_std_parse(struct lc584_regs *r, const uint8_t ee[LC584_EE_SIZE], model
 		if (i == nrec || off + recs[i].size > LC584_EE_SIZE)
 			break;
 		LOG("   0x%03x %s\n", off, recs[i].tag);
+		if (i == 4)
+			ext_parse(r, ee + off + 12, log, arg);
 		if (i != 5 && i != 6)
 			continue;
 		if (std_parse(r, i - 5, ee + off + 12, log, arg) != 0)
@@ -1215,6 +1302,33 @@ int lc584_std_parse(struct lc584_regs *r, const uint8_t ee[LC584_EE_SIZE], model
 	return 0;
 }
 
+static void ext_frame(struct bus *bus, const struct lc584_regs *r)
+{
+	const uint8_t tv = (uint8_t)(LTV_IDLE | (r->ext.div5 ? 0 : LTV_DIVDIS) | (r->ext.ohm50 ? LTV_T50 : 0));
+
+	ser_frame(bus, LC584_SER_TRTV, &tv, 8);
+}
+
+int lc584_ext_set(struct bus *bus, struct lc584_regs *r, bool div5, bool ohm50)
+{
+	if (ohm50 && !r->allow_50ohm)
+		return -EPERM;
+	r->overload &= (uint8_t)~LC584_OVL_EXT;
+	r->ext.div5 = div5;
+	r->ext.ohm50 = ohm50;
+	ext_frame(bus, r);
+	return 0;
+}
+
+/*
+ * The MST429's pattern for a source: two bits an input, the lower one takes it in, the upper one turns it over. The external one is
+ * its input 4 and the mains its input 6, which 9.3.0 turns over for the positive slope.
+ */
+static unsigned trig_pattern(int src, bool falling)
+{
+	return src < 0 ? 0 : src == LC584_SRC_LINE ? (falling ? 1u : 3u) << 12 : 1u << (2 * src);
+}
+
 /* comparators, thresholds and the program of the MST429, in 9.3.0's order; src -1 = no source */
 static int trig_write(struct bus *bus, const struct lc584_regs *r, int src, bool falling, int cpl, uint16_t code)
 {
@@ -1222,13 +1336,18 @@ static int trig_write(struct bus *bus, const struct lc584_regs *r, int src, bool
 	 * RUNT_ and SLEW_ have those of PULS_, but always both units on the source */
 	static const uint8_t cond[2][4] = { { 0x02, 0x03, 0x00, 0x01 }, { 0x0a, 0x0b, 0x08, 0x09 } };
 	const struct lc584_smart *q = &r->smart;
-	const bool smart = src >= 0 && q->type != LSM_EDGE;
+	const bool smart = src >= 0 && src != LC584_SRC_LINE && q->type != LSM_EDGE;
 	const bool runt = smart && q->type == LSM_RUNT, slew = smart && q->type == LSM_SLEW, both = runt || slew;
 	const bool width = q->type == LSM_WIDTH || runt, dropout = smart && q->type == LSM_DROPOUT;
 	const bool interval = q->type == LSM_INTERVAL || dropout;	/* the delay lines' other curve */
 	const bool two = smart && (q->test == LSL_IN || q->test == LSL_OUT);
+	/* 9.3.0's EDGE_H_TIME, a timer from the last trigger, and EDGE_D_EVTS, a counter */
+	const bool htime = src >= 0 && !smart && r->hold.ps != 0, hevents = src >= 0 && !smart && r->hold.events != 0;
+	const bool hold = htime || hevents;
 	/* a width is that of the low pulse at the comparator [measured 2026-12-24]: positive pulses inverted */
-	const bool neg = falling != (smart && width);
+	const bool neg = falling != (smart && width) || (src >= 0 && (cpl & LTC_WINDOW));	/* a window's outputs are inverted, too */
+	const bool second = both || (cpl & LTC_WINDOW);
+	const unsigned pat = trig_pattern(src, falling);
 	uint32_t timer[2] = { 0, 0 };
 	uint8_t tc[10];
 	unsigned u;
@@ -1246,25 +1365,26 @@ static int trig_write(struct bus *bus, const struct lc584_regs *r, int src, bool
 		const uint32_t dev = k < 4 ? LC584_SER_DAC(k) : LC584_SER_DAC_E;
 
 		lc584_dac(bus, dev, LDAC_TRIG(k), k == src ? code : LDAC_CODE_MAX);
-		lc584_dac(bus, dev, LDAC_VALI(k), k == src && both ? r->second : LDAC_CODE_MAX);
+		lc584_dac(bus, dev, LDAC_VALI(k), k == src && second ? r->second : LDAC_CODE_MAX);
 	}
-	{
-		const uint8_t tv = LTV_NONE;
-
-		ser_frame(bus, LC584_SER_TRTV, &tv, 8);
-	}
+	ext_frame(bus, r);
+	if (hold)	/* 9.3.0 leaves the line at 0 for a counter */
+		lc584_dac(bus, LC584_SER_DAC_E, LDAC_E_MST(3), std_code(r, 0, htime, r->hold.ps, false));
 	/* unit 3 first; with two limits it has the lower one and the condition, and unit 2 the upper one */
 	for (u = 4; u-- > 0; ) {
 		const uint32_t a = LC584_MST + LMST_UNIT(u);
 		const unsigned k = 3 - u;
 		const bool used = smart && k <= (two || both);
 		const bool timed = used && q->test != LSL_NONE && k <= two;
+		const unsigned in = u == 3 || (used && both) ? pat : 0;
 		const struct wr unit[] = {
-			{ a + LMST_PAT_H, 1, used && (k == 0 || runt) && width ? 0x80 : 0 },
-			{ a + LMST_PAT_L, 1, (u == 3 || (used && both)) && src >= 0 ? 1u << (2 * src) : 0 },
-			{ a + LMST_LAT, 1, used ? (runt ? 0x39 : slew ? 0x38 : width ? 0x29 : 0x27) : u == 3 ? 0x2f : 0x29 },
-			{ a + LMST_TIME, 1, timed ? lc584_smart_time(q->ps[k], &timer[k]) : 0x20 },
-			{ a + LMST_COND, 1, !used ? (u == 3 ? 0x1e : 0xa7) : k == 1 ? 0x9f : dropout ? 0x0e : !timed ? 0x06 :
+			{ a + LMST_PAT_H, 1, (used && (k == 0 || runt) && width ? 0x80u : 0) | in >> 8 },
+			{ a + LMST_PAT_L, 1, in & 0xff },
+			{ a + LMST_LAT, 1, used ? (runt ? 0x39 : slew ? 0x38 : width ? 0x29 : 0x27) :
+			    u != 3 ? 0x29 : hold ? 0x2b : 0x2f },
+			{ a + LMST_TIME, 1, timed ? lc584_smart_time(q->ps[k], &timer[k]) :
+			    u != 3 || !hold ? 0x20 : htime ? lc584_smart_time(r->hold.ps, &timer[0]) : lc584_hold_events(r->hold.events, &timer[0]) },
+			{ a + LMST_COND, 1, !used ? (u != 3 ? 0xa7 : htime ? 0x02 : hevents ? 0x06 : 0x1e) : k == 1 ? 0x9f : dropout ? 0x0e : !timed ? 0x06 :
 			    cond[interval][q->test] },
 		};
 
@@ -1278,7 +1398,8 @@ static int trig_write(struct bus *bus, const struct lc584_regs *r, int src, bool
 			{ LC584_MTB + LMTB_T1, 4, timer[0] }, { LC584_MTB + LMTB_T2, 4, timer[1] },
 			{ LC584_MST + LMST_VALCASC, 1, two || both ? 0x51 : 0x41 },
 			{ LC584_MST + LMST_TRIGCASC, 1, runt ? 0xa0 : slew ? 0x48 : 0x20 },
-			{ LC584_MST + LMST_SYNC, 1, dropout ? 0xc2 : slew ? 0xc1 : smart && width ? 0xc4 : 0xc0 }, { LC584_MST + LMST_MCLR, 1, 0xff },
+			{ LC584_MST + LMST_SYNC, 1, dropout ? 0xc2 : slew ? 0xc1 : smart && width ? 0xc4 : htime ? 0x80 : hevents ? 0x82 :
+			    0xc0 }, { LC584_MST + LMST_MCLR, 1, 0xff },
 		};
 
 		rv |= WR_SEQ(bus, common) != 0 ? -EIO : 0;
@@ -1300,10 +1421,13 @@ static int trig_pickoff(struct bus *bus, struct lc584_regs *r, m93xx_delay_fn de
 int lc584_trig_set(struct bus *bus, struct lc584_regs *r, int src, bool falling, int cpl, uint16_t code,
     m93xx_delay_fn delay, void *darg)
 {
+	const int c = cpl & ~LTC_WINDOW;
 	int rv;
 
-	if (src < 0 || src > 3 || code >= LDAC_CODE_MAX ||
-	    (cpl != LTC_LFREJ && cpl != LTC_AC && cpl != LTC_DC && cpl != LTC_HFREJ))
+	if (src < 0 || src > LC584_SRC_LINE || code >= LDAC_CODE_MAX ||
+	    (src == LC584_SRC_LINE && cpl != LTC_DC) ||
+	    (c != LTC_LFREJ && c != LTC_AC && c != LTC_DC && c != LTC_HFREJ && cpl != LTC_HF) ||
+	    ((cpl == LTC_HF || cpl != c) && (falling || r->smart.type != LSM_EDGE)))
 		return -EINVAL;
 	r->gen++;
 	r->trig = (struct lc584_trig){ .on = true, .src = (uint8_t)src, .falling = falling, .cpl = (uint8_t)cpl,
@@ -1530,7 +1654,9 @@ static int64_t to_block(const struct lc584_acq_info *ai)
 static int64_t to_start(const struct lc584_regs *r, const struct lc584_acq_info *ai)
 {
 	const int32_t skew = r->trig_skew_ps + (r->smart.type == LSM_SLEW ? LC584_SLEW_SKEW_PS : 0) +
-	    r->late[r->trig.src & 3][ilv_set(r)];
+	    (r->smart.type == LSM_EDGE && r->hold.events != 0 ? LC584_EVENTS_SKEW_PS : 0) +
+	    (r->trig.src < 4 ? r->late[r->trig.src][ilv_set(r)] : (r->trig.src == LC584_SRC_LINE ? 0 :
+	    r->ext.valid ? r->ext.path_ps : LC584_PATH_PS) - LC584_PATH_PS);
 
 	return to_block(ai) - skew + ((int64_t)r->post * LC584_MAM_BLOCK + r->delay) * (int64_t)dig_ps(r) -
 	    (int64_t)(latency(r) * lc584_period_ps(r));
@@ -2569,6 +2695,7 @@ unsigned lc584_overload_poll(struct bus *bus, const struct lc584_regs *r)
 
 	for (k = 0; k < 4; k++)
 		on |= r->fe[k] & LFE_LZ ? 1u << k : 0;
+	on |= r->ext.ohm50 ? LC584_OVL_EXT : 0;
 	if (on == 0)
 		return 0;
 	bus_serial(bus, LC584_SER_SDROV, NULL, st, 16, SER_STROBE_BEFORE | SER_END);
@@ -2591,6 +2718,10 @@ int lc584_overload_ground(struct bus *bus, struct lc584_regs *r, unsigned inputs
 		}
 		r->overload |= (uint8_t)(1u << k);
 		rv = rv != 0 ? rv : e;
+	}
+	if (inputs & LC584_OVL_EXT) {
+		lc584_ext_set(bus, r, r->ext.div5, false);
+		r->overload |= LC584_OVL_EXT;
 	}
 	return rv;
 }
@@ -2682,7 +2813,10 @@ int lc584_zero_run(struct bus *bus, struct lc584_regs *r, unsigned inputs, m93xx
 			off[k] = zero_code(table[k] + shift[k]);
 			rv = lc584_dac(bus, LC584_SER_DAC(k), LDAC_GAIN(k), gains[g]);
 		}
-		/* until every input is near the middle, and stays: the relays and sample-and-holds need their time */
+		/*
+		 * Until every input has been near the middle twice running with the same result, and has not left it since: the relays and
+		 * sample-and-holds need their time. Each by itself: noise of a code keeps four from doing it in the same pass.
+		 */
 		for (pass = 0, far = inputs; far != 0 && pass < ZERO_PASSES && rv == 0; pass++) {
 			for (k = 0; k < 4 && rv == 0; k++)
 				if (inputs & (1u << k))
@@ -2690,16 +2824,17 @@ int lc584_zero_run(struct bus *bus, struct lc584_regs *r, unsigned inputs, m93xx
 			delay(darg, 1);
 			if (rv != 0 || (rv = zero_means(bus, r, inputs, mean, delay, darg)) != 0)
 				break;
-			far = 0;
 			for (k = 0; k < 4; k++) {
 				if (!(inputs & (1u << k)))
 					continue;
 				/* off the screen the level is not known: further */
 				next = off[k] - (fabs(mean[k]) > 100 ? 1.5 : 1) * mean[k] / per[k] - table[k];
-				if (pass == 0 || fabs(mean[k]) > ZERO_NEAR || fabs(next - shift[k]) > 1)
+				if (fabs(mean[k]) > ZERO_NEAR) {
 					far |= 1u << k;
-				if (fabs(mean[k]) > ZERO_NEAR)
 					off[k] = zero_code(table[k] + next);
+				} else if (pass != 0 && fabs(next - shift[k]) <= 1) {
+					far &= ~(1u << k);
+				}
 				shift[k] = next;
 			}
 		}
@@ -2736,6 +2871,51 @@ int lc584_zero_run(struct bus *bus, struct lc584_regs *r, unsigned inputs, m93xx
 	r->overload = overload;
 	delay(darg, LFE_RELAY_MS);
 	return rv != 0 ? rv : miss != 0 ? -ERANGE : 0;
+}
+
+double lc584_zero_wait(const struct lc584_zero_plan *z, float per_div)
+{
+	const double left = LC584_ZERO_LIMIT * fabs((double)per_div);
+	double w = fmin(2 * (double)z->gap_s, LC584_ZERO_MAX_S);
+
+	if (!z->set || z->miss)
+		return z->tried ? LC584_ZERO_MIN_S : 0;
+	if (left > 0 && (double)z->rate * w > left)
+		w = left / (double)z->rate;
+	return fmax(w, LC584_ZERO_MIN_S);
+}
+
+bool lc584_zero_due(const struct lc584_zero_plan *z, double now_s, float temp, float per_div)
+{
+	const double age = now_s - z->try_s;
+
+	if (z->tried && age < LC584_ZERO_MIN_S)
+		return false;
+	return age >= lc584_zero_wait(z, per_div) || !z->tried || fabs((double)temp - (double)z->temp) >= LC584_ZERO_TEMP;
+}
+
+void lc584_zero_took(struct lc584_zero_plan *z, double now_s, float temp, bool found, float shift)
+{
+	const double dt = now_s - z->ref_s, moved = fabs((double)shift - (double)z->ref);
+
+	z->tried = true;
+	z->try_s = now_s;
+	z->miss = !found;
+	if (!found)
+		return;
+	z->temp = temp;
+	if (!z->set) {
+		z->set = true;
+		z->rate = 0;
+		z->gap_s = LC584_ZERO_MIN_S / 2;		/* the second one a minute later */
+	} else if (dt < LC584_ZERO_MIN_S || (dt < (double)z->gap_s / 2 && moved < 2)) {
+		return;			/* so soon it is only the runs' noise, some 0.7 codes: the drift counts on from the one before */
+	} else {
+		z->rate = (float)(moved / dt);
+		z->gap_s = (float)dt;
+	}
+	z->ref = shift;
+	z->ref_s = now_s;
 }
 
 enum lc584_probe lc584_probe_code(uint8_t v)

@@ -129,7 +129,9 @@ public:
 	QString adapterState() const { return adapter; }
 	QString keymapName() const { return mapName; }
 	bool simulated() const { return !live; }
-	QString smartText() const;	// what a SMART trigger asks of the pulse or period, "" for the edge trigger
+	QString smartText() const;	// what a SMART trigger asks of the pulse or period, or the edge trigger's hold-off; "" for none
+	QString windowText() const;	// the size of the edge trigger's window, "" without one
+	QString holdText() const;	// that time or number, "" without it
 	// frames and settings over the adapter's wave and command ports; without it, simulated signals
 	void startAdapter(const QString &host);
 
@@ -220,6 +222,8 @@ private:
 	static void hostSequence(void *ctx, int count, double auto_s);
 	void sendTimebase(double sample_ns, uint32_t rec_points, bool exact);
 	static void hostSmart(void *ctx, int type, double lt_s, double gt_s);
+	static void hostHoldoff(void *ctx, double hold_s, int events);
+	static void hostExt50(void *ctx, bool on);
 	static void hostTrigger(void *ctx, int src, int slope, int cpl, float level_div);
 	void adapterUp(bool up, const QString &why);
 	void adapterFrame(const QByteArray &f);
@@ -321,6 +325,7 @@ private:
 	bool live = false;		// connected: the frames are the adapter's
 	int reqLimitMs = 0;		// the request out: its trigger wait plus 3 s
 	QElapsedTimer msgAge, fpsClock, reapplied, reqAge;
+	QElapsedTimer autoAge;	// since AUTO SETUP began
 	uint32_t seq = 0, fpsFrames = 0;
 	std::vector<uint8_t> frame;
 	struct wm_engine wm;

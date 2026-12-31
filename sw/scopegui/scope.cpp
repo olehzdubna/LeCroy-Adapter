@@ -128,6 +128,8 @@ Scope::Scope(QObject *parent)
 	host.timebase = hostTimebase;
 	host.trigger = hostTrigger;
 	host.smart = hostSmart;
+	host.holdoff = hostHoldoff;
+	host.ext50 = hostExt50;
 	host.sequence = hostSequence;
 	ui_init(u, &host);
 	u->sample_min_ns = 0.5;		// LC584: 2 GS/s with four channels
@@ -137,6 +139,9 @@ Scope::Scope(QObject *parent)
 	u->rec_max = 2000000;		// "record up to": an LC584AL, both MAM424s of a path (lc584_acq_max)
 	u->comb_ok = true;		// Channel Use: 4 GS/s and 4 M on two inputs, 8 GS/s and 8 M on one
 	u->delay_ok = true;		// post-trigger delay (tb584 ... exact <post>)
+	u->hold_ok = true;		// trig584 holdoff (docs/12 §11.48)
+	u->window_ok = true;		// trig584 .. win (docs/12 §11.49)
+	u->ext_ok = true;		// trig584 ext, ext5, line (docs/12 §11.50)
 	u->smart_ok = true;		// pulse width, interval and dropout (trig584 width, interval, dropout; docs/12 §11.27)
 	u->ris_ok = true;		// RIS, to 100 ps/div (tb584 ... ris, docs/12 §11.26)
 	u->seq_ok = true;		// Sequence (seq584, docs/12 §11.25)
@@ -230,6 +235,7 @@ void Scope::adapterUp(bool up, const QString &why)
 	if (up == live)
 		return;
 	live = up;
+	ui_auto_stop(u);
 	u->have_frame = false;
 	seqSent.clear();
 	stAbout.clear();
@@ -269,7 +275,7 @@ void Scope::adapterFrame(const QByteArray &f)
 	stRate.waits++;
 	frontEnd(h, ask);
 	// the next record comes in while this one is demodulated, or its sweeps go into the maps
-	if (demod || (wave_sweeps(h) > 1 && u->s.trig_mode != UI_TRIG_SINGLE))
+	if (!ui_auto_running(u) && (demod || (wave_sweeps(h) > 1 && u->s.trig_mode != UI_TRIG_SINGLE)))
 		requestNext();
 	deliverFrame(h, reinterpret_cast<const int8_t *>(f.constData() + sizeof(struct wave_hdr)), demod, ask);
 	// persistence shows every sweep, also those between two redraws: the next one at once
@@ -320,6 +326,10 @@ void Scope::frontEnd(const struct wave_hdr *h, const FrameAsk &ask)
 			notice(QString("channel %1: OVERLOAD at 50\u03a9, input grounded").arg(i + 1));
 			qWarning("overload: channel %d grounded", i + 1);
 		}
+	}
+	if (grounded & (1u << UI_SRC_EXT)) {
+		notice("external trigger input: OVERLOAD at 50\u03a9, now 1M\u03a9");
+		qWarning("overload: EXT to 1 Mohm");
 	}
 }
 
@@ -387,6 +397,7 @@ void Scope::deliverFrame(const struct wave_hdr *h, const int8_t *d, bool demod, 
 		return;
 	}
 	const uint32_t before = u->fresh;
+	const bool autoSetup = ui_auto_running(u);
 	took.start();
 	for (unsigned k = 0; k < n; k++) {
 		const uint32_t fresh = u->fresh;
@@ -404,6 +415,14 @@ void Scope::deliverFrame(const struct wave_hdr *h, const int8_t *d, bool demod, 
 			measure(true);
 		persistAdd();
 	}
+	if (autoSetup && !ui_auto_running(u)) {		// what it found
+		const struct ui_channel &c = u->s.ch[ui_src_shown(u) ? u->s.trig_src : u->active_ch];
+
+		qInfo("%s; %g V/div %+.2f, %g s/div, level %+.2f %s; %d frames, %.2f s", u->message, ui_vdiv(&c), double(c.offset_div),
+		    ui_tdiv_s(u), double(UI_SRC(u->s).level_div), UI_SRC(u->s).slope ? "falling" : "rising", u->as.frames,
+		    double(autoAge.elapsed()) / 1000);
+		takeCoreNotice();
+	}
 	if (u->fresh != before)
 		statusFrame(n, ask.again);
 	if (n > 1)
@@ -412,6 +431,9 @@ void Scope::deliverFrame(const struct wave_hdr *h, const int8_t *d, bool demod, 
 
 void Scope::adapterDone(const QString &line, int rc, const QString &output)
 {
+	// AUTO SETUP waits for its settings, not for the next tick
+	if (ui_auto_running(u) && off < OFF_ADAPTER)
+		requestNext();
 	if (off == OFF_ADAPTER && line.startsWith("poweroff arm")) {
 		if (rc != 0)
 			qWarning().noquote() << QString("adapter: %1: rc %2: %3").arg(line).arg(rc).arg(output.trimmed());
@@ -497,6 +519,20 @@ void Scope::sendTimebase(double sample_ns, uint32_t rec_points, bool exact)
 			   .arg(inputs + (ui_ris_bins(u) != 0 ? " ris" : "")) : ""), "tb");
 }
 
+// the adapter takes a channel's trigger levels in divisions and the external input's in volts
+static double levelUnit(const struct ui *u)
+{
+	return ui_src_shown(u) ? 1 : ui_src_vdiv(u);
+}
+
+void Scope::hostExt50(void *ctx, bool on)
+{
+	auto *s = static_cast<Scope *>(ctx);
+
+	if (s->live)
+		s->wl.command(on ? "trig584 ext50 on" : "trig584 ext50 off", "ext50");
+}
+
 void Scope::hostSmart(void *ctx, int type, double lt_s, double gt_s)
 {
 	static const char *const names[] = { "edge", "width", "interval", "dropout", "runt", "slew" };
@@ -504,9 +540,9 @@ void Scope::hostSmart(void *ctx, int type, double lt_s, double gt_s)
 	QString t = QString("trig584 ") + names[type];
 
 	wave_sim_smart(s->sim, type, lt_s, gt_s);
-	wave_sim_upper(s->sim, s->u->s.trig_upper_div);
+	wave_sim_upper(s->sim, UI_SRC(s->u->s).upper_div);
 	if (s->live && type >= UI_TRIG_RUNT)
-		s->wl.command(QString("trig584 upper %1").arg(s->u->s.trig_upper_div, 0, 'f', 3), "upper");
+		s->wl.command(QString("trig584 upper %1").arg(double(UI_SRC(s->u->s).upper_div) * levelUnit(s->u), 0, 'f', 3), "upper");
 	if (lt_s > 0)
 		t += QString(" lt %1").arg(lt_s * 1e9, 0, 'f', 2);
 	if (gt_s > 0)
@@ -515,14 +551,36 @@ void Scope::hostSmart(void *ctx, int type, double lt_s, double gt_s)
 		s->wl.command(t, "smart");
 }
 
-void Scope::hostTrigger(void *ctx, int src, int slope, int cpl, float level_div)
+void Scope::hostHoldoff(void *ctx, double hold_s, int events)
 {
 	auto *s = static_cast<Scope *>(ctx);
 
+	wave_sim_holdoff(s->sim, hold_s, events);
+	if (s->live)
+		s->wl.command("trig584 holdoff " + (events > 0 ? QString("events %1").arg(events) :
+		    hold_s > 0 ? QString("time %1").arg(hold_s * 1e9, 0, 'f', 2) : QString("off")), "hold");
+}
+
+void Scope::hostTrigger(void *ctx, int src, int slope, int cpl, float level_div)
+{
+	static const char *const names[] = { "dc", "ac", "lfrej", "hfrej", "hf" }, *const slopes[] = { "pos", "neg", "win" };
+	auto *s = static_cast<Scope *>(ctx);
+
+	static const char *const srcs[] = { "1", "2", "3", "4", "ext", "ext5", "line" };	// UI_SRC_*
+	const float window = UI_SRC(s->u->s).window_div;
+	const double unit = levelUnit(s->u);
+
+	wave_sim_window(s->sim, window);
 	wave_sim_trigger(s->sim, src, slope, cpl, level_div);
-	if (s->live)	// the software trigger has no coupling of its own yet
-		s->wl.command(QString("trig584 %1 %2 %3").arg(src + 1).arg(slope ? "neg" : "pos")
-		    .arg(level_div, 0, 'f', 3), "trig");
+	if (!s->live)
+		return;
+	QString t = QString("trig584 %1 %2").arg(srcs[src], slopes[slope]);
+
+	if (src != UI_SRC_LINE)
+		t += QString(" %1 %2").arg(level_div * unit, 0, 'f', 3).arg(names[cpl]);
+	if (slope == UI_SLOPE_WINDOW)
+		t += QString(" %1").arg(window * unit, 0, 'f', 3);
+	s->wl.command(t, "trig");
 }
 
 // every setting to the adapter: the ui core's, and the CAL BNC (lc584 init sets it to its default)
@@ -928,7 +986,8 @@ void Scope::couplingMenus(LcGroup &g)
 void Scope::triggerMenus(LcGroup &g)
 {
 	struct ui_settings &s = u->s;
-	const QString src = QString::number(s.trig_src + 1);
+	const QString src = ui_src_names[s.trig_src];
+	const bool ext = s.trig_src == UI_SRC_EXT || s.trig_src == UI_SRC_EXT5, mains = s.trig_src == UI_SRC_LINE;
 	LcMenu *m = g.slot;
 
 	g.name = "TRIGGER SETUP";
@@ -937,26 +996,26 @@ void Scope::triggerMenus(LcGroup &g)
 	m[0].sel = s.trig_type;
 	m[0].press = [this, &s] { ui_trig_type_set(u, (s.trig_type + 1) % UI_TRIG_TYPES); };
 	m[1].title = "trigger on";
-	m[1].items = QStringList{ "1", "2", "3", "4" };
+	for (int k = 0; k < ui_trig_srcs(u); k++)
+		m[1].items << ui_src_names[k];
 	m[1].sel = s.trig_src;
-	m[1].press = [this, &s] {
-		s.trig_src = (s.trig_src + 1) % UI_CHANNELS;
-		ui_changed(u, UI_CHG_TRIGGER, 0);
-	};
-	m[2].title = "coupling " + src;
-	m[2].items = QStringList{ "DC", "AC", "LFREJ", "HFREJ", "HF" };
-	m[2].sel = s.trig_cpl;
-	m[2].press = [this, &s] {
-		s.trig_cpl = (s.trig_cpl + 1) % 5;
-		ui_changed(u, UI_CHG_TRIGGER, 0);
-	};
+	m[1].press = [this] { ui_trig_src_next(u); };
+	if (!mains) {
+		m[2].title = (ext ? "Cplg " : "coupling ") + src;
+		m[2].items = QStringList{ "DC", "AC", "LFREJ", "HFREJ", "HF" }.mid(0, ui_trig_cpls(u));
+		m[2].sel = ui_trig_cpl(u);
+		m[2].press = [this] { ui_trig_cpl_next(u); };
+	}
+	if (ext) {			// in the place of the mode, which has keys of its own
+		m[4].title = "External";
+		m[4].items = QStringList{ "DC 1M\u03a9", "DC 50\u03a9" };
+		m[4].sel = s.ext50;
+		m[4].press = [this, &s] { ui_ext50_set(u, !s.ext50); };
+	}
 	m[3].title = "slope " + src;
-	m[3].items = QStringList{ "Pos", "Neg" };
-	m[3].sel = s.trig_slope;
-	m[3].press = [this, &s] {
-		s.trig_slope ^= 1;
-		ui_changed(u, UI_CHG_TRIGGER, 0);
-	};
+	m[3].items = QStringList{ "Pos", "Neg", "Window" }.mid(0, ui_slopes(u));
+	m[3].sel = UI_SRC(s).slope;
+	m[3].press = [this] { ui_slope_next(u); };
 	if (const struct ui_limits *q = ui_limits(u)) {
 		// the manual's SMART TRIGGER menus for Glitch, Interval and Dropout; the level and the mode have keys of their own
 		const bool runt = s.trig_type == UI_TRIG_RUNT, slew = s.trig_type == UI_TRIG_SLEW, width = s.trig_type == UI_TRIG_WIDTH;
@@ -976,21 +1035,18 @@ void Scope::triggerMenus(LcGroup &g)
 			m[3].press = [this] { trigWith = (trigWith + 1) % 3; };
 			if (trigWith == 0) {
 				m[5].title = "upper level";
-				m[5].value = lcEng(ui_level_volts(u, s.trig_upper_div), "V");
+				m[5].value = lcEng(ui_level_volts(u, UI_SRC(s).upper_div), "V");
 				m[5].turn = [this](int d) { ui_upper_turn(u, d); };
 				m[6].title = "lower level";
-				m[6].value = lcEng(ui_level_volts(u, s.trig_level_div), "V");
+				m[6].value = lcEng(ui_level_volts(u, UI_SRC(s).level_div), "V");
 				m[6].turn = [this](int d) { ui_knob(u, "LEVEL", d); };
 				return;
 			}
 			if (trigWith == 2) {
 				m[5].title = slew ? "with slope" : "at end of";
 				m[5].items = slew ? QStringList{ "Positive", "Negative" } : QStringList{ "Pos runt", "Neg runt" };
-				m[5].sel = s.trig_slope;
-				m[5].press = [this, &s] {
-					s.trig_slope ^= 1;
-					ui_changed(u, UI_CHG_TRIGGER, 0);
-				};
+				m[5].sel = UI_SRC(s).slope;
+				m[5].press = [this] { ui_slope_next(u); };
 				return;
 			}
 		} else {
@@ -1010,18 +1066,44 @@ void Scope::triggerMenus(LcGroup &g)
 		}
 		return;
 	}
-	m[5].title = "level";
-	m[5].value = lcEng(ui_level_volts(u, s.trig_level_div), "V");
-	m[5].turn = [this](int d) { ui_knob(u, "LEVEL", d); };
-	m[5].press = [this, &s] {
-		s.trig_level_div = 0;
-		ui_changed(u, UI_CHG_TRIGGER, 0);
-	};
-	m[6].title = "mode";
-	m[6].items = QStringList{ "Auto", "Norm", "Single", "Stop" };
-	m[6].sel = s.trig_mode;
-	m[6].press = [this, &s] { ui_key(u, kTrigModes[(s.trig_mode + 1) % 4]); };
-	m[6].turn = [this, &s](int d) { ui_key(u, kTrigModes[((s.trig_mode + d) % 4 + 4) % 4]); };
+	if (ui_window(u)) {	// the level has its knob
+		m[5].title = "window size";
+		m[5].value = windowText();
+		m[5].turn = [this](int d) { ui_window_turn(u, d); };
+		m[5].press = [this] { ui_window_turn(u, -1000); };	// the smallest, as the original
+	} else if (!mains) {		// the line triggers where it crosses zero
+		m[5].title = "level";
+		m[5].value = lcEng(ui_level_volts(u, UI_SRC(s).level_div), "V");
+		m[5].turn = [this](int d) { ui_knob(u, "LEVEL", d); };
+		m[5].press = [this, &s] {
+			UI_SRC(s).level_div = 0;
+			ui_changed(u, UI_CHG_TRIGGER, 0);
+		};
+	}
+	if (!ext) {
+		m[4].title = "mode";
+		m[4].items = QStringList{ "Auto", "Norm", "Single", "Stop" };
+		m[4].sel = s.trig_mode;
+		m[4].press = [this, &s] { ui_key(u, kTrigModes[(s.trig_mode + 1) % 4]); };
+	}
+	m[6].title = "holdoff";
+	m[6].items = QStringList{ "Off", "Time", "Evts" };
+	m[6].sel = ui_hold(u);
+	m[6].value = holdText();
+	m[6].press = [this] { ui_hold_next(u); };
+	m[6].turn = [this](int d) { ui_hold_turn(u, d); };
+}
+
+// a window's size, "± 148 mV"; empty with the other slopes
+QString Scope::windowText() const
+{
+	return ui_window(u) ? "\u00b1 " + lcEng(double(UI_SRC(u->s).window_div) * ui_src_vdiv(u), "V") : QString();
+}
+
+QString Scope::holdText() const
+{
+	return ui_hold(u) == UI_HOLD_TIME ? lcEng(u->s.hold_s, "s") : ui_hold(u) == UI_HOLD_EVENTS ? QString("%1 evts").arg(u->s.hold_n) :
+	    QString();
 }
 
 QString Scope::smartText() const
@@ -1029,11 +1111,11 @@ QString Scope::smartText() const
 	const struct ui_settings &s = u->s;
 
 	if (!u->smart_ok || s.trig_type == UI_TRIG_EDGE)
-		return QString();
+		return holdText().isEmpty() ? QString() : "H'off " + holdText();
 	const struct ui_limits &q = s.lim[s.trig_type - 1];
 	QString t = s.trig_type == UI_TRIG_WIDTH ? "width" : s.trig_type == UI_TRIG_INTERVAL ? "interval" :
 	    s.trig_type == UI_TRIG_DROPOUT ? "dropout" :
-	    QString(s.trig_type == UI_TRIG_RUNT ? "runt to " : "slew to ") + lcEng(ui_level_volts(u, s.trig_upper_div), "V");
+	    QString(s.trig_type == UI_TRIG_RUNT ? "runt to " : "slew to ") + lcEng(ui_level_volts(u, UI_SRC(s).upper_div), "V");
 
 	if (q.lt_on)
 		t += " \u2264 " + lcEng(q.lt_s, "s");
@@ -1605,6 +1687,7 @@ bool Scope::nextRequest(struct wave_req *req)
 	// for persistence many sweeps a frame, but no more than leave this processor time for the screen
 	u->burst = ps.on ? unsigned(std::clamp(kBurstLoadMs / sweepMs, 1.0, 255.0)) : 0;
 	u->burst_ms = kBurstMs;
+	u->busy = live && wl.commandsOut();
 	if (!(dmOn ? demodRequest(req) : ui_next_request(u, req)))
 		return false;
 	const bool cross = req->flags & WAVE_REQ_CROSS;
@@ -1687,7 +1770,7 @@ void Scope::key(const QString &name)
 	const QByteArray n = name.toLatin1();
 	static const QStringList core = {
 		"TRACE 1", "TRACE 2", "TRACE 3", "TRACE 4", "AUTO", "NORM", "SNGL", "STOP", "FIND", "ZERO", "VAR",
-		"ZERO DELAY",
+		"ZERO DELAY", "AUTO SETUP",
 	};
 
 	msg.clear();
@@ -1699,6 +1782,14 @@ void Scope::key(const QString &name)
 		}
 		emit changed();
 		return;
+	}
+	if (name == "AUTO SETUP") {
+		if (dmOn)
+			setDemod(false);
+		if (!ui_auto_running(u))
+			autoAge.start();
+	} else {
+		ui_auto_stop(u);	// also for the menus, which set u->s themselves
 	}
 	if (name.size() == 6 && name.startsWith("MENU ") && name[5] >= '1' && name[5] <= '7') {
 		LcGroup g = group();
@@ -1751,6 +1842,7 @@ void Scope::knob(const QString &name, int delta)
 {
 	if (off != OFF_NONE)
 		return;
+	ui_auto_stop(u);
 
 	static const QStringList core = { "VOLTS/DIV", "OFFSET", "TIME/DIV", "DELAY", "LEVEL" };
 

@@ -410,6 +410,8 @@ User trigger settings → TcSetup:
   coupling 1 with window type 2 (WINDHF = hf) and slope 1.
 - **Slope** (map 0xC75CE): user 0 (pos) → 1, user 1 (neg) → 0. User 2 → window (type 1, slope code 3).
   Trigger type 7 (runt) forces slope 2/3.
+- **Window** (menu "slope Window", "window size ± .. around level"): level1 = level - size, level2 = level + size; a pair the other way
+  round is swapped. The size is 0.4 divisions (20 steps of V/div ÷ 50) or more and ends at ±5 divisions. On the scope: docs/12 §11.49.
 - **Levels.** If EXT/10 is selected (trigger vt+0x10), both levels are divided by the EXT factor. An
   unused level = 8.0 (float at 0xC75C4).
 
@@ -448,11 +450,11 @@ The firmware object is `FUN_000c8240` ("trig TV Ext", 8-bit field, `FUN_000bff2c
 |---|---|---|---|
 | 7 | QH | `_TVINV` (TV signal polarity) | `= (param_4 == 0)` in `FUN_000c83d8` |
 | 6 | QG | n.c.? | 0 |
-| 5 | QF | `DIVDIS` (EXT ÷10 relay disable) | `FUN_000c8374`: 1 unless EXT/10 is selected (init 1) |
+| 5 | QF | `DIVDIS` (EXT divider disable) | `FUN_000c8374`: 1 unless Ext5 is selected (init 1); the divider is by 5, 5.38 in this board's EEPROM |
 | 4 | QE | `T50EN` (EXT 50 Ω termination) | 1 if the EXT impedance is 50 Ω (init 0) |
 | 3 | QD | `SETHDTV` (LM1881 HDTV timing) | 0 (cleared) |
 | 2 | QC | `SET875` (875-line timing) | 0 |
-| 1..0 | QB/QA | `MB/MA` = 74HCT153 select of TV1/TV2 (CSO/VSO/OE/LINE) | default 2. If no TV source is used: 0 |
+| 1..0 | QB/QA | `MB/MA` = 74HCT153 select of TV1/TV2 (CSO/VSO/OE/LINE) | default 2. If no TV source is used: 0, the mains LINE on both |
 
 The TV source is the channel whose HTR420 has `_LINON` = 1. TV line counting is done by the MST429
 (mode VITV, below).

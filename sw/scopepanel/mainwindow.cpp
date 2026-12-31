@@ -31,7 +31,7 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), u(new struct ui),
 		[](void *w, int src, int slope, int cpl, float level) {
 			static_cast<MainWindow *>(w)->opTrigger(src, slope, cpl, level);
 		},
-		nullptr, nullptr,
+		nullptr, nullptr, nullptr, nullptr,
 	};
 	QSettings set("LeCroy-Rejuvinate", "scopepanel");
 
@@ -172,6 +172,7 @@ void MainWindow::requestFrame()
 	static uint32_t seq;
 	struct wave_req req;
 
+	u->busy = live && link.commandsOut();
 	if ((live && (!link.isConnected() || link.waiting())) || !ui_next_request(u, &req))
 		return;
 	if (live) {

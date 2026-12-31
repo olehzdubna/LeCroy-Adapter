@@ -880,16 +880,17 @@ static void test_lc584_trig(void)
 	/* an input's own line: 1.05 x the level set + 0.13 divisions acts */
 	CHECK(lc584_level_set(&r, 1, 1.05f, 0.13f, 0.34f) == 0 && lc584_trig_code(&r, 1, 0.13f) == 8192);
 	CHECK(lc584_trig_code(&r, 1, 2.23f) == 10192 && lc584_trig_code(&r, 1, -1.97f) == 6192 && lc584_trig_code(&r, 0, 2) == 10192);
-	CHECK(lc584_trig_code(&r, 1, 9) == LDAC_CODE_MAX - 1 && lc584_trig_code(&r, 1, -9) == 0 && lc584_trig_code(&r, 4, 1) == 9192);
+	CHECK(lc584_trig_code(&r, 1, 9) == LDAC_CODE_MAX - 1 && lc584_trig_code(&r, 1, -9) == 0 && lc584_trig_code(&r, 3, 1) == 9192);
 	CHECK(lc584_level_set(&r, 1, 0, 0, 0) == -EINVAL && lc584_level_set(&r, 1, 1, 1.1f, 0) == -EINVAL &&
 	    lc584_level_set(&r, 4, 1, 0, 0) == -EINVAL && lc584_level_set(&r, 1, NAN, 0, 0) == -EINVAL &&
 	    lc584_level_set(&r, 1, 1, 0, -0.1f) == -EINVAL && lc584_level_set(&r, 1, 1, 0, NAN) == -EINVAL && r.level[1].scale == 1.05f);
 	/* an edge: the comparator turns half its hysteresis beyond the threshold, which is that much before the level */
 	CHECK(r.smart.type == LSM_EDGE && lc584_level_hyst(&r, 1) == 0.34f && lc584_level_hyst(&r, 0) == LC584_HYST_DIV);
-	CHECK(lc584_two_levels(&r, 1, false, 1, 3) == lc584_trig_code(&r, 1, 0.66f) &&
-	    lc584_two_levels(&r, 1, true, 1, 3) == lc584_trig_code(&r, 1, 1.34f));
-	CHECK(lc584_two_levels(&r, 0, false, 1, 3) == 8892 && lc584_two_levels(&r, 0, true, 1, 3) == 9492);
-	CHECK(lc584_two_levels(&r, 0, true, 9, 3) == LDAC_CODE_MAX - 1 && lc584_two_levels(&r, 0, false, -9, 3) == 0);
+	CHECK(lc584_two_levels(&r, 1, false, LTC_DC, 1, 3) == lc584_trig_code(&r, 1, 0.66f) &&
+	    lc584_two_levels(&r, 1, true, LTC_DC, 1, 3) == lc584_trig_code(&r, 1, 1.34f));
+	CHECK(lc584_two_levels(&r, 0, false, LTC_HF, 1, 3) == 9192 && lc584_two_levels(&r, 0, false, LTC_AC, 1, 3) == 8892);
+	CHECK(lc584_two_levels(&r, 0, false, LTC_DC, 1, 3) == 8892 && lc584_two_levels(&r, 0, true, LTC_DC, 1, 3) == 9492);
+	CHECK(lc584_two_levels(&r, 0, true, LTC_DC, 9, 3) == LDAC_CODE_MAX - 1 && lc584_two_levels(&r, 0, false, LTC_DC, -9, 3) == 0);
 	r.level[1].scale = 7;				/* a wrong value in a file: the nominal line */
 	CHECK(lc584_trig_code(&r, 1, 1) == 9192 && lc584_level_hyst(&r, 1) == LC584_HYST_DIV);
 	CHECK(lc584_trig_set(&bus, &r, 2, true, LTC_HFREJ, 0x1234, lc584_delay, &m) == 0);
@@ -899,12 +900,39 @@ static void test_lc584_trig(void)
 	CHECK(m.lc_dac[1][1] == LDAC_GAIN_NOM && m.lc_dac[2][1] == 0x3fff);	/* gains and the CAL BNC as they were */
 	CHECK(memcmp(&m.lmst[0x18], "\x00\x10\x2f\x20\x1e", 5) == 0 && memcmp(&m.lmst[0x10], "\x00\x00\x29\x20\xa7", 5) == 0);
 	CHECK(m.lmst[7] == 0x41 && m.lmst[0xf] == 0x20 && m.lmst[0x17] == 0xc0 && m.lmst[0x1f] == 0xff);
+	/* AC, LF reject, and HF: AC in the comparator's fast mode, for rising edges of the edge trigger */
+	CHECK(lc584_trig_set(&bus, &r, 1, true, LTC_AC, 8192, lc584_delay, &m) == 0 && m.lc_trctl[2] == 0x03 && m.lc_trctl[3] == 0x31);
+	CHECK(lc584_trig_set(&bus, &r, 1, false, LTC_LFREJ, 8192, lc584_delay, &m) == 0 && m.lc_trctl[3] == 0x00);
+	CHECK(lc584_trig_set(&bus, &r, 1, false, LTC_HF, 8192, lc584_delay, &m) == 0 && m.lc_trctl[2] == 0x03 &&
+	    m.lc_trctl[3] == 0x41 && m.lc_trctl[1] == 0x02 && r.trig.cpl == LTC_HF);
+	CHECK(lc584_trig_set(&bus, &r, 1, true, LTC_HF, 8192, lc584_delay, &m) == -EINVAL && r.trig.cpl == LTC_HF);
+	r.smart.type = LSM_WIDTH;
+	CHECK(lc584_trig_set(&bus, &r, 1, false, LTC_HF, 8192, lc584_delay, &m) == -EINVAL);
+	CHECK(lc584_trig_set(&bus, &r, 1, false, LTC_DC | LTC_WINDOW, 8192, lc584_delay, &m) == -EINVAL);
+	r.smart.type = LSM_EDGE;
+	/* a window: the comparator's mode 2, both outputs inverted, the lower level on the trigger DAC, the upper one on the
+	 * validate DAC, half the hysteresis inwards; the edge's program, with a hold-off, too */
+	k = lc584_two_levels(&r, 2, false, LTC_AC | LTC_WINDOW, -1, 2);
+	CHECK(k == 7492 && r.second == 9892);
+	CHECK(lc584_trig_set(&bus, &r, 2, false, LTC_AC | LTC_WINDOW, (uint16_t)k, lc584_delay, &m) == 0);
+	CHECK(memcmp(m.lc_trctl, "\x03\x02\x03\x02\x03\xb1\x03\x02\x03\x02", 10) == 0);
+	CHECK(m.lc_dac[1][3] == 7492 && m.lc_dac[1][4] == 9892 && m.lc_dac[1][7] == 0x3fff && m.lc_dac[1][8] == 0x3fff &&
+	    m.lc_dac[0][3] == 0x3fff && m.lc_dac[0][4] == 0x3fff);
+	CHECK(memcmp(&m.lmst[0x18], "\x00\x10\x2f\x20\x1e", 5) == 0 && memcmp(&m.lmst[0x10], "\x00\x00\x29\x20\xa7", 5) == 0);
+	CHECK(m.lmst[7] == 0x41 && m.lmst[0xf] == 0x20 && m.lmst[0x17] == 0xc0);
+	CHECK(lc584_hold_set(&r, 0, 3) == 0 && lc584_trig_set(&bus, &r, 2, false, LTC_DC | LTC_WINDOW, 7492, lc584_delay, &m) == 0);
+	CHECK(m.lc_trctl[5] == 0xb2 && m.lmst[0x17] == 0x82 && m.lmst[0x1a] == 0x2b && m.lc_dac[1][4] == 9892);
+	CHECK(lc584_hold_set(&r, 0, 0) == 0);
+	CHECK(lc584_trig_set(&bus, &r, 2, true, LTC_DC | LTC_WINDOW, 7492, lc584_delay, &m) == -EINVAL &&
+	    lc584_trig_set(&bus, &r, 2, false, LTC_HF | LTC_WINDOW, 7492, lc584_delay, &m) == -EINVAL);
+	CHECK(lc584_trig_set(&bus, &r, 2, false, LTC_DC, 8192, lc584_delay, &m) == 0 && m.lc_trctl[5] == 0x02 && m.lc_dac[1][4] == 0x3fff);
+	CHECK(lc584_trig_off(&bus, &r, lc584_delay, &m) == 0 && m.lc_trctl[5] == 0x02);
 	/* the pick-off follows the source, and a front-end change keeps it */
 	CHECK(lc584_trig_set(&bus, &r, 0, false, LTC_DC, 8192, lc584_delay, &m) == 0);
 	CHECK((m.lc_fe[0] & LFE_TRIG) && !(m.lc_fe[2] & LFE_TRIG) && m.lmst[0x19] == 0x01);
 	CHECK(lc584_fe_set(&bus, &r, 0, LFE_NORMAL(0) | LFE_BWL_25M, lc584_delay, &m) == 0);
 	CHECK(m.lc_fe[0] == (LFE_NORMAL(0) | LFE_BWL_25M | LFE_TRIG) && r.fe[0] == m.lc_fe[0]);
-	CHECK(lc584_trig_set(&bus, &r, 4, false, LTC_DC, 0, lc584_delay, &m) == -EINVAL);
+	CHECK(lc584_trig_set(&bus, &r, 6, false, LTC_DC, 0, lc584_delay, &m) == -EINVAL);
 	CHECK(lc584_trig_set(&bus, &r, 0, false, 3, 0, lc584_delay, &m) == -EINVAL);
 	CHECK(lc584_trig_set(&bus, &r, 0, false, LTC_DC, LDAC_CODE_MAX, lc584_delay, &m) == -EINVAL);
 
@@ -1473,6 +1501,132 @@ static void std_eeprom(uint8_t *ee)
 	}
 }
 
+/* one of the external input's lines: two points of code and volts */
+static void ext_line(uint8_t *p, uint32_t c0, float v0, uint32_t c1, float v1)
+{
+	const union { float f; uint32_t u; } v[2] = { { v0 }, { v1 } };
+	int j;
+
+	for (j = 0; j < 4; j++) {
+		p[j] = (uint8_t)(c0 >> 8 * j);
+		p[4 + j] = (uint8_t)(v[0].u >> 8 * j);
+		p[8 + j] = (uint8_t)(c1 >> 8 * j);
+		p[12 + j] = (uint8_t)(v[1].u >> 8 * j);
+	}
+}
+
+/* the sources that are no channel: the external input by the factory's lines, its divider and its 50 ohm; and the mains */
+static void test_lc584_ext(void)
+{
+	/* as a board has them: the threshold of each comparator for a rising and a falling edge */
+	static const float zero[2][2] = { { 8122.5f, 8301.6f }, { 8167.0f, 8345.0f } }, k[2][2] = { { 3203.2f, 3209.0f }, { 3170.3f, 3180.5f } };
+	static uint8_t ee[LC584_EE_SIZE];
+	static struct mock9304 m;
+	struct bus_port port;
+	static struct lc584_regs r;
+	struct model_info mi;
+	struct lc584_acq_info ai = { .it = 100, .rt = 50, .mrt = 0x40 };
+	unsigned i, bad, code;
+	uint8_t *e = NULL;
+	double pos[3];
+	float v;
+
+	memset(&r, 0, sizeof(r));
+	lc584_setup(&m, &port);
+	CHECK(lc584_init(&bus, &mi, &r, lc584_delay, &m, log_fn, NULL) == 0);
+	/* 9.3.0's line without a record */
+	CHECK(lc584_two_levels(&r, LC584_SRC_EXT, false, LTC_DC, 0, 1) == 8102 && lc584_two_levels(&r, LC584_SRC_EXT, true, LTC_DC, 0, 1) == 8282);
+	CHECK(lc584_two_levels(&r, LC584_SRC_EXT, false, LTC_HF, 1, 1) == 11392 && fabsf(lc584_level_hyst(&r, LC584_SRC_EXT) - LC584_EXT_HYST_V) < 1e-6f);
+	CHECK(lc584_ext_set(&bus, &r, true, false) == 0 && m.lc_trtv == 0x80);
+	CHECK(lc584_two_levels(&r, LC584_SRC_EXT, false, LTC_HF, 5, 1) == 11392 && fabsf(lc584_level_hyst(&r, LC584_SRC_EXT) - 0.14f) < 1e-6f);
+	/* the EEPROM's record; an implausible one leaves them */
+	std_eeprom(ee);
+	CHECK(lc584_std_parse(&r, ee, log_fn, NULL) == 0 && r.std_valid && !r.ext.valid);
+	for (i = 0; i + 88 < sizeof(ee) && e == NULL; i++)
+		e = memcmp(ee + i, "9614-3 E", 8) == 0 ? ee + i : NULL;
+	CHECK(e != NULL);
+	if (e == NULL)
+		return;
+	ext_line(e + 12, 0, 0, 0, 0);
+	{
+		const union { float f; uint32_t u; } path = { 10.367e-9f }, att = { 5.37825f };
+
+		for (i = 0; i < 4; i++) {
+			e[12 + i] = (uint8_t)(path.u >> 8 * i);
+			e[20 + i] = (uint8_t)(att.u >> 8 * i);
+		}
+	}
+	for (i = 0; i < 4; i++)
+		ext_line(e + 24 + 16 * i, 5632, (5632 - zero[i / 2][i % 2]) / k[i / 2][i % 2], 10752, (10752 - zero[i / 2][i % 2]) / k[i / 2][i % 2]);
+	e[24 + 7] ^= 0x80;				/* a sign */
+	CHECK(lc584_std_parse(&r, ee, log_fn, NULL) == 0 && !r.ext.valid);
+	e[24 + 7] ^= 0x80;
+	CHECK(lc584_std_parse(&r, ee, log_fn, NULL) == 0 && r.ext.valid && r.ext.div5 && !r.ext.ohm50 && r.ext.path_ps == 10367);
+	/* the factory's line for each edge, within 4 codes, a little more than 1 mV; a window has both comparators */
+	for (i = bad = 0; i <= 48; i++) {
+		r.ext.div5 = i % 2;
+		v = -1.2f + 0.05f * (float)i;
+		const float at = i % 2 ? v * 5 : v, in = i % 2 ? at / 5.37825f : v;
+
+		code = lc584_two_levels(&r, LC584_SRC_EXT, false, LTC_DC, at, 0);
+		bad += fabsf((float)code - zero[0][0] - k[0][0] * in) > 4;
+		code = lc584_two_levels(&r, LC584_SRC_EXT, true, LTC_AC, at, 0);
+		bad += fabsf((float)code - zero[0][1] - k[0][1] * in) > 4;
+		code = lc584_two_levels(&r, LC584_SRC_EXT, false, LTC_DC | LTC_WINDOW, at, at / 2);
+		bad += fabsf((float)code - zero[0][1] - k[0][1] * in) > 4;
+		bad += fabsf((float)r.second - zero[1][0] - k[1][0] * in / 2) > 4;
+	}
+	CHECK(bad == 0);
+	/* its comparator and its input of the MST429; the front ends keep out of it */
+	CHECK(lc584_trig_set(&bus, &r, 1, false, LTC_DC, 8192, lc584_delay, &m) == 0 && (m.lc_fe[1] & LFE_TRIG));
+	r.ext.div5 = false;
+	CHECK(lc584_trig_set(&bus, &r, LC584_SRC_EXT, true, LTC_HFREJ, 0x1234, lc584_delay, &m) == 0);
+	for (i = 0; i < 4; i++)
+		CHECK(!(m.lc_fe[i] & LFE_TRIG));
+	CHECK(memcmp(m.lc_trctl, "\x03\x02\x03\x02\x03\x02\x03\x02\x03\x38", 10) == 0 && m.lc_trtv == 0xa0);
+	CHECK(m.lc_dac[2][3] == 0x1234 && m.lc_dac[2][4] == 0x3fff && m.lc_dac[0][3] == 0x3fff && m.lc_dac[0][7] == 0x3fff && m.lc_dac[1][3] == 0x3fff);
+	CHECK(memcmp(&m.lmst[0x18], "\x01\x00\x2f\x20\x1e", 5) == 0 && memcmp(&m.lmst[0x10], "\x00\x00\x29\x20\xa7", 5) == 0);
+	r.second = 0x2345;
+	CHECK(lc584_trig_set(&bus, &r, LC584_SRC_EXT, false, LTC_DC | LTC_WINDOW, 0x1234, lc584_delay, &m) == 0);
+	CHECK(m.lc_trctl[9] == 0xb2 && m.lc_dac[2][3] == 0x1234 && m.lc_dac[2][4] == 0x2345 && m.lmst[0x18] == 0x01);
+	/* the SMART triggers: the pattern goes to where a channel's does */
+	CHECK(lc584_smart_set(&r, LSM_WIDTH, 0, 200000) == 0 && lc584_trig_set(&bus, &r, LC584_SRC_EXT, false, LTC_DC, 8192, lc584_delay, &m) == 0);
+	CHECK(m.lmst[0x18] == 0x81 && m.lmst[0x19] == 0 && m.lmst[0x10] == 0 && m.lmst[0x11] == 0 && m.lmst[0x17] == 0xc4);
+	CHECK(lc584_smart_set(&r, LSM_RUNT, 0, 200000) == 0 && lc584_trig_set(&bus, &r, LC584_SRC_EXT, false, LTC_DC, 8192, lc584_delay, &m) == 0);
+	CHECK(m.lmst[0x18] == 0x81 && m.lmst[0x19] == 0 && m.lmst[0x10] == 0x81 && m.lmst[0x11] == 0 && m.lmst[0x08] == 0);
+	/* the mains: no comparator, both slopes; always an edge */
+	for (i = 0; i < 2; i++) {
+		CHECK(lc584_trig_set(&bus, &r, LC584_SRC_LINE, i, LTC_DC, 0, lc584_delay, &m) == 0);
+		CHECK(memcmp(&m.lmst[0x18], i ? "\x10\x00\x2f\x20\x1e" : "\x30\x00\x2f\x20\x1e", 5) == 0 && m.lmst[0x17] == 0xc0 && m.lmst[0x10] == 0);
+		CHECK(memcmp(m.lc_trctl, "\x03\x02\x03\x02\x03\x02\x03\x02\x03\x02", 10) == 0 && m.lc_dac[2][3] == 0x3fff && m.lc_trtv == 0xa0);
+	}
+	CHECK(lc584_trig_set(&bus, &r, LC584_SRC_LINE, false, LTC_AC, 0, lc584_delay, &m) == -EINVAL);
+	CHECK(lc584_smart_set(&r, LSM_EDGE, 0, 0) == 0 && lc584_hold_set(&r, 0, 3) == 0);
+	CHECK(lc584_trig_set(&bus, &r, LC584_SRC_LINE, false, LTC_DC, 0, lc584_delay, &m) == 0 && m.lmst[0x17] == 0x82 && m.lmst[0x18] == 0x30);
+	CHECK(lc584_hold_set(&r, 0, 0) == 0);
+	/* their paths against a channel's 12.4 ns, in samples of 500 ps; only the fraction is left of it */
+	CHECK(lc584_rate_set(&r, 2) == 0);
+	for (i = 0; i < 3; i++) {
+		CHECK(lc584_trig_set(&bus, &r, i == 0 ? 2 : i == 1 ? LC584_SRC_EXT : LC584_SRC_LINE, false, LTC_DC, 8192, lc584_delay, &m) == 0);
+		pos[i] = lc584_trig_pos(&r, &ai);
+	}
+	CHECK(fabs(remainder(pos[1] - pos[0] - (10.367 - 12.4) / 0.5, 1)) < 0.003 && fabs(remainder(pos[2] - pos[0] + 12.4 / 0.5, 1)) < 0.003);
+	/* 50 ohm: only with the overload watch, which takes it off again; until it is set anew */
+	r.allow_50ohm = false;
+	CHECK(lc584_ext_set(&bus, &r, false, true) == -EPERM && !r.ext.ohm50 && m.lc_trtv == 0xa0);
+	r.allow_50ohm = true;
+	CHECK(lc584_ext_set(&bus, &r, true, true) == 0 && m.lc_trtv == 0x90);
+	CHECK(lc584_trig_set(&bus, &r, 1, false, LTC_DC, 8192, lc584_delay, &m) == 0 && m.lc_trtv == 0x90);	/* whatever triggers */
+	CHECK(lc584_overload_poll(&bus, &r) == 0);
+	m.lc_sdrov_hi = 0x9f;							/* the channels' bits are not on 50 ohm */
+	CHECK(lc584_overload_poll(&bus, &r) == LC584_OVL_EXT);
+	CHECK(lc584_overload_ground(&bus, &r, LC584_OVL_EXT, lc584_delay, &m) == 0 && m.lc_trtv == 0x80 && r.overload == LC584_OVL_EXT);
+	CHECK(lc584_overload_poll(&bus, &r) == 0);
+	CHECK(lc584_ext_set(&bus, &r, false, false) == 0 && r.overload == 0 && m.lc_trtv == 0xa0);
+	CHECK(m.violations == 0);
+	mock9304_free(&m);
+}
+
 /* the SMART triggers: 9.3.0's programs, the limits' coding, the delay lines' curves from the EEPROM */
 static void test_lc584_smart(void)
 {
@@ -1512,6 +1666,7 @@ static void test_lc584_smart(void)
 	CHECK(lc584_init(&bus, &mi, &r, lc584_delay, &m, log_fn, NULL) == 0);
 	CHECK(lc584_smart_set(&r, LSM_WIDTH, 99999, 0) == -ENOENT && lc584_smart_set(&r, LSM_SLEW + 1, 200000, 0) == -EINVAL);
 	CHECK(lc584_smart_set(&r, LSM_INTERVAL, 0, LC584_SMART_MAX_PS + 1) == -EINVAL && r.smart.type == LSM_EDGE);
+	CHECK(lc584_hold_set(&r, 50000, 0) == -ENOENT);
 	CHECK(!r.std_valid && lc584_ee_read(&bus, ee, NULL, log_fn, NULL) == 0 && memcmp(ee, m.lc_ee, sizeof(ee)) == 0 &&
 	    lc584_std_parse(&r, ee, log_fn, NULL) == 0 && r.std_valid);
 	CHECK(r.std[1][1][1][5].code == 0x2a00 && fabsf(r.std[1][1][1][5].s - 122.52e-9f) < 1e-12f);
@@ -1614,7 +1769,7 @@ static void test_lc584_smart(void)
 			uint16_t code;
 
 			CHECK(lc584_smart_set(&r, type, 0, 100000) == 0);
-			code = lc584_two_levels(&r, 0, neg, -1, 2);
+			code = lc584_two_levels(&r, 0, neg, LTC_DC, -1, 2);
 			CHECK(code == lc584_trig_code(&r, 0, upper ? 2 : -1) && r.second == lc584_second_code(&r, 0, upper ? -1 : 2));
 		}
 		{
@@ -1639,6 +1794,41 @@ static void test_lc584_smart(void)
 	CHECK(lc584_trig_set(&bus, &r, 0, false, LTC_DC, 8192, lc584_delay, &m) == 0);
 	CHECK(memcmp(&m.lmst[0x18], "\x00\x01\x2f\x20\x1e", 5) == 0 && m.lmst[7] == 0x41 && m.lmst[0x17] == 0xc0);
 	CHECK(memcmp(&m.lmtb[0x20], "\x00\x00\x00\x00\x00\x00\x00\x00", 8) == 0);
+	/* the edge's hold-off: a time with the intervals' curve, a count with the line at 0 */
+	{
+		static const struct { uint64_t ps; uint32_t ev; uint8_t t3, c3, sync; uint32_t t1; int dac; } s[] = {
+			{ 1000000, 0, 0x4c, 0x02, 0x80, 0x3b, 9500 }, { 100000, 0, 0x4a, 0x02, 0x80, 3, 9500 },
+			{ 50000, 0, 0xa0, 0x02, 0x80, 0, 4500 }, { 5000, 0, 0xe0, 0x02, 0x80, 0, 4500 },
+			{ 0, 1, 0x30, 0x06, 0x82, 0, 0 }, { 0, 16, 0x3f, 0x06, 0x82, 0, 0 }, { 0, 17, 0x10, 0x06, 0x82, 1, 0 },
+			{ 0, 33, 0x10, 0x06, 0x82, 3, 0 }, { 0, LC584_HOLD_EVENTS_MAX, 0x1e, 0x06, 0x82, 12499997, 0 },
+		};
+		const struct lc584_acq_info ai = { .it = 1000 };
+		double p;
+
+		for (i = 0; i < sizeof(s) / sizeof(s[0]); i++) {
+			const uint8_t u3[] = { 0, 1, 0x2b, s[i].t3, s[i].c3 };
+
+			m.lc_dac[2][8] = 0x1111;
+			CHECK(lc584_hold_set(&r, s[i].ps, s[i].ev) == 0);
+			CHECK(lc584_trig_set(&bus, &r, 0, false, LTC_DC, 8192, lc584_delay, &m) == 0 && m.lc_trctl[1] == 0x02);
+			CHECK(memcmp(&m.lmst[0x18], u3, 5) == 0 && memcmp(&m.lmst[0x10], "\x00\x00\x29\x20\xa7", 5) == 0);
+			CHECK(m.lmst[7] == 0x41 && m.lmst[0xf] == 0x20 && m.lmst[0x17] == s[i].sync && m.lmst[0x1f] == 0xff);
+			CHECK((m.lmtb[0x20] * 16777216u + m.lmtb[0x21] * 65536u + m.lmtb[0x22] * 256u + m.lmtb[0x23]) == s[i].t1);
+			CHECK(abs((int)m.lc_dac[2][8] - s[i].dac) <= 1);
+		}
+		CHECK(lc584_hold_set(&r, 1999, 0) == -EINVAL && lc584_hold_set(&r, LC584_SMART_MAX_PS + 1, 0) == -EINVAL);
+		CHECK(lc584_hold_set(&r, 5000, 1) == -EINVAL && lc584_hold_set(&r, 0, LC584_HOLD_EVENTS_MAX + 1) == -EINVAL);
+		p = lc584_trig_pos(&r, &ai);
+		/* not with a SMART trigger */
+		CHECK(lc584_smart_set(&r, LSM_DROPOUT, 0, 100000) == 0 &&
+		    lc584_trig_set(&bus, &r, 0, false, LTC_DC, 8192, lc584_delay, &m) == 0);
+		CHECK(memcmp(&m.lmst[0x18], "\x00\x01\x27\x4a\x0e", 5) == 0 && m.lmst[0x17] == 0xc2 && m.lmtb[0x23] == 3);
+		p = (p - lc584_trig_pos(&r, &ai)) * lc584_period_ps(&r) - LC584_EVENTS_SKEW_PS;	/* and whole samples */
+		CHECK(fabs(p / lc584_period_ps(&r) - floor(p / lc584_period_ps(&r) + 0.5)) < 1e-6);
+		CHECK(lc584_smart_set(&r, LSM_EDGE, 0, 0) == 0 && lc584_hold_set(&r, 0, 0) == 0);
+		CHECK(lc584_trig_set(&bus, &r, 0, false, LTC_DC, 8192, lc584_delay, &m) == 0);
+		CHECK(memcmp(&m.lmst[0x18], "\x00\x01\x2f\x20\x1e", 5) == 0 && m.lmst[0x17] == 0xc0 && m.lmtb[0x23] == 0);
+	}
 	/* as the scope's answers: from anywhere, the slave's address first */
 	m.iic_quirk = true;
 	for (i = 0; i < LC584_EE_SIZE; i += 255) {
@@ -1670,7 +1860,7 @@ static void test_ui_smart(void)
 	static struct wave_sim w;
 	static uint8_t buf[sizeof(struct wave_hdr) + 4 * 1024];
 	struct smart_sent sent = { 0, 0, 0, 0 };
-	struct ui_host host = { &sent, NULL, NULL, NULL, NULL, smart_host };
+	struct ui_host host = { &sent, NULL, NULL, NULL, NULL, smart_host, NULL, NULL };
 	const struct wave_req req = { .points = 512, .ch_mask = 1, .trig_pct = 50, .timeout_ms = 1 };
 	const struct wave_hdr *h = (const struct wave_hdr *)buf;
 	struct ui_limits *q;
@@ -1726,18 +1916,18 @@ static void test_ui_smart(void)
 	CHECK(sent.n == i + 1 && fabs(sent.gt - 1.01e-6) < 1e-15);
 	/* a runt: any width at first, the upper level stays above the lower one */
 	ui_trig_type_set(&u, UI_TRIG_RUNT);
-	CHECK(sent.type == UI_TRIG_RUNT && sent.lt == 0 && sent.gt == 0 && u.s.trig_upper_div == 1.5f);
+	CHECK(sent.type == UI_TRIG_RUNT && sent.lt == 0 && sent.gt == 0 && UI_SRC(u.s).upper_div == 1.5f);
 	ui_limit_press(&u, true);
 	CHECK(sent.gt == 1e-6 && sent.lt == 0);
 	ui_limit_press(&u, true);
 	ui_upper_turn(&u, 5);
-	CHECK(fabsf(u.s.trig_upper_div - 1.7f) < 1e-4f);
+	CHECK(fabsf(UI_SRC(u.s).upper_div - 1.7f) < 1e-4f);
 	ui_upper_turn(&u, -500);
-	CHECK(fabsf(u.s.trig_upper_div - u.s.trig_level_div - UI_RUNT_GAP) < 1e-4f);
+	CHECK(fabsf(UI_SRC(u.s).upper_div - UI_SRC(u.s).level_div - UI_RUNT_GAP) < 1e-4f);
 	ui_knob(&u, "LEVEL", 10);
-	CHECK(fabsf(u.s.trig_level_div - 0.9f) < 1e-4f && fabsf(u.s.trig_upper_div - 0.9f - UI_RUNT_GAP) < 1e-4f);
+	CHECK(fabsf(UI_SRC(u.s).level_div - 0.9f) < 1e-4f && fabsf(UI_SRC(u.s).upper_div - 0.9f - UI_RUNT_GAP) < 1e-4f);
 	ui_knob(&u, "LEVEL", 1000);
-	CHECK(u.s.trig_upper_div <= 4.801f && u.s.trig_upper_div - u.s.trig_level_div > UI_RUNT_GAP - 1e-4f);
+	CHECK(UI_SRC(u.s).upper_div <= 4.801f && UI_SRC(u.s).upper_div - UI_SRC(u.s).level_div > UI_RUNT_GAP - 1e-4f);
 	ui_trig_type_set(&u, UI_TRIG_SLEW);
 	CHECK(sent.type == UI_TRIG_SLEW && sent.lt == 0 && sent.gt == 0 && ui_two_levels(&u));
 	ui_limit_press(&u, false);
@@ -1858,7 +2048,7 @@ static void test_ui_ris(void)
 	static struct ui u;
 	static int8_t data[4096];
 	double tb[2] = { 0, 0 };
-	struct ui_host host = { tb, NULL, ris_tb, NULL, NULL, NULL };
+	struct ui_host host = { tb, NULL, ris_tb, NULL, NULL, NULL, NULL, NULL };
 	struct wave_req req;
 	struct wave_hdr h;
 	int i;
@@ -1975,7 +2165,7 @@ static void test_ui_peak(void)
 	static struct wave_sim w;
 	static struct ui u;
 	const struct wave_hdr *h = (const struct wave_hdr *)frame;
-	struct ui_host host = { &w, wave_sim_vert, wave_sim_timebase, wave_sim_trigger, wave_sim_sequence, NULL };
+	struct ui_host host = { &w, wave_sim_vert, wave_sim_timebase, wave_sim_trigger, wave_sim_sequence, NULL, NULL, NULL };
 	struct wave_req req;
 	int i, k, t, g, n = 0, bad, seen = 0;
 
@@ -2030,7 +2220,7 @@ static void test_ui_peak(void)
 	CHECK(n >= 1000 && bad == 0);
 	/* a request without a trigger keeps the traces and their pairs; Sequence and RIS have none */
 	u.s.trig_mode = UI_TRIG_NORM;
-	u.s.trig_level_div = 7;
+	UI_SRC(u.s).level_div = 7;
 	ui_changed(&u, UI_CHG_TRIGGER, 0);
 	CHECK(sim_turn(&u, &w, &req, frame, sizeof(frame)) && (h->status & WAVE_ST_TIMEOUT) && ui_peaks(&u, &g) == n);
 	ui_seq_set(&u, true, 10);
@@ -2057,7 +2247,7 @@ static void test_ui_burst(void)
 	static struct ui u;
 	const struct wave_hdr *h = (const struct wave_hdr *)frame;
 	const int8_t *points = (const int8_t *)frame + sizeof(*h), *d = points;
-	struct ui_host host = { &w, wave_sim_vert, wave_sim_timebase, wave_sim_trigger, wave_sim_sequence, NULL };
+	struct ui_host host = { &w, wave_sim_vert, wave_sim_timebase, wave_sim_trigger, wave_sim_sequence, NULL, NULL, NULL };
 	struct wave_hdr one;
 	struct wave_req req;
 	float at = -1;
@@ -2142,7 +2332,7 @@ static void test_ui_burst(void)
 	CHECK(sim_turn(&u, &w, &req, frame, sizeof(frame)) && !(req.flags & WAVE_REQ_BURST) && u.single_done);
 	ui_key(&u, "AUTO");
 	CHECK(sim_turn(&u, &w, &req, frame, sizeof(frame)) && wave_sweeps(h) == 6);
-	u.s.trig_level_div = 7;
+	UI_SRC(u.s).level_div = 7;
 	ui_changed(&u, UI_CHG_TRIGGER, 0);
 	CHECK(sim_turn(&u, &w, &req, frame, sizeof(frame)) && h->status == WAVE_ST_AUTO && wave_sweeps(h) == 1);
 	ui_seq_set(&u, true, 10);
@@ -2163,7 +2353,7 @@ static void test_ui_hist(void)
 	static struct wave_sim w;
 	static struct ui u;
 	const struct wave_hdr *h = (const struct wave_hdr *)frame;
-	struct ui_host host = { &w, wave_sim_vert, wave_sim_timebase, wave_sim_trigger, wave_sim_sequence, NULL };
+	struct ui_host host = { &w, wave_sim_vert, wave_sim_timebase, wave_sim_trigger, wave_sim_sequence, NULL, NULL, NULL };
 	static const double gates[][2] = { { 0, 10 }, { 2.5, 7.5 }, { 9.99, 0.01 }, { 3, 3.5 } };
 	struct wave_req req;
 	int t, i, k, from, to, seen = 0;
@@ -2235,7 +2425,7 @@ static void test_ui_hist(void)
 	/* no data: the held traces keep theirs */
 	CHECK(sim_turn(&u, &w, &req, frame, sizeof(frame)) && ui_hist(&u, 1, &from, &to) != NULL);
 	u.s.trig_mode = UI_TRIG_NORM;
-	u.s.trig_level_div = 7;
+	UI_SRC(u.s).level_div = 7;
 	ui_changed(&u, UI_CHG_TRIGGER, 0);
 	CHECK(sim_turn(&u, &w, &req, frame, sizeof(frame)) && (h->status & WAVE_ST_TIMEOUT) && ui_hist(&u, 1, &from, &to) != NULL);
 }
@@ -2247,7 +2437,7 @@ static void test_ui_cross(void)
 	static struct wave_sim w;
 	static struct ui u;
 	const struct wave_hdr *h = (const struct wave_hdr *)frame;
-	struct ui_host host = { &w, wave_sim_vert, wave_sim_timebase, wave_sim_trigger, wave_sim_sequence, NULL };
+	struct ui_host host = { &w, wave_sim_vert, wave_sim_timebase, wave_sim_trigger, wave_sim_sequence, NULL, NULL, NULL };
 	struct wave_req req;
 	int t, i, k, from, to, seen = 0, full = 0, timed = 0;
 	unsigned j;
@@ -2310,7 +2500,7 @@ static void test_ui_cross(void)
 	CHECK(sim_turn(&u, &w, &req, frame, sizeof(frame)) && ui_cross(&u, 1) != NULL);
 	/* no data: the held traces keep theirs */
 	u.s.trig_mode = UI_TRIG_NORM;
-	u.s.trig_level_div = 7;
+	UI_SRC(u.s).level_div = 7;
 	ui_changed(&u, UI_CHG_TRIGGER, 0);
 	CHECK(sim_turn(&u, &w, &req, frame, sizeof(frame)) && (h->status & WAVE_ST_TIMEOUT) && ui_cross(&u, 1) != NULL &&
 	    ui_edges(&u, 1) != NULL);
@@ -2325,7 +2515,7 @@ static void test_ui_seq(void)
 	static struct ui u;
 	const struct wave_hdr *h = (const struct wave_hdr *)frame;
 	int sent[2] = { -1, -1 }, i, k, t, use, n, bad = 0, c0;
-	struct ui_host host = { sent, NULL, NULL, NULL, seq_host, NULL };
+	struct ui_host host = { sent, NULL, NULL, NULL, seq_host, NULL, NULL, NULL };
 	struct lc584_regs r = { 0 };
 	struct wave_req req;
 	uint32_t rec;
@@ -3147,6 +3337,20 @@ static void test_lc584_zero(void)
 
 		CHECK(lc584_zero_run(&bus, &r, 0xf, lc584_delay, &m, &done) == 0 && r.div_n == i && m.t_ns - t0 < 400000000);
 	}
+	/* the levels wander from record to record as on the scope: every run finds all four, each time the same within some codes */
+	{
+		double worst = 0;
+		unsigned bad = 0;
+
+		m.lc_wander = 0.9;
+		for (i = 0; i < 300; i++) {
+			bad += lc584_zero_run(&bus, &r, 0xf, lc584_delay, &m, &done) != 0 || done != 0xf;
+			for (k = 0; k < 4; k++)
+				worst = fmax(worst, fabs((double)r.zshift[k][1] - drift[k][1]));
+		}
+		CHECK(bad == 0 && worst > 0.5 && worst < 4);
+		m.lc_wander = 0;
+	}
 	/* an overload's mark stays */
 	r.overload = 2;
 	CHECK(lc584_zero_run(&bus, &r, 0xf, lc584_delay, &m, &done) == 0 && r.overload == 2);
@@ -3162,6 +3366,76 @@ static void test_lc584_zero(void)
 	CHECK(lc584_var_point(&r, 0, 0.01, CPL_DC1M, &range, &v) == 0 && v.zero == 7990);
 	CHECK(m.violations == 0);
 	mock9304_free(&m);
+}
+
+/* when the zeros are due again: a made-up day like the measured start of 2026-12-30, the front ends 5 minutes behind the board */
+static double plan_board(double t)
+{
+	return 26 - 9 * exp(-t / 150) - 5.5 * exp(-t / 900) + (t < 10800 ? 0 : fmin((t - 10800) / 1800, 1) * 5);
+}
+
+static void test_lc584_zero_plan(void)
+{
+	/* codes per division at 2, 5, 10, 50 mV/div; the most runs in the first 20 minutes and to the end of the first hour */
+	static const struct { float codes; int start, hour; } set[] = { { 29, 21, 33 }, { 73, 18, 25 }, { 145, 13, 17 }, { 727, 8, 11 } };
+	struct lc584_zero_plan z = { 0 };
+	unsigned v, i, rnd = 1;
+
+	/* one after the other: at once, a minute later, then as the drift has it */
+	CHECK(lc584_zero_due(&z, 5, 20, 29) && lc584_zero_wait(&z, 29) == 0);
+	lc584_zero_took(&z, 5, 20, true, 100);
+	CHECK(!lc584_zero_due(&z, 64, 30, 29) && lc584_zero_due(&z, 65, 20, 29));
+	lc584_zero_took(&z, 65, 20, true, 106);				/* 6 codes a minute */
+	CHECK(lc584_zero_wait(&z, 29) == LC584_ZERO_MIN_S && fabs(lc584_zero_wait(&z, 200) - 100) < 1e-3);
+	CHECK(lc584_zero_wait(&z, -200) == lc584_zero_wait(&z, 200) && lc584_zero_wait(&z, 5000) == 120 && lc584_zero_wait(&z, 0) == 120);
+	/* the temperature: a jump, no sooner than a minute later */
+	CHECK(!lc584_zero_due(&z, 130, 21.9f, 5000) && lc584_zero_due(&z, 130, 22.1f, 5000) && lc584_zero_due(&z, 130, 17.9f, 5000) &&
+	    !lc584_zero_due(&z, 120, 22.1f, 5000));
+	lc584_zero_took(&z, 185, 20, true, 106);
+	lc584_zero_took(&z, 425, 20, true, 106);
+	CHECK(lc584_zero_wait(&z, 29) == 480);
+	/* one by hand in between is only noise and changes nothing; one that moved counts */
+	lc584_zero_took(&z, 430, 20, true, 109);
+	lc584_zero_took(&z, 500, 20, true, 107.4f);
+	CHECK(lc584_zero_wait(&z, 29) == 480 && !lc584_zero_due(&z, 979, 20, 29) && lc584_zero_due(&z, 981, 20, 29));
+	lc584_zero_took(&z, 525, 20, true, 116);
+	CHECK(lc584_zero_wait(&z, 29) == LC584_ZERO_MIN_S && fabs(lc584_zero_wait(&z, 290) - 145) < 1e-3);
+	/* one that failed: a minute; the drift counts on from the last good one */
+	lc584_zero_took(&z, 700, 21, false, 0);
+	CHECK(z.miss && lc584_zero_wait(&z, 5000) == LC584_ZERO_MIN_S && !lc584_zero_due(&z, 759, 21, 29) && lc584_zero_due(&z, 760, 21, 29));
+	lc584_zero_took(&z, 760, 21, true, 116);
+	CHECK(!z.miss && z.rate == 0 && fabs(lc584_zero_wait(&z, 29) - 470) < 1e-3);
+	lc584_zero_took(&z, 90000, 21, true, 117);
+	CHECK(lc584_zero_wait(&z, 29) == LC584_ZERO_MAX_S);
+	z.set = false;							/* new tables */
+	CHECK(!lc584_zero_due(&z, 90050, 21, 29) && lc584_zero_due(&z, 90060, 21, 29));
+
+	for (v = 0; v < sizeof(set) / sizeof(set[0]); v++) {
+		double fe = 12, shift = 0, t, worst[3] = { 0 };
+		int runs[3] = { 0 };
+
+		memset(&z, 0, sizeof(z));
+		for (t = 0; t < 28800; t++) {
+			const int p = t < 1200 ? 0 : t < 3600 ? 1 : 2;
+			const double temp = plan_board(t) + 0.5 * sin(t / 47) + 0.2 * sin(t / 13);	/* moving air */
+			double zero;
+
+			fe += (plan_board(t) - fe) / 300;
+			zero = 5 * (fe - 12);
+			if (lc584_zero_due(&z, t, (float)temp, set[v].codes)) {
+				for (shift = zero - 3, i = 0; i < 12; i++) {		/* 0.5 codes in the rms */
+					rnd = rnd * 1103515245u + 12345u;
+					shift += 0.5 * ((rnd >> 16 & 0x7fff) / 32768.0);
+				}
+				lc584_zero_took(&z, t, (float)temp, true, (float)shift);
+				runs[p]++;
+			}
+			if (t < 10800)		/* then the room gets 5 degrees warmer */
+				worst[p] = fmax(worst[p], fabs(shift - zero) / (double)set[v].codes);
+		}
+		CHECK(runs[0] >= 5 && runs[0] <= set[v].start && runs[0] + runs[1] <= set[v].hour && runs[2] >= 5 && runs[2] <= 32);
+		CHECK(worst[0] < 0.25 && worst[1] < 0.1 && worst[2] < 0.06);
+	}
 }
 
 /* V/div from the calibration table, the front-end word, the offset, the file image */
@@ -4220,7 +4494,7 @@ static void test_ui_roll(void)
 	static struct wave_sim w;
 	static uint8_t frame[sizeof(struct wave_hdr) + 4 * WAVE_POINTS_MAX];
 	static int8_t before[20];
-	struct ui_host host = { &w, wave_sim_vert, wave_sim_timebase, wave_sim_trigger, NULL, NULL };
+	struct ui_host host = { &w, wave_sim_vert, wave_sim_timebase, wave_sim_trigger, NULL, NULL, NULL, NULL };
 	const struct wave_hdr *h = (const struct wave_hdr *)frame;
 	struct wave_req req;
 	size_t len;
@@ -4278,12 +4552,752 @@ static void test_ui_roll(void)
 }
 
 /* COUPLING: 50 ohm's V/div, Grounded, the probe's attenuation, ECL and TTL, what the adapter says of the inputs */
+/* AUTO SETUP to its end; the frames it took, or -1 */
+static int auto_run(struct ui *u, struct wave_sim *w)
+{
+	static uint8_t frame[WAVE_FRAME_MAX];
+	struct wave_req req;
+	int n;
+
+	ui_key(u, "AUTO SETUP");
+	CHECK(ui_auto_running(u) && strcmp(u->message, "AUTO SETUP ...") == 0);
+	for (n = 0; ui_auto_running(u) && n < 100; n++)
+		if (!sim_turn(u, w, &req, frame, sizeof(frame)))
+			return -1;
+	return ui_auto_running(u) ? -1 : n;
+}
+
+/* what is wrong with the settings for the simulator's own signal on channel ch, the source; NULL: nothing */
+static const char *auto_wrong(const struct ui *u, const struct wave_sim *w, int ch, bool source)
+{
+	const struct wave_sim_own *o = &w->own[ch];
+	const struct ui_channel *c = &u->s.ch[ch];
+	const double v = ui_vdiv_bnc(c), height = (o->hi - o->lo) / v, mid = (o->hi + o->lo) / 2 / v + c->offset_div;
+	const double pulse = (o->duty > 0.5 ? 1 - o->duty : o->duty) / o->hz, t = ui_tdiv_s(u);
+	/* a pulse alone from 1:100 on; near it the measured width decides */
+	const bool lone = o->kind == WAVE_SIM_PULSE && (pulse * o->hz < 0.007 || (pulse * o->hz < 0.014 && 10 * t * o->hz < 1));
+
+	/* 6 divisions at most, but for 4 counts, and no less than the next V/div has no room for, with the noise; not with 2 mV or a
+	   far offset */
+	if (height > 6 + 4 / w->cpd + 0.01 || (height < 2.0 && c->range > 0 && fabs(o->hi + o->lo) / 2 < 9.9 * ui_ranges[c->range - 1]))
+		return "V/div";
+	if (fabs(mid) > 0.45 || fabs(mid) + height / 2 > 3.6)
+		return "offset";
+	if (!source)
+		return NULL;
+	if (u->s.trig_src != ch || u->s.trig_mode != UI_TRIG_AUTO || u->s.trig_type != UI_TRIG_EDGE || u->s.trig_pct != 50 || u->s.delay_div != 0)
+		return "trigger";
+	if (fabs(UI_SRC(u->s).level_div - mid) > 0.1 * height + 0.05)
+		return "level";
+	if (UI_SRC(u->s).slope != (lone && o->duty > 0.5))
+		return "slope";
+	if (lone)
+		return pulse / t > 3.3 || (pulse / t < 1.15 && u->s.tdiv > ui_tdiv_low(u)) ? "time/div for a pulse" : NULL;
+	/* 2.5 periods or more, and fewer than at the next time/div; 1 ns/div is the fastest */
+	if (10 * t * o->hz < 2.45 || (10 * t * o->hz > 6.4 && u->s.tdiv > ui_tdiv_low(u)))
+		return "time/div";
+	return NULL;
+}
+
+/* AUTO SETUP: signals up to the manual's limits and beyond, on both kinds of adapter, and everything it must leave alone */
+static void test_ui_auto(void)
+{
+	static const struct wave_sim_own sigs[] = {
+		{ WAVE_SIM_PULSE, 1e3, 0.5, 0, 1, 14e-3 },		/* the CAL signal: 5 divisions, with the noise of 500 mV/div */
+		{ WAVE_SIM_PULSE, 1e6, 0.5, -0.5, 0.5, 1e-3 },
+		{ WAVE_SIM_SINE, 5e3, 0, -2.5, 2.5, 0.01 },
+		{ WAVE_SIM_SINE, 50, 0, -20, 20, 0.05 },		/* 40 V, 50 Hz */
+		{ WAVE_SIM_SINE, 12, 0, -1, 1, 0 },
+		{ WAVE_SIM_SINE, 1e6, 0, -3e-3, 3e-3, 0.17e-3 },	/* 6 mV with the LC584's noise */
+		{ WAVE_SIM_SINE, 100e6, 0, -0.1, 0.1, 1e-3 },
+		{ WAVE_SIM_SINE, 333e6, 0, -0.1, 0.1, 1e-3 },
+		{ WAVE_SIM_PULSE, 60, 0.001, 0, 5, 0.01 },		/* 0.1 % at its slowest and fastest */
+		{ WAVE_SIM_PULSE, 1e3, 0.001, 0, 5, 0.01 },
+		{ WAVE_SIM_PULSE, 1e3, 0.999, 0, 5, 0.01 },
+		{ WAVE_SIM_PULSE, 7.3e4, 0.0013, 0, 0.8, 1e-3 },
+		{ WAVE_SIM_PULSE, 5e5, 0.002, -1, 0, 1e-3 },
+		{ WAVE_SIM_PULSE, 1e4, 0.03, 0, 3.3, 0.01 },
+		{ WAVE_SIM_PULSE, 1e4, 0.9, 0, 3.3, 0.01 },
+		{ WAVE_SIM_SINE, 1e4, 0, 0.7, 0.9, 1e-3 },		/* a ripple as far off as the offset goes */
+		{ WAVE_SIM_PULSE, 1e5, 0.5, 0, 30, 0.05 },		/* beyond the screen at 2 V/div */
+		{ WAVE_SIM_PULSE, 1e5, 0.5, -24, -12, 0.05 },
+		{ WAVE_SIM_PULSE, 1e5, 0.5, 20, 60, 0.05 },		/* and beyond it at 10 V/div */
+	};
+	static struct wave_sim w;
+	static struct ui u;
+	static uint8_t frame[WAVE_FRAME_MAX];
+	struct ui_host host = { &w, wave_sim_vert, wave_sim_timebase, wave_sim_trigger, wave_sim_sequence, wave_sim_smart, wave_sim_holdoff, NULL };
+	struct wave_req req;
+	const char *why;
+	unsigned i, bad = 0, k;
+	int n, most = 0, ch;
+
+	srand(584);
+	for (i = 0; i < sizeof(sigs) / sizeof(sigs[0]) + 60; i++) {
+		wave_sim_init(&w);
+		ui_init(&u, &host);
+		u.tdiv_min = 0;
+		u.sample_min_ns = 0.5;
+		u.range_max = UI_RANGES - 1;
+		u.rec_max = 2000000;
+		u.roll_from_s = 0.1;
+		u.comb_ok = u.ris_ok = u.seq_ok = u.smart_ok = u.delay_ok = u.var_ok = true;
+		u.fine = i & 1;
+		w.cpd = 32;
+		ch = (int)i % 4;
+		w.rng = i + 1;
+		for (k = 0; k < 4; k++)
+			u.s.ch[k].on = (int)k == ch;
+		if (i < sizeof(sigs) / sizeof(sigs[0])) {
+			w.own[ch] = sigs[i];
+		} else {
+			/* 20 Hz to 200 MHz, 10 mV to 30 V, an offset up to twice the height; pulses of 1 ns or more */
+			const double hz = 20 * pow(1e7, rand() / (double)RAND_MAX), pp = 0.01 * pow(3000, rand() / (double)RAND_MAX);
+			const double lo = (rand() / (double)RAND_MAX * 4 - 2.5) * pp;
+
+			w.own[ch] = (struct wave_sim_own){ i % 3 == 0 ? WAVE_SIM_SINE : WAVE_SIM_PULSE, hz,
+			    fmin(fmax(rand() / (double)RAND_MAX, 1e-9 * hz), 1 - 1e-9 * hz), lo, lo + pp, 0.01 * pp };
+			if (w.own[ch].kind == WAVE_SIM_PULSE && i % 3 == 1)
+				w.own[ch].duty = fmax(0.001 + 0.01 * w.own[ch].duty, 1e-9 * hz);
+		}
+		ui_apply_all(&u);
+		/* settings that hide it */
+		u.s.trig_pct = 10;
+		u.s.delay_div = 100;
+		u.s.tdiv = (int)i % 20;
+		u.s.trig_type = UI_TRIG_WIDTH;
+		u.s.trig_mode = i % 4;
+		u.s.seq = i & 1;
+		u.s.ch[ch].offset_div = 5;
+		ui_apply_all(&u);
+		n = auto_run(&u, &w);
+		most = n > most ? n : most;
+		why = n < 0 ? "no end" : auto_wrong(&u, &w, ch, true);
+		if (why != NULL) {
+			const struct wave_sim_own *o = &w.own[ch];
+
+			printf("auto setup, signal %u: %s: kind %d %g Hz duty %g, %g to %g V: %g V/div %+.2f, %g s/div level %.2f, %s\n", i, why,
+			    o->kind, o->hz, o->duty, o->lo, o->hi, ui_vdiv_bnc(&u.s.ch[ch]), u.s.ch[ch].offset_div, ui_tdiv_s(&u),
+			    UI_SRC(u.s).level_div, u.message);
+			bad++;
+		}
+		CHECK(!u.s.seq && u.s.rec == 4 && strstr(u.message, "about") != NULL);
+		CHECK(i != 0 || ui_vdiv_bnc(&u.s.ch[ch]) == (double)0.2f);
+		for (k = 0; k < 4; k++)
+			CHECK(u.s.ch[k].on == ((int)k == ch));
+		/* and what it set is what the next frame shows: triggered, nothing clipped */
+		CHECK(sim_turn(&u, &w, &req, frame, sizeof(frame)) && (u.hdr.status & WAVE_ST_TRIGGERED));
+		for (n = 0, k = 0; k < u.hdr.points; k++)
+			n += u.data[ch][k] >= 127 || u.data[ch][k] <= -127;
+		CHECK(n == 0);
+	}
+	CHECK(bad == 0);
+	CHECK(most <= 30);
+}
+
+/* the trigger coupling: one for each source, HF as the manual has it, and what the simulator's comparator makes of it */
+static void test_ui_trig_cpl(void)
+{
+	static struct wave_sim w;
+	static struct ui u;
+	static uint8_t frame[WAVE_FRAME_MAX];
+	const struct wave_hdr *h = (const struct wave_hdr *)frame;
+	struct ui_host host = { &w, wave_sim_vert, wave_sim_timebase, wave_sim_trigger, wave_sim_sequence, wave_sim_smart, wave_sim_holdoff, NULL };
+	struct wave_req req;
+	int i;
+
+	wave_sim_init(&w);
+	ui_init(&u, &host);
+	u.smart_ok = true;
+	CHECK(ui_trig_cpl(&u) == UI_TCPL_DC && ui_trig_cpls(&u) == 5);
+	ui_trig_cpl_next(&u);
+	CHECK(ui_trig_cpl(&u) == UI_TCPL_AC && w.trig_cpl == UI_TCPL_AC);
+	u.s.trig_src = 3;
+	ui_changed(&u, UI_CHG_TRIGGER, 0);
+	CHECK(ui_trig_cpl(&u) == UI_TCPL_DC && w.trig_cpl == UI_TCPL_DC && w.trig_src == 3);
+	UI_SRC(u.s).slope = 1;
+	for (i = 0; i < 3; i++)
+		ui_trig_cpl_next(&u);
+	CHECK(w.trig_cpl == UI_TCPL_HFREJ && w.trig_slope == 1);
+	/* HF: rising edges alone, and AC with a SMART trigger, whose couplings end before it */
+	ui_trig_cpl_next(&u);
+	CHECK(w.trig_cpl == UI_TCPL_HF && w.trig_slope == 0 && UI_SRC(u.s).slope == 0);
+	UI_SRC(u.s).slope = 1;
+	ui_changed(&u, UI_CHG_TRIGGER, 0);
+	CHECK(w.trig_slope == 0 && UI_SRC(u.s).slope == 0);
+	ui_trig_type_set(&u, UI_TRIG_INTERVAL);
+	CHECK(w.trig_cpl == UI_TCPL_AC && ui_trig_cpl(&u) == UI_TCPL_AC && ui_trig_cpls(&u) == 4);
+	ui_trig_cpl_next(&u);
+	ui_trig_cpl_next(&u);
+	ui_trig_cpl_next(&u);
+	CHECK(w.trig_cpl == UI_TCPL_DC);
+	/* a source left with HF, taken again by a SMART trigger */
+	u.s.trig_in[0].cpl = UI_TCPL_HF;
+	u.s.trig_src = 0;
+	ui_changed(&u, UI_CHG_TRIGGER, 0);
+	CHECK(w.trig_cpl == UI_TCPL_AC && ui_trig_cpl(&u) == UI_TCPL_AC);
+	ui_trig_type_set(&u, UI_TRIG_EDGE);
+	u.s.trig_src = 1;
+	ui_changed(&u, UI_CHG_TRIGGER, 0);
+	CHECK(ui_trig_cpl(&u) == UI_TCPL_AC);
+
+	/* 1 to 2 V at 0.5 V/div, half a division down: 1.5 to 3.5 divisions. 0 of AC is its middle, whatever the offset */
+	wave_sim_init(&w);
+	ui_init(&u, &host);
+	w.own[1] = (struct wave_sim_own){ WAVE_SIM_SINE, 1e3, 0, 1, 2, 0 };
+	u.s.trig_mode = UI_TRIG_NORM;
+	UI_SRC(u.s).level_div = 0;
+	u.s.ch[1].offset_div = -0.5f;
+	u.s.tdiv = 18;				/* 1 ms/div */
+	ui_apply_all(&u);
+	for (i = 0; i < 5; i++) {
+		static const bool fires[] = { false, true, true, false, true };
+		const int8_t *d = (const int8_t *)(h + 1);
+		int k;
+
+		CHECK(ui_trig_cpl(&u) == i && sim_turn(&u, &w, &req, frame, sizeof(frame)));
+		CHECK(((h->status & WAVE_ST_TRIGGERED) != 0) == fires[i]);
+		d += (h->ch_mask & 1) != 0 ? h->points : 0;		/* channel 2's points */
+		k = (int)lroundf(h->trig_pos);
+		CHECK(!fires[i] || (k > 0 && k < h->points && abs(d[k] - (int)lround(2.5 * w.cpd)) <= 4));
+		ui_trig_cpl_next(&u);
+	}
+	CHECK(ui_trig_cpl(&u) == UI_TCPL_DC);
+}
+
+struct hold_sent { double s; int events, n; };
+
+static void hold_host(void *ctx, double s, int events)
+{
+	struct hold_sent *h = ctx;
+
+	*h = (struct hold_sent){ s, events, h->n + 1 };
+}
+
+/* the hold-off's menu, and level and slope of each source for itself; the simulator's sequence keeps the hold-off */
+struct window_sent {
+	int slope, cpl, n;
+	float level, window;
+	struct ui *u;
+};
+
+static void window_host(void *ctx, int src, int slope, int cpl, float level_div)
+{
+	struct window_sent *s = ctx;
+
+	(void)src;
+	*s = (struct window_sent){ slope, cpl, s->n + 1, level_div, UI_SRC(s->u->s).window_div, s->u };
+}
+
+struct src_sent { int src, slope, cpl, type, n, ext50; float level; };
+
+static void src_host(void *ctx, int src, int slope, int cpl, float level_div)
+{
+	struct src_sent *s = ctx;
+
+	s->src = src;
+	s->slope = slope;
+	s->cpl = cpl;
+	s->level = level_div;
+	s->n++;
+}
+
+static void src_smart(void *ctx, int type, double lt_s, double gt_s)
+{
+	(void)lt_s;
+	(void)gt_s;
+	((struct src_sent *)ctx)->type = type;
+}
+
+static void src_ext50(void *ctx, bool on)
+{
+	((struct src_sent *)ctx)->ext50 = on;
+}
+
+/* the sources Ext, Ext5 and Line: what there is to set for each, in volts, and what the simulator makes of them */
+static void test_ui_sources(void)
+{
+	static struct wave_sim w;
+	static struct ui u;
+	static uint8_t frame[WAVE_FRAME_MAX];
+	struct wave_hdr *h = (struct wave_hdr *)frame;
+	struct src_sent sent = { .ext50 = -1 };
+	struct ui_host host = { .ctx = &sent, .trigger = src_host, .smart = src_smart, .ext50 = src_ext50 };
+	struct wave_req req = { .points = 500, .ch_mask = 2, .trig_pct = 50, .timeout_ms = 1 };
+	/* level, V, of a sine of +-1 V at the external input */
+	static const struct { int src; float volts; bool trig; } ext[] = {
+		{ UI_SRC_EXT, 0, true }, { UI_SRC_EXT, 0.9f, true }, { UI_SRC_EXT, -1.1f, false }, { UI_SRC_EXT5, 0.9f, true }, { UI_SRC_EXT5, 1.1f, false },
+	};
+	float first = 0;
+	int i, k, n, moved;
+
+	ui_init(&u, &host);
+	u.smart_ok = u.window_ok = true;
+	for (i = 0; i < 4; i++)
+		ui_trig_src_next(&u);
+	CHECK(ui_trig_srcs(&u) == 4 && u.s.trig_src == 1 && sent.src == 1);	/* not without ext_ok */
+	ui_apply_all(&u);
+	CHECK(sent.ext50 == -1);
+	u.ext_ok = true;
+	ui_apply_all(&u);
+	CHECK(sent.ext50 == 0 && ui_trig_srcs(&u) == 7);
+	for (i = 2; i < 9; i++) {
+		ui_trig_src_next(&u);
+		CHECK(u.s.trig_src == i % 7 && sent.src == i % 7 && ui_src_shown(&u) == (i % 7 < 4));
+	}
+	/* Ext: 5 mV a click to 1.2 V, all slopes and couplings; from 0 V */
+	u.s.trig_src = UI_SRC_EXT;
+	ui_changed(&u, UI_CHG_TRIGGER, 0);
+	CHECK(sent.level == 0 && ui_level_volts(&u, sent.level) == 0 && ui_slopes(&u) == 3 && ui_trig_cpls(&u) == 5);
+	ui_knob(&u, "LEVEL", 1);
+	CHECK(fabs(ui_level_volts(&u, sent.level) - 0.005) < 1e-6);
+	ui_knob(&u, "LEVEL", 1000);
+	CHECK(fabs(ui_level_volts(&u, sent.level) - 1.2) < 1e-6);
+	ui_knob(&u, "LEVEL", -1200);
+	CHECK(fabs(ui_level_volts(&u, sent.level) + 1.2) < 1e-6);
+	UI_SRC(u.s).slope = UI_SLOPE_WINDOW;
+	ui_window_turn(&u, -1000);
+	CHECK(ui_window(&u) && fabs((double)UI_SRC(u.s).window_div * ui_src_vdiv(&u) - 0.1) < 1e-6);
+	ui_window_turn(&u, 1);						/* at the end there is no room for more */
+	CHECK(fabs((double)UI_SRC(u.s).window_div * ui_src_vdiv(&u) - 0.1) < 1e-6 && fabs(ui_level_volts(&u, sent.level) + 1.1) < 1e-6);
+	ui_knob(&u, "LEVEL", 1);
+	ui_window_turn(&u, 1);
+	CHECK(fabs((double)UI_SRC(u.s).window_div * ui_src_vdiv(&u) - 0.105) < 1e-6 && fabs(ui_level_volts(&u, sent.level) + 1.095) < 1e-6);
+	/* behind the divider, with settings of its own */
+	ui_trig_src_next(&u);
+	CHECK(sent.src == UI_SRC_EXT5 && sent.level == 0 && sent.slope == 0);
+	ui_knob(&u, "LEVEL", 2);
+	CHECK(fabs(ui_level_volts(&u, sent.level) - 0.05) < 1e-6);
+	ui_knob(&u, "LEVEL", 1000);
+	CHECK(fabs(ui_level_volts(&u, sent.level) - 6) < 1e-6 && ui_level_pos(&u, 1) == 1);
+	/* the mains: a slope, and nothing else */
+	ui_trig_src_next(&u);
+	n = sent.n;
+	ui_knob(&u, "LEVEL", 10);
+	CHECK(sent.src == UI_SRC_LINE && sent.n == n && sent.level == 0 && ui_slopes(&u) == 2 && ui_trig_cpls(&u) == 1 && u.message[0] != 0);
+	ui_trig_cpl_next(&u);
+	CHECK(sent.cpl == UI_TCPL_DC && ui_level_volts(&u, 3) == 0);
+	ui_slope_next(&u);
+	CHECK(sent.slope == 1);
+	/* a SMART trigger has no use for it */
+	u.active_ch = 2;
+	ui_trig_type_set(&u, UI_TRIG_WIDTH);
+	CHECK(sent.src == 2 && sent.type == UI_TRIG_WIDTH && ui_trig_srcs(&u) == 6);
+	for (i = 0; i < 4; i++)
+		ui_trig_src_next(&u);
+	CHECK(sent.src == 0);
+	ui_trig_type_set(&u, UI_TRIG_EDGE);
+	/* 50 ohm, and the adapter's word that it was too much; not from a frame of before */
+	ui_ext50_set(&u, true);
+	CHECK(sent.ext50 == 1 && u.s.ext50);
+	memset(h, 0, sizeof(*h));
+	for (i = 0; i < 4; i++)
+		h->ch[i].counts_per_div = 32;
+	CHECK(ui_front_end(&u, h, true) == 0 && u.s.ext50);
+	h->ch[1].flags = WAVE_CH_EXT_OVERLOAD;
+	CHECK(ui_front_end(&u, h, true) == 0);
+	h->ch[1].flags = 0;
+	h->ch[0].flags = WAVE_CH_EXT_OVERLOAD;
+	CHECK(ui_front_end(&u, h, false) == 0 && u.s.ext50);
+	CHECK(ui_front_end(&u, h, true) == 1u << UI_SRC_EXT && !u.s.ext50 && ui_front_end(&u, h, true) == 0);
+
+	wave_sim_init(&w);
+	wave_sim_vert(&w, 1, &u.s.ch[1]);
+	wave_sim_timebase(&w, 4, 500);
+	wave_sim_trigger(&w, UI_SRC_EXT, 0, UI_TCPL_DC, 0);
+	wave_sim_frame(&w, &req, 1, frame, sizeof(frame));
+	CHECK(h->status == WAVE_ST_TIMEOUT && h->trig_src == 5 && isnan(h->trig_level_div));	/* nothing there */
+	w.ext = (struct wave_sim_own){ WAVE_SIM_SINE, 1003, 0, -1, 1, 0 };
+	for (k = 0; k < (int)(sizeof(ext) / sizeof(ext[0])); k++) {
+		wave_sim_trigger(&w, ext[k].src, k % 2, UI_TCPL_DC, ext[k].volts / (float)(ext[k].src == UI_SRC_EXT ? UI_EXT_VDIV : UI_EXT5_VDIV));
+		wave_sim_frame(&w, &req, 1, frame, sizeof(frame));
+		CHECK(h->status == (ext[k].trig ? WAVE_ST_TRIGGERED : WAVE_ST_TIMEOUT) && h->trig_src == 5);
+		CHECK(!ext[k].trig || fabs(sin(2 * M_PI * (w.tc[0] * 1003 + 0.7)) - (double)ext[k].volts) < 1e-3);
+	}
+	/* the mains triggers, and channel 2 is somewhere else each time; a sequence has its periods */
+	wave_sim_trigger(&w, UI_SRC_LINE, 0, UI_TCPL_DC, 0);
+	for (i = moved = 0; i < 20; i++) {
+		wave_sim_frame(&w, &req, 1, frame, sizeof(frame));
+		CHECK(h->status == WAVE_ST_TRIGGERED && h->trig_src == 6);
+		const float now = ((const int8_t *)(h + 1))[250];
+
+		moved += i > 0 && fabsf(now - first) > 5;
+		first = now;
+	}
+	CHECK(moved >= 3);
+	wave_sim_sequence(&w, 50, 1);
+	req.flags = WAVE_REQ_SEQ;
+	for (i = 0; i < 100 && w.seq_done < 50; i++)
+		wave_sim_frame(&w, &req, 1, frame, sizeof(frame));
+	CHECK(w.seq_done == 50);
+	for (i = 1, k = 0; i < 50; i++)
+		k += fabs(remainder((w.seq_t[i] - w.seq_t[i - 1]) * 59.98, 1)) > 1e-6 || w.seq_t[i] <= w.seq_t[i - 1];
+	CHECK(k == 0);
+}
+
+/* the slope Window: where it is offered, its size and its level; and the simulator's triggers, both ways out of it */
+static void test_ui_window(void)
+{
+	static struct wave_sim w;
+	static struct ui u;
+	static uint8_t frame[WAVE_FRAME_MAX];
+	const struct wave_hdr *h = (const struct wave_hdr *)frame;
+	const int8_t *d = (const int8_t *)(h + 1);
+	struct window_sent sent = { .u = &u };
+	struct ui_host host = { .ctx = &sent, .trigger = window_host, NULL };
+	struct wave_req req = { .points = 500, .ch_mask = 2, .trig_pct = 50, .timeout_ms = 1 };
+	/* level, size; the ways out a sine of 2 divisions either way takes */
+	static const struct { float level, size; bool up, down; } way[] = {
+		{ 0, 1, true, true }, { 0.5f, 1, true, true }, { 1.5f, 1, false, true }, { -1.5f, 1, true, false }, { 0, 2.5f, false, false },
+		{ 3.5f, 1, false, false }, { -1, 0.5f, true, true },
+	};
+	int i, k, up, down, bad;
+
+	ui_init(&u, &host);
+	u.smart_ok = true;
+	CHECK(ui_slopes(&u) == 2);				/* not without window_ok */
+	ui_slope_next(&u);
+	CHECK(sent.slope == 1);
+	ui_slope_next(&u);
+	CHECK(sent.slope == 0 && !ui_window(&u));
+	u.window_ok = true;
+	CHECK(ui_slopes(&u) == 3);
+	ui_slope_next(&u);
+	ui_slope_next(&u);
+	CHECK(sent.slope == UI_SLOPE_WINDOW && ui_window(&u) && sent.level == 0.5f && sent.window == 1);
+	ui_window_turn(&u, 5);
+	CHECK(fabsf(sent.window - 1.2f) < 1e-4f && sent.level == 0.5f);
+	ui_window_turn(&u, -1000);
+	CHECK(sent.window == UI_WINDOW_MIN);
+	ui_window_turn(&u, 1000);
+	CHECK(fabsf(sent.window - 4.3f) < 1e-4f);
+	ui_knob(&u, "LEVEL", 10);				/* no room left: it stays where it is */
+	CHECK(fabsf(sent.level - 0.5f) < 1e-4f && fabsf(sent.window - 4.3f) < 1e-4f);
+	ui_window_turn(&u, -1000);
+	ui_knob(&u, "LEVEL", 1000);
+	CHECK(fabsf(sent.level - 4.4f) < 1e-4f && sent.window == UI_WINDOW_MIN);
+	ui_knob(&u, "LEVEL", -1000);
+	CHECK(fabsf(sent.level + 4.4f) < 1e-4f);
+	/* each source its own; HF has the rising slope alone, a SMART trigger two */
+	u.s.trig_src = 3;
+	ui_changed(&u, UI_CHG_TRIGGER, 0);
+	CHECK(sent.slope == 0 && !ui_window(&u) && UI_SRC(u.s).window_div == 1);
+	UI_SRC(u.s).slope = UI_SLOPE_WINDOW;
+	for (i = 0; i < 3; i++)
+		ui_trig_cpl_next(&u);
+	CHECK(sent.cpl == UI_TCPL_HFREJ && sent.slope == UI_SLOPE_WINDOW);
+	ui_trig_cpl_next(&u);
+	CHECK(sent.cpl == UI_TCPL_HF && sent.slope == 0 && ui_slopes(&u) == 1);
+	ui_slope_next(&u);
+	CHECK(sent.slope == 0);
+	ui_trig_cpl_next(&u);
+	UI_SRC(u.s).slope = UI_SLOPE_WINDOW;
+	ui_trig_type_set(&u, UI_TRIG_RUNT);
+	CHECK(sent.slope == 0 && ui_slopes(&u) == 2 && !ui_window(&u));
+
+	wave_sim_init(&w);
+	wave_sim_vert(&w, 1, &u.s.ch[1]);
+	w.own[1] = (struct wave_sim_own){ WAVE_SIM_SINE, 1e4, 0, -1, 1, 0 };	/* 500 mV/div */
+	wave_sim_timebase(&w, 100, 500);
+	for (k = 0; k < (int)(sizeof(way) / sizeof(way[0])); k++) {
+		wave_sim_window(&w, way[k].size);
+		wave_sim_trigger(&w, 1, UI_SLOPE_WINDOW, UI_TCPL_DC, way[k].level);
+		for (i = up = down = bad = 0; i < 40; i++) {
+			wave_sim_frame(&w, &req, 1, frame, sizeof(frame));
+			if (!(h->status & WAVE_ST_TRIGGERED))
+				continue;
+			const int p = (int)h->trig_pos;
+			const bool rises = d[p + 20] > d[p - 20];	/* a quarter of a count a point */
+			const float at = (d[p] + (h->trig_pos - p) * (d[p + 1] - d[p])) / h->ch[1].counts_per_div;
+
+			up += rises;
+			down += !rises;
+			bad += h->trig_slope != WAVE_SLOPE_WINDOW || fabsf(at - way[k].level - (rises ? way[k].size : -way[k].size)) > 0.1f;
+		}
+		CHECK((up > 5) == way[k].up && (down > 5) == way[k].down && bad == 0 && up + down == (way[k].up || way[k].down ? 40 : 0));
+	}
+	wave_sim_window(&w, 1);
+	wave_sim_trigger(&w, 1, UI_SLOPE_WINDOW, UI_TCPL_DC, 0);
+	wave_sim_sequence(&w, 50, 1);
+	req.flags = WAVE_REQ_SEQ;
+	for (i = 0; i < 100 && w.seq_done < 50; i++)
+		wave_sim_frame(&w, &req, 1, frame, sizeof(frame));
+	CHECK(w.seq_done == 50);
+	for (i = 1, bad = 0; i < 50; i++)
+		bad += w.seq_t[i] <= w.seq_t[i - 1];
+	CHECK(bad == 0);
+}
+
+static void test_ui_hold(void)
+{
+	static struct wave_sim w;
+	static struct ui u;
+	static uint8_t frame[WAVE_FRAME_MAX];
+	struct hold_sent sent = { -1, -1, 0 };
+	struct ui_host host = { .ctx = &sent, .holdoff = hold_host, NULL };
+	struct wave_req req = { .points = 500, .ch_mask = 2, .trig_pct = 50, .timeout_ms = 1, .flags = WAVE_REQ_SEQ };
+	double period, t;
+	int i, k, bad = 0;
+
+	ui_init(&u, &host);
+	ui_apply_all(&u);
+	CHECK(sent.n == 0 && ui_hold(&u) == UI_HOLD_OFF);	/* not without hold_ok */
+	u.hold_ok = u.smart_ok = true;
+	ui_apply_all(&u);
+	CHECK(sent.n > 0 && sent.s == 0 && sent.events == 0);
+	k = sent.n;
+	ui_hold_turn(&u, 5);
+	CHECK(sent.n == k);				/* Off has no value */
+	ui_hold_next(&u);
+	CHECK(ui_hold(&u) == UI_HOLD_TIME && sent.s == 1e-6 && sent.events == 0);
+	ui_hold_turn(&u, -1);
+	CHECK(fabs(sent.s - 999e-9) < 1e-15);
+	ui_hold_turn(&u, 1);
+	ui_hold_turn(&u, 1);
+	CHECK(fabs(sent.s - 1.01e-6) < 1e-15);
+	for (i = 0; i < 3000; i++)
+		ui_hold_turn(&u, -1);
+	CHECK(fabs(sent.s - 2e-9) < 1e-15);
+	for (i = 0; i < 2000; i++)
+		ui_hold_turn(&u, 4);
+	CHECK(sent.s == 20);
+	ui_hold_next(&u);
+	CHECK(ui_hold(&u) == UI_HOLD_EVENTS && sent.s == 0 && sent.events == 1);
+	ui_hold_turn(&u, -3);
+	CHECK(sent.events == 1);
+	for (i = 1; i < 1100; i++) {			/* every number up to 1000, then the third digit */
+		k = sent.events;
+		ui_hold_turn(&u, 1);
+		bad += sent.events != k + (k < 1000 ? 1 : 10);
+	}
+	CHECK(bad == 0 && sent.events == 2000);
+	for (i = 0; i < 2000; i++)
+		ui_hold_turn(&u, 4);
+	CHECK(sent.events == UI_HOLD_EVENTS_MAX);
+	/* a SMART trigger has none, and the edge its own again */
+	ui_trig_type_set(&u, UI_TRIG_WIDTH);
+	CHECK(ui_hold(&u) == UI_HOLD_OFF && sent.s == 0 && sent.events == 0);
+	ui_trig_type_set(&u, UI_TRIG_EDGE);
+	CHECK(sent.events == UI_HOLD_EVENTS_MAX);
+	ui_hold_next(&u);
+	CHECK(ui_hold(&u) == UI_HOLD_OFF && sent.events == 0 && u.s.hold_n == UI_HOLD_EVENTS_MAX);
+
+	/* level and slope */
+	u.s.trig_src = 0;
+	ui_knob(&u, "LEVEL", 5);
+	UI_SRC(u.s).slope = 1;
+	t = UI_SRC(u.s).level_div;
+	u.s.trig_src = 2;
+	CHECK(UI_SRC(u.s).level_div == 0.5f && UI_SRC(u.s).slope == 0 && t > 0.6);
+	ui_knob(&u, "LEVEL", -5);
+	CHECK(u.s.trig_in[0].level_div == (float)t && u.s.trig_in[0].slope == 1 && u.s.trig_in[2].level_div < 0.4f);
+
+	/* the triggers of a sequence: n + 1 periods apart or a multiple; or no closer than the time */
+	for (k = 0; k < 2; k++) {
+		wave_sim_init(&w);
+		wave_sim_vert(&w, 1, &u.s.ch[1]);
+		w.own[1] = (struct wave_sim_own){ WAVE_SIM_SINE, 1e4, 0, -1, 1, 0 };
+		wave_sim_trigger(&w, 1, 0, UI_TCPL_DC, 0);
+		wave_sim_holdoff(&w, k == 0 ? 0 : 3.35e-3, k == 0 ? 36 : 0);
+		wave_sim_timebase(&w, 100, 500);
+		wave_sim_sequence(&w, 50, 1);
+		for (i = 0; i < 50 && w.seq_done < 50; i++)
+			wave_sim_frame(&w, &req, 1, frame, sizeof(frame));
+		CHECK(w.seq_done == 50);
+		for (i = 1, bad = 0; i < 50; i++) {
+			period = (w.seq_t[i] - w.seq_t[i - 1]) * 1e4;
+			bad += fabs(period - round(period)) > 1e-3 || (k == 0 ? (int)round(period) % 37 != 0 : period < 33.5) || period < 0.5;
+		}
+		CHECK(bad == 0);
+	}
+}
+
+static void test_ui_auto_rest(void)
+{
+	static struct wave_sim w;
+	static struct ui u;
+	static uint8_t frame[WAVE_FRAME_MAX];
+	struct ui_host host = { &w, wave_sim_vert, wave_sim_timebase, wave_sim_trigger, wave_sim_sequence, wave_sim_smart, wave_sim_holdoff, NULL };
+	struct ui_settings was;
+	struct wave_req req, old;
+	uint32_t fresh;
+	size_t n;
+	int i, k, turns;
+
+	/* the 93xx: no records to choose, 25 counts a division, 5 V/div, no extremes from the adapter to be sure of */
+	wave_sim_init(&w);
+	ui_init(&u, &host);
+	w.own[1] = (struct wave_sim_own){ WAVE_SIM_PULSE, 1e3, 0.5, 0, 1, 1e-3 };
+	for (i = 0; i < 4; i++)
+		u.s.ch[i].on = i == 1;
+	ui_apply_all(&u);
+	CHECK(auto_run(&u, &w) > 0 && auto_wrong(&u, &w, 1, true) == NULL);
+
+	/* all four: the lowest one with a signal is the source; one with DC shows its level, one with nothing stays */
+	wave_sim_init(&w);
+	ui_init(&u, &host);
+	u.tdiv_min = 0;
+	u.sample_min_ns = 0.5;
+	u.range_max = UI_RANGES - 1;
+	u.rec_max = 2000000;
+	u.comb_ok = u.ris_ok = u.seq_ok = u.smart_ok = u.var_ok = true;
+	w.cpd = 32;
+	w.own[0] = (struct wave_sim_own){ WAVE_SIM_PULSE, 1, 1, 5, 5, 1e-3 };		/* 5 V */
+	w.own[1] = (struct wave_sim_own){ WAVE_SIM_PULSE, 1, 1, 0, 0, 0.17e-3 };	/* nothing */
+	w.own[2] = (struct wave_sim_own){ WAVE_SIM_SINE, 2e4, 0, -0.3, 0.3, 1e-3 };
+	w.own[3] = (struct wave_sim_own){ WAVE_SIM_PULSE, 3e6, 0.4, 0, 3.3, 1e-2 };
+	u.s.ch[1].range = 3;
+	u.s.ch[1].offset_div = 1.2f;
+	u.s.ch[1].var_vdiv = 0.03f;
+	u.s.ris = true;
+	u.s.trig_in[1].cpl = UI_TCPL_LFREJ;
+	u.s.trig_in[2].cpl = UI_TCPL_HFREJ;
+	u.s.chan_use = UI_USE_1;				/* channel 2 alone: the others would have no trace */
+	ui_apply_all(&u);
+	CHECK(auto_run(&u, &w) > 0);
+	CHECK(auto_wrong(&u, &w, 2, true) == NULL && auto_wrong(&u, &w, 3, false) == NULL);
+	CHECK(u.s.trig_in[2].cpl == UI_TCPL_DC && w.trig_cpl == UI_TCPL_DC && u.s.trig_in[1].cpl == UI_TCPL_LFREJ);
+	CHECK(ui_vdiv_bnc(&u.s.ch[0]) == 2.0 && u.s.ch[0].offset_div == 0);
+	CHECK(u.s.ch[1].range == 3 && u.s.ch[1].offset_div == 1.2f && u.s.ch[1].var_vdiv == 0.03f && w.ch[1].var_vdiv == 0.03f);
+	CHECK(u.s.ris && u.s.chan_use == UI_USE_AUTO && strstr(u.message, "channel 3, about 20 kHz") != NULL);
+
+	/* none is on: all of them */
+	for (i = 0; i < 4; i++)
+		u.s.ch[i].on = false;
+	CHECK(auto_run(&u, &w) > 0 && u.s.ch[0].on && u.s.ch[1].on && u.s.ch[2].on && u.s.ch[3].on && u.s.trig_src == 2);
+
+	/* from the external input and the mains: the channel found is the source, and without a signal all is as it was */
+	for (i = UI_SRC_EXT; i < UI_SOURCES; i++) {
+		u.ext_ok = true;
+		u.s.trig_src = i;
+		ui_changed(&u, UI_CHG_TRIGGER, 0);
+		CHECK(w.trig_src == i && auto_run(&u, &w) > 0 && u.s.trig_src == 2 && w.trig_src == 2 && auto_wrong(&u, &w, 2, true) == NULL);
+		u.s.trig_src = i;
+		ui_changed(&u, UI_CHG_TRIGGER, 0);
+		for (k = 0; k < 4; k++)
+			u.s.ch[k].on = k == 1;
+		CHECK(auto_run(&u, &w) > 0 && u.s.trig_src == i && w.trig_src == i && strstr(u.message, "no signal found") != NULL);
+		for (k = 0; k < 4; k++)
+			u.s.ch[k].on = true;
+	}
+	u.s.trig_src = 2;
+	ui_changed(&u, UI_CHG_TRIGGER, 0);
+
+	/* only those that are on: a DC level is shown, the rest is as it was */
+	u.s.ch[2].on = u.s.ch[3].on = false;
+	u.s.tdiv = 14;
+	u.s.trig_pct = 30;
+	u.s.trig_mode = UI_TRIG_NORM;
+	UI_SRC(u.s).slope = 1;
+	u.s.ch[0].range = 0;
+	was = u.s;
+	CHECK(auto_run(&u, &w) > 0 && strstr(u.message, "DC") != NULL && ui_vdiv_bnc(&u.s.ch[0]) == 2.0);
+	was.ch[0] = u.s.ch[0];
+	CHECK(memcmp(&u.s, &was, sizeof(was)) == 0);
+
+	/* nothing at all: everything as it was, also a stopped trace */
+	u.s.ch[0].on = false;
+	CHECK(sim_turn(&u, &w, &req, frame, sizeof(frame)));
+	for (k = 0; k < 2; k++) {
+		u.s.trig_mode = k ? UI_TRIG_STOP : UI_TRIG_SINGLE;
+		u.single_done = k == 0;
+		was = u.s;
+		fresh = u.fresh;
+		CHECK(!ui_next_request(&u, &req) && auto_run(&u, &w) > 0);
+		CHECK(strstr(u.message, "no signal found") != NULL && memcmp(&u.s, &was, sizeof(was)) == 0);
+		CHECK(!ui_next_request(&u, &req) && u.fresh == fresh);
+	}
+
+	/* a key or a knob stops it at any moment, with the settings from before; the frame on its way is not shown */
+	u.s.ch[2].on = true;
+	u.s.trig_mode = UI_TRIG_STOP;
+	was = u.s;
+	for (turns = 0; turns < 40; turns++) {
+		ui_key(&u, "AUTO SETUP");
+		for (i = 0; i < turns && ui_auto_running(&u); i++)
+			CHECK(sim_turn(&u, &w, &req, frame, sizeof(frame)));
+		if (!ui_auto_running(&u))
+			break;
+		CHECK(ui_next_request(&u, &req));
+		fresh = u.fresh;
+		if (turns & 1)
+			ui_knob(&u, "MENU KNOB 1", 1);
+		else
+			ui_key(&u, "RETURN");
+		CHECK(!ui_auto_running(&u) && memcmp(&u.s, &was, sizeof(was)) == 0);
+		CHECK(w.ch[2].range == was.ch[2].range && w.ch[2].offset_div == was.ch[2].offset_div);
+		n = wave_sim_frame(&w, &req, 0, frame, sizeof(frame));
+		CHECK(n > sizeof(struct wave_hdr));
+		ui_frame(&u, (const struct wave_hdr *)frame, (const int8_t *)frame + sizeof(struct wave_hdr));
+		CHECK(u.fresh == fresh && !ui_next_request(&u, &req));
+	}
+	CHECK(turns >= 8 && turns < 30);
+
+	/* a frame from before it counts for nothing, and it waits for settings on their way; its own key does not stop it */
+	u.s = was;
+	u.s.trig_mode = UI_TRIG_AUTO;
+	ui_apply_all(&u);
+	CHECK(ui_next_request(&u, &old));
+	n = wave_sim_frame(&w, &old, 0, frame, sizeof(frame));
+	fresh = u.fresh;
+	ui_key(&u, "AUTO SETUP");
+	ui_frame(&u, (const struct wave_hdr *)frame, (const int8_t *)frame + sizeof(struct wave_hdr));
+	CHECK(u.as.step == 0 && u.fresh == fresh);
+	u.busy = true;
+	CHECK(!ui_next_request(&u, &req));
+	u.busy = false;
+	CHECK(sim_turn(&u, &w, &req, frame, sizeof(frame)) && u.as.step == 1);
+	ui_key(&u, "AUTO SETUP");
+	CHECK(ui_auto_running(&u) && u.as.step == 1);
+	/* the adapter without a record, for good: it gives up */
+	((struct wave_hdr *)frame)->status = WAVE_ST_ERROR;
+	for (i = 0; ui_auto_running(&u) && i < 100; i++) {
+		CHECK(ui_next_request(&u, &req));
+		ui_frame(&u, (const struct wave_hdr *)frame, (const int8_t *)frame + sizeof(struct wave_hdr));
+	}
+	CHECK(i < 100 && strstr(u.message, "stopped") != NULL && u.s.tdiv == was.tdiv);
+
+	/* the signal goes away before its period is known: V/div as found, the time base from before */
+	ui_key(&u, "AUTO SETUP");
+	while (u.as.phase == UI_AUTO_LEVELS)
+		CHECK(sim_turn(&u, &w, &req, frame, sizeof(frame)));
+	w.own[2] = w.own[1];
+	w.tc_stale = true;
+	for (i = 0; ui_auto_running(&u) && i < 10; i++)
+		CHECK(sim_turn(&u, &w, &req, frame, sizeof(frame)));
+	CHECK(!ui_auto_running(&u) && strstr(u.message, "no trigger") != NULL && u.s.tdiv == was.tdiv && u.s.trig_src == 2);
+
+	/* pulses too short for the samples of a record with two of them: shown, without a wrong frequency; and a slow signal */
+	w.own[2] = (struct wave_sim_own){ WAVE_SIM_PULSE, 500, 25e-9 * 500, 0, 5, 1e-3 };
+	u.s.trig_src = 2;
+	UI_SRC(u.s).level_div = 0.5f;
+	u.s.trig_mode = UI_TRIG_AUTO;
+	CHECK(auto_run(&u, &w) > 0 && strstr(u.message, "channel 3, single pulses") != NULL && fabs(ui_tdiv_s(&u) - 10e-9) < 1e-12);
+	CHECK(ui_vdiv_bnc(&u.s.ch[2]) == 1.0 && UI_SRC(u.s).slope == 0);
+	w.own[2] = (struct wave_sim_own){ WAVE_SIM_SINE, 1.5, 0, -2, 2, 1e-3 };
+	i = auto_run(&u, &w);
+	CHECK(i > 0 && strstr(u.message, "channel 3, slow signal") != NULL && ui_tdiv_s(&u) == 50e-3);
+
+	/* 50 ohm stays and has 1 V/div at most, a grounded input opens, a FET probe has its own ranges */
+	w.own[2] = (struct wave_sim_own){ WAVE_SIM_SINE, 2e4, 0, -3.9, 3.9, 1e-3 };
+	ui_coupling_set(&u, 2, WAVE_CPL_DC50);
+	CHECK(auto_run(&u, &w) > 0 && u.s.ch[2].coupling == WAVE_CPL_DC50 && u.s.ch[2].range == UI_RANGE_50);
+	w.own[2].lo = -0.2;
+	w.own[2].hi = 0.2;
+	ui_coupling_set(&u, 2, WAVE_CPL_GND);
+	CHECK(auto_run(&u, &w) > 0 && u.s.ch[2].coupling == WAVE_CPL_DC1M && auto_wrong(&u, &w, 2, true) == NULL);
+	ui_fet_set(&u, 2, &(struct ui_fet){ true, true, 10, 0.5f, 2.0f });
+	w.own[2].lo += 1.7;				/* at the BNC: within the probe's 2 V of offset */
+	w.own[2].hi += 1.7;
+	CHECK(auto_run(&u, &w) > 0 && u.s.ch[2].range == 5 && fabsf(u.s.ch[2].offset_div + 17) < 0.03f && u.s.ch[2].probe == 10);
+}
+
 static void test_ui_coupling(void)
 {
 	static struct ui u;
 	static struct wave_sim w;
 	static uint8_t frame[WAVE_FRAME_MAX];
-	struct ui_host host = { &w, wave_sim_vert, wave_sim_timebase, wave_sim_trigger, NULL, NULL };
+	struct ui_host host = { &w, wave_sim_vert, wave_sim_timebase, wave_sim_trigger, NULL, NULL, NULL, NULL };
 	struct wave_hdr *h = (struct wave_hdr *)frame;
 	const int8_t *d;
 	struct wave_req req;
@@ -4397,9 +5411,10 @@ static void test_ui_coupling(void)
 		u.s.trig_src = 2;
 		c->offset_div = -5;
 		CHECK(fabs(ui_level_volts(&u, 0.5f) - 5.5) < 1e-6);
-		u.s.trig_cpl = UI_TCPL_AC;
-		CHECK(fabs(ui_level_volts(&u, 0.5f) - 0.5) < 1e-6);
-		u.s.trig_cpl = UI_TCPL_DC;
+		CHECK(ui_level_pos(&u, 0.5f) == 0.5f);
+		u.s.trig_in[2].cpl = UI_TCPL_AC;
+		CHECK(fabs(ui_level_volts(&u, 0.5f) - 0.5) < 1e-6 && ui_level_pos(&u, 0.5f) == -4.5f);
+		u.s.trig_in[2].cpl = UI_TCPL_DC;
 		u.s.trig_src = i;
 		c->offset_div = -20;
 		ui_coupling_set(&u, 2, WAVE_CPL_AC1M);
@@ -4479,7 +5494,7 @@ static void test_ui_var(void)
 {
 	static struct ui u;
 	static struct wave_sim w;
-	struct ui_host host = { &w, wave_sim_vert, wave_sim_timebase, wave_sim_trigger, NULL, NULL };
+	struct ui_host host = { &w, wave_sim_vert, wave_sim_timebase, wave_sim_trigger, NULL, NULL, NULL, NULL };
 	struct ui_channel *c;
 	float v;
 	int i;
@@ -4531,7 +5546,7 @@ static void test_ui(void)
 	static struct wave_sim w;
 	static uint8_t frame[sizeof(struct wave_hdr) + 4 * WAVE_POINTS_MAX];
 	static ui_color px[1024 * 768];
-	struct ui_host host = { &w, wave_sim_vert, wave_sim_timebase, wave_sim_trigger, NULL, NULL };
+	struct ui_host host = { &w, wave_sim_vert, wave_sim_timebase, wave_sim_trigger, NULL, NULL, NULL, NULL };
 	const struct wave_hdr *h = (const struct wave_hdr *)frame;
 	struct ui_canvas c;
 	struct wave_req req;
@@ -4624,7 +5639,7 @@ static void test_ui_record(void)
 	static struct ui u;
 	static struct wave_sim w;
 	static uint8_t frame[sizeof(struct wave_hdr) + 4 * WAVE_POINTS_MAX];
-	struct ui_host host = { &w, wave_sim_vert, wave_sim_timebase, wave_sim_trigger, NULL, NULL };
+	struct ui_host host = { &w, wave_sim_vert, wave_sim_timebase, wave_sim_trigger, NULL, NULL, NULL, NULL };
 	const struct wave_hdr *h = (const struct wave_hdr *)frame;
 	struct lc584_regs r = { 0 };
 	struct wave_req req;
@@ -4788,11 +5803,11 @@ static void all_pers(void)
 
 static void (*const tests[])(void) = {
 	test_bus_basics, test_block_and_trace, test_serial, test_identify, test_identify_lc584,
-	test_clkgen, test_ds3231, test_lc584_bustest, test_lc584_buffer, test_lc584_init, test_lc584_calbnc, test_lc584_cal, test_lc584_acq, test_lc584_trig,
-	test_lc584_coupling, test_probus, test_lc584_zero, test_lc584_var, test_lc584_rate, test_lc584_use, test_lc584_cross, test_lc584_seq, test_ui_seq, test_ui_peak, test_ui_burst, test_ui_hist, test_ui_cross, test_lc584_ris, test_ui_ris, test_lc584_smart, test_ui_smart, test_lc584_rec_read, test_lc584_edge, test_lc584_vert, test_init,
+	test_clkgen, test_ds3231, test_lc584_bustest, test_lc584_buffer, test_lc584_init, test_lc584_calbnc, test_lc584_cal, test_lc584_acq, test_lc584_trig, test_lc584_ext,
+	test_lc584_coupling, test_probus, test_lc584_zero, test_lc584_zero_plan, test_lc584_var, test_lc584_rate, test_lc584_use, test_lc584_cross, test_lc584_seq, test_ui_seq, test_ui_peak, test_ui_burst, test_ui_hist, test_ui_cross, test_lc584_ris, test_ui_ris, test_lc584_smart, test_ui_smart, test_lc584_rec_read, test_lc584_edge, test_lc584_vert, test_init,
 	test_mtb_read, test_overload, test_fe, test_acq, test_acq_read, test_trig, test_tcal, test_vcal,
 	test_cal937, test_panel, test_panel_ready, test_panel_init_after_reset, test_panel_map, test_ui,
-	test_ui_var, test_ui_coupling, test_ui_record, test_ui_roll,
+	test_ui_var, test_ui_trig_cpl, test_ui_window, test_ui_sources, test_ui_hold, test_ui_auto, test_ui_auto_rest, test_ui_coupling, test_ui_record, test_ui_roll,
 	all_math, all_meas, all_demod, all_pers,
 };
 

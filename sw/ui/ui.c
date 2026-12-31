@@ -32,6 +32,7 @@ const uint32_t ui_records[UI_RECORDS] = {
 #define SAMPLE_MIN_NS	4.0	/* 937x: one channel per ADC (docs/19 §2.24); the default of sample_min_ns */
 #define REC_MARGIN	64	/* both sides: the trigger lands on a 16-sample block, 9 samples + 20 ns late */
 #define LEVEL_STEP	0.04f	/* one ADC count at 25 per division */
+#define EXT_STEP	0.02f	/* 5 mV, 25 mV: the external input's */
 #define LEVEL_MAX	4.8f
 #define OFFSET_MAX	10.0f
 #define MESSAGE_TICKS	60	/* renders */
@@ -100,22 +101,139 @@ void ui_trig_type_set(struct ui *u, int type)
 	push_trigger(u);
 }
 
+const char *const ui_src_names[UI_SOURCES] = { "1", "2", "3", "4", "Ext", "Ext5", "Line" };
+
+int ui_trig_srcs(const struct ui *u)
+{
+	return !u->ext_ok ? UI_CHANNELS : u->smart_ok && u->s.trig_type != UI_TRIG_EDGE ? UI_SRC_LINE : UI_SOURCES;
+}
+
+void ui_trig_src_next(struct ui *u)
+{
+	u->s.trig_src = (u->s.trig_src + 1) % ui_trig_srcs(u);
+	push_trigger(u);
+}
+
+bool ui_src_shown(const struct ui *u)
+{
+	return u->s.trig_src < UI_CHANNELS;
+}
+
+double ui_src_vdiv(const struct ui *u)
+{
+	return ui_src_shown(u) ? ui_vdiv(&u->s.ch[u->s.trig_src]) : u->s.trig_src == UI_SRC_EXT ? UI_EXT_VDIV :
+	    u->s.trig_src == UI_SRC_EXT5 ? UI_EXT5_VDIV : 0;
+}
+
+static float level_step(const struct ui *u)
+{
+	return ui_src_shown(u) ? LEVEL_STEP : EXT_STEP;
+}
+
+static void push_ext50(struct ui *u)
+{
+	if (u->host.ext50 != NULL && u->ext_ok)
+		u->host.ext50(u->host.ctx, u->s.ext50);
+}
+
+void ui_ext50_set(struct ui *u, bool on)
+{
+	u->s.ext50 = on;
+	push_ext50(u);
+}
+
+int ui_trig_cpl(const struct ui *u)
+{
+	return UI_SRC(u->s).cpl;
+}
+
+int ui_trig_cpls(const struct ui *u)
+{
+	return u->s.trig_src == UI_SRC_LINE ? 1 : u->smart_ok && u->s.trig_type != UI_TRIG_EDGE ? UI_TCPL_HF : UI_TCPL_HF + 1;
+}
+
+void ui_trig_cpl_next(struct ui *u)
+{
+	UI_SRC(u->s).cpl = (ui_trig_cpl(u) + 1) % ui_trig_cpls(u);
+	push_trigger(u);
+}
+
+int ui_slopes(const struct ui *u)
+{
+	const bool edge = !u->smart_ok || u->s.trig_type == UI_TRIG_EDGE;
+
+	return ui_trig_cpl(u) == UI_TCPL_HF && edge ? 1 : u->window_ok && edge && u->s.trig_src != UI_SRC_LINE ? 3 : 2;
+}
+
+void ui_slope_next(struct ui *u)
+{
+	UI_SRC(u->s).slope = (UI_SRC(u->s).slope + 1) % ui_slopes(u);
+	push_trigger(u);
+}
+
+bool ui_window(const struct ui *u)
+{
+	return ui_slopes(u) == 3 && UI_SRC(u->s).slope == UI_SLOPE_WINDOW;
+}
+
+void ui_window_turn(struct ui *u, int delta)
+{
+	UI_SRC(u->s).window_div = clampf(UI_SRC(u->s).window_div + level_step(u) * (float)delta, UI_WINDOW_MIN,
+	    LEVEL_MAX - fabsf(UI_SRC(u->s).level_div));
+	push_trigger(u);
+}
+
+/* the comparator has the source's DC, and so its offset on the screen */
+static bool level_dc(const struct ui *u)
+{
+	return ui_trig_cpl(u) == UI_TCPL_DC || ui_trig_cpl(u) == UI_TCPL_HFREJ;
+}
+
+/* a value turned in its third digit, in steps of least at least; coarser when turned fast */
+static double turned(double v, int delta, double least)
+{
+	double dec = fmax(pow(10, floor(log10(v) + 1e-9) - 2), least);
+	double n = floor(v / dec + 0.5) + (delta >= -1 && delta <= 1 ? delta : 10 * delta);
+
+	if (n < 100 && dec > 1.01 * least) {		/* below the decade its steps are smaller */
+		dec /= 10;
+		n = delta >= -1 ? 999 : 990;
+	}
+	return n * dec;
+}
+
+int ui_hold(const struct ui *u)
+{
+	return u->hold_ok && (!u->smart_ok || u->s.trig_type == UI_TRIG_EDGE) ? u->s.hold : UI_HOLD_OFF;
+}
+
+void ui_hold_next(struct ui *u)
+{
+	u->s.hold = (u->s.hold + 1) % 3;
+	push_trigger(u);
+}
+
+void ui_hold_turn(struct ui *u, int delta)
+{
+	if (delta == 0 || ui_hold(u) == UI_HOLD_OFF)
+		return;
+	if (u->s.hold == UI_HOLD_TIME)
+		u->s.hold_s = fmin(fmax(turned(u->s.hold_s, delta, 1e-11), UI_LIMIT_MIN_S), UI_LIMIT_MAX_S);
+	else
+		u->s.hold_n = (int)fmin(fmax(floor(turned(u->s.hold_n, delta, 1) + 0.5), 1), UI_HOLD_EVENTS_MAX);
+	push_trigger(u);
+}
+
 void ui_limit_turn(struct ui *u, bool gt, int delta)
 {
 	struct ui_limits *q = ui_limits(u);
-	double *v, dec, n, min;
+	double *v, min;
 
 	if (q == NULL || delta == 0)
 		return;
 	v = gt ? &q->gt_s : &q->lt_s;
-	dec = fmax(pow(10, floor(log10(*v) + 1e-9) - 2), 1e-11);	/* the third digit, 10 ps at least */
-	n = floor(*v / dec + 0.5) + (delta >= -1 && delta <= 1 ? delta : 10 * delta);
-	if (n < 100 && dec > 1.01e-11) {		/* below the decade its steps are smaller */
-		dec /= 10;
-		n = delta >= -1 ? 999 : 990;
-	}
 	min = u->s.trig_type == UI_TRIG_INTERVAL || u->s.trig_type == UI_TRIG_DROPOUT ? UI_LIMIT_MIN_S : UI_WIDTH_MIN_S;
-	*v = fmin(fmax(n * dec, min), UI_LIMIT_MAX_S);
+	*v = fmin(fmax(turned(*v, delta, 1e-11), min), UI_LIMIT_MAX_S);	/* 10 ps at least */
 	if (gt ? q->gt_on : q->lt_on)
 		push_trigger(u);
 }
@@ -127,7 +245,7 @@ bool ui_two_levels(const struct ui *u)
 
 void ui_upper_turn(struct ui *u, int delta)
 {
-	u->s.trig_upper_div = clampf(u->s.trig_upper_div + LEVEL_STEP * (float)delta, u->s.trig_level_div + UI_RUNT_GAP, LEVEL_MAX);
+	UI_SRC(u->s).upper_div = clampf(UI_SRC(u->s).upper_div + level_step(u) * (float)delta, UI_SRC(u->s).level_div + UI_RUNT_GAP, LEVEL_MAX);
 	push_trigger(u);
 }
 
@@ -176,15 +294,31 @@ static void push_trigger(struct ui *u)
 {
 	const struct ui_limits *q = ui_limits(u);
 
+	if (u->s.trig_src >= ui_trig_srcs(u))
+		u->s.trig_src = u->active_ch;
+	if (ui_trig_cpl(u) == UI_TCPL_HF) {	/* the manual's: one slope, and AC with a SMART trigger */
+		if (q != NULL)
+			UI_SRC(u->s).cpl = UI_TCPL_AC;
+	}
+	if (UI_SRC(u->s).slope >= ui_slopes(u))
+		UI_SRC(u->s).slope = 0;
+	if (ui_window(u)) {			/* it stays as large as it is and stops at the end */
+		const float end = LEVEL_MAX - UI_SRC(u->s).window_div;
+
+		UI_SRC(u->s).level_div = clampf(UI_SRC(u->s).level_div, -end, end);
+	}
 	if (ui_two_levels(u)) {	/* the lower level pushes the upper one */
-		u->s.trig_level_div = fminf(u->s.trig_level_div, LEVEL_MAX - UI_RUNT_GAP);
-		u->s.trig_upper_div = fmaxf(u->s.trig_upper_div, u->s.trig_level_div + UI_RUNT_GAP);
+		UI_SRC(u->s).level_div = fminf(UI_SRC(u->s).level_div, LEVEL_MAX - UI_RUNT_GAP);
+		UI_SRC(u->s).upper_div = fmaxf(UI_SRC(u->s).upper_div, UI_SRC(u->s).level_div + UI_RUNT_GAP);
 	}
 	if (u->host.smart != NULL)
 		u->host.smart(u->host.ctx, q != NULL ? u->s.trig_type : UI_TRIG_EDGE, q != NULL && q->lt_on ? q->lt_s : 0,
 		    q != NULL && q->gt_on ? q->gt_s : 0);
+	if (u->host.holdoff != NULL && u->hold_ok)
+		u->host.holdoff(u->host.ctx, ui_hold(u) == UI_HOLD_TIME ? u->s.hold_s : 0,
+		    ui_hold(u) == UI_HOLD_EVENTS ? u->s.hold_n : 0);
 	if (u->host.trigger != NULL)
-		u->host.trigger(u->host.ctx, u->s.trig_src, u->s.trig_slope, u->s.trig_cpl, u->s.trig_level_div);
+		u->host.trigger(u->host.ctx, u->s.trig_src, UI_SRC(u->s).slope, ui_trig_cpl(u), UI_SRC(u->s).level_div);
 }
 
 void ui_init(struct ui *u, const struct ui_host *host)
@@ -200,6 +334,11 @@ void ui_init(struct ui *u, const struct ui_host *host)
 		u->s.ch[i].coupling = WAVE_CPL_DC1M;
 		u->s.ch[i].bwl = WAVE_BWL_FULL;
 	}
+	for (i = 0; i < UI_SOURCES; i++) {
+		u->s.trig_in[i].level_div = i < UI_CHANNELS ? 0.5f : 0;
+		u->s.trig_in[i].upper_div = 1.5f;
+		u->s.trig_in[i].window_div = 1;
+	}
 	u->tdiv_min = TDIV_20NS;
 	for (i = 0; i < 2; i++)
 		u->s.lim[i] = (struct ui_limits){ .lt_on = true, .lt_s = 1e-6, .gt_s = 1e-6 };
@@ -208,8 +347,8 @@ void ui_init(struct ui *u, const struct ui_host *host)
 	u->s.trig_src = 1;			/* ch2: the CAL output on the bench */
 	u->s.lim[UI_TRIG_RUNT - UI_TRIG_WIDTH] = (struct ui_limits){ .lt_s = 1e-6, .gt_s = 1e-6 };
 	u->s.lim[UI_TRIG_SLEW - UI_TRIG_WIDTH] = (struct ui_limits){ .lt_s = 100e-9, .gt_s = 100e-9 };
-	u->s.trig_level_div = 0.5f;
-	u->s.trig_upper_div = 1.5f;
+	u->s.hold_s = 1e-6;
+	u->s.hold_n = 1;
 	u->s.trig_pct = 50;
 	u->s.rec = 4;				/* 10 k */
 	u->s.trig_mode = UI_TRIG_AUTO;
@@ -239,10 +378,14 @@ double ui_vdiv(const struct ui_channel *c)
 
 double ui_level_volts(const struct ui *u, float level_div)
 {
-	const struct ui_channel *c = &u->s.ch[u->s.trig_src];
-	const bool dc = u->s.trig_cpl != UI_TCPL_AC && u->s.trig_cpl != UI_TCPL_LFREJ;
+	const float zero = ui_src_shown(u) && level_dc(u) ? u->s.ch[u->s.trig_src].offset_div : 0;
 
-	return (double)(level_div - (dc ? c->offset_div : 0)) * ui_vdiv(c);
+	return (double)(level_div - zero) * ui_src_vdiv(u);
+}
+
+float ui_level_pos(const struct ui *u, float level_div)
+{
+	return level_div + (level_dc(u) || !ui_src_shown(u) ? 0 : u->s.ch[u->s.trig_src].offset_div);
 }
 
 float ui_offset_max(const struct ui *u, int ch)
@@ -269,14 +412,20 @@ static void vdiv_changed(struct ui *u, int ch, double was)
 	offset_limit(u, ch);
 }
 
-static int range_max(const struct ui *u, const struct ui_channel *c)
+int ui_range_max(const struct ui *u, int ch)
 {
-	const struct ui_fet *f = &u->fet[c - u->s.ch];
+	const struct ui_channel *c = &u->s.ch[ch];
+	const struct ui_fet *f = &u->fet[ch];
 	int last = (f->on || c->coupling == WAVE_CPL_DC50) && u->range_max > UI_RANGE_50 ? UI_RANGE_50 : u->range_max;
 
 	while (f->on && f->vdiv_max > 0 && last > 0 && ui_ranges[last] > f->vdiv_max * 1.001f)
 		last--;
 	return last;
+}
+
+static int range_max(const struct ui *u, const struct ui_channel *c)
+{
+	return ui_range_max(u, (int)(c - u->s.ch));
 }
 
 static void vert_changed(struct ui *u, int ch)
@@ -400,6 +549,10 @@ unsigned ui_front_end(struct ui *u, const struct wave_hdr *h, bool current)
 		}
 	}
 	u->overload |= (uint8_t)grounded;
+	if (current && (h->ch[0].flags & WAVE_CH_EXT_OVERLOAD) && h->ch[0].counts_per_div > 0 && u->s.ext50) {
+		u->s.ext50 = false;
+		grounded |= 1u << UI_SRC_EXT;
+	}
 	return grounded;
 }
 
@@ -444,6 +597,7 @@ void ui_apply_all(struct ui *u)
 	for (i = 0; i < UI_CHANNELS; i++)
 		push_vert(u, i);
 	push_timebase(u);
+	push_ext50(u);
 	push_trigger(u);
 }
 
@@ -810,6 +964,8 @@ bool ui_next_request(struct ui *u, struct wave_req *req)
 	double rec_ms;
 	bool stop = false, show = false;
 
+	if (ui_auto_running(u))
+		return ui_auto_request(u, req);
 	if (seq_on(u) && u->seq_running && u->s.trig_mode == UI_TRIG_STOP)
 		stop = true;			/* STOP: the segments so far */
 	else if (seq_on(u) && u->seq_have && u->seq_want)
@@ -897,6 +1053,10 @@ void ui_frame(struct ui *u, const struct wave_hdr *hdr, const int8_t *data)
 	int i, k = 0;
 
 	u->frames++;
+	if (ui_auto_running(u) || u->as.asked) {
+		ui_auto_frame(u, hdr, data);
+		return;
+	}
 	if (u->s.trig_mode == UI_TRIG_STOP || !(hdr->status & WAVE_ST_SEQ))
 		u->seq_running = false;		/* asked once */
 	if (hdr->status & WAVE_ST_SEQ) {
@@ -1037,16 +1197,16 @@ static void menu_key(struct ui *u, int k)
 		break;
 	case UI_MENU_TRIGGER:
 		if (k == 1)
-			u->s.trig_src = (u->s.trig_src + 1) % UI_CHANNELS;
+			ui_trig_src_next(u);
 		else if (k == 2)
-			u->s.trig_slope ^= 1;
+			ui_slope_next(u);
 		else if (k == 3)
-			u->s.trig_cpl = (u->s.trig_cpl + 1) % 5;
+			ui_trig_cpl_next(u);
 		else if (k == 4)
 			set_mode(u, (u->s.trig_mode + 1) % 4);
 		else if (k == 5)
-			u->s.trig_level_div = 0;
-		if ((k >= 1 && k <= 3) || k == 5)
+			UI_SRC(u->s).level_div = 0;
+		if (k == 5)
 			push_trigger(u);
 		break;
 	case UI_MENU_TIMEBASE:
@@ -1073,6 +1233,11 @@ void ui_key(struct ui *u, const char *name)
 	float mean = 0;
 
 	u->message[0] = '\0';
+	if (strcmp(name, "AUTO SETUP") == 0) {
+		ui_auto_start(u);
+		return;
+	}
+	ui_auto_stop(u);
 	if ((ch = channel_of(name, "CHANNEL ")) >= 0) {
 		u->active_ch = ch;
 		u->s.ch[ch].on = true;
@@ -1148,9 +1313,11 @@ void ui_key(struct ui *u, const char *name)
 void ui_knob(struct ui *u, const char *name, int delta)
 {
 	struct ui_channel *c = &u->s.ch[u->active_ch];
-	const double was = ui_vdiv_bnc(c);
+	double was;
 	int v;
 
+	ui_auto_stop(u);
+	was = ui_vdiv_bnc(c);
 	if (strcmp(name, "VOLTS/DIV") == 0 && c->var_vdiv > 0) {
 		/* VAR: about 2 % a click, 2 mV to the least sensitive range; the range follows (the setting at or below) */
 		const float lo = ui_ranges[0], hi = ui_ranges[range_max(u, c)];
@@ -1187,8 +1354,10 @@ void ui_knob(struct ui *u, const char *name, int delta)
 		}
 	} else if (strcmp(name, "DELAY") == 0) {
 		delay_knob(u, delta);
+	} else if (strcmp(name, "LEVEL") == 0 && u->s.trig_src == UI_SRC_LINE) {
+		ui_notice(u, "LEVEL: the line has none");
 	} else if (strcmp(name, "LEVEL") == 0) {
-		u->s.trig_level_div = clampf(u->s.trig_level_div + LEVEL_STEP * (float)delta, -LEVEL_MAX, LEVEL_MAX);
+		UI_SRC(u->s).level_div = clampf(UI_SRC(u->s).level_div + level_step(u) * (float)delta, -LEVEL_MAX, LEVEL_MAX);
 		push_trigger(u);
 	} else {
 		ui_notice(u, "%s: not implemented yet", name);
@@ -1197,7 +1366,7 @@ void ui_knob(struct ui *u, const char *name, int delta)
 
 /* --- drawing --- */
 
-static void fmt_eng(char *b, size_t n, double v, const char *unit)
+void ui_fmt_eng(char *b, size_t n, double v, const char *unit)
 {
 	static const char *const pre[] = { "p", "n", "u", "m", "", "k", "M", "G" };
 	int e = 4;
@@ -1325,8 +1494,8 @@ static void draw_markers(struct ui *u, struct ui_canvas *c, const struct layout 
 		s[0] = (char)('1' + ch);
 		ui_text(c, &ui_font_6x12, l->gx - 15, y - 6, s, ch_col[ch]);
 	}
-	y = (int)lround(cy - u->s.trig_level_div * l->div);
-	if (y >= l->gy && y <= l->gy + l->gh) {
+	y = (int)lround(cy - ui_level_pos(u, UI_SRC(u->s).level_div) * l->div);
+	if (ui_src_shown(u) && y >= l->gy && y <= l->gy + l->gh) {
 		tri(c, l->gx + l->gw + 2, y, -1, ch_col[u->s.trig_src]);
 		ui_text(c, &ui_font_6x12, l->gx + l->gw + 9, y - 6, "T", ch_col[u->s.trig_src]);
 	}
@@ -1354,18 +1523,21 @@ static void draw_menu(struct ui *u, struct ui_canvas *c, const struct layout *l)
 		break;
 	case UI_MENU_TRIGGER:
 		title = "TRIGGER";
-		snprintf(num[0], sizeof(num[0]), "CH%d", u->s.trig_src + 1);
-		snprintf(num[1], sizeof(num[1]), "%+.2f div", u->s.trig_level_div);
+		snprintf(num[0], sizeof(num[0]), "%s%s", ui_src_shown(u) ? "CH" : "", ui_src_names[u->s.trig_src]);
+		if (ui_src_shown(u))
+			snprintf(num[1], sizeof(num[1]), "%+.2f div", UI_SRC(u->s).level_div);
+		else
+			ui_fmt_eng(num[1], sizeof(num[1]), ui_level_volts(u, UI_SRC(u->s).level_div), "V");
 		label[0] = "SOURCE", val[0] = num[0];
-		label[1] = "SLOPE", val[1] = u->s.trig_slope ? "falling" : "rising";
-		label[2] = "COUPLING", val[2] = tcpl_names[u->s.trig_cpl];
+		label[1] = "SLOPE", val[1] = ui_window(u) ? "window" : UI_SRC(u->s).slope ? "falling" : "rising";
+		label[2] = "COUPLING", val[2] = tcpl_names[ui_trig_cpl(u)];
 		label[3] = "MODE", val[3] = mode_names[u->s.trig_mode];
 		label[4] = "LEVEL", val[4] = num[1];
 		break;
 	case UI_MENU_TIMEBASE:
 		title = "TIMEBASE";
 		ui_timebase(u, &s, &n);
-		fmt_eng(num[0], sizeof(num[0]), s * 1e-9, "s");
+		ui_fmt_eng(num[0], sizeof(num[0]), s * 1e-9, "s");
 		snprintf(num[1], sizeof(num[1]), "%lu pts", (unsigned long)n);
 		snprintf(num[2], sizeof(num[2]), "%d %%", u->s.trig_pct);
 		label[0] = "SAMPLE", val[0] = num[0];
@@ -1426,8 +1598,8 @@ static void draw_status(struct ui *u, struct ui_canvas *c, const struct layout *
 	}
 	ui_text(c, &ui_font_8x16, 8, 3, st, col);
 	ui_timebase(u, &s, &n);
-	fmt_eng(t, sizeof(t), tdiv_tab[u->s.tdiv + TDIV_FIRST], "s/div");
-	fmt_eng(r, sizeof(r), u->have_frame && u->hdr.sample_ns > 0 ? 1e9 / u->hdr.sample_ns : 1e9 / s, "S/s");
+	ui_fmt_eng(t, sizeof(t), tdiv_tab[u->s.tdiv + TDIV_FIRST], "s/div");
+	ui_fmt_eng(r, sizeof(r), u->have_frame && u->hdr.sample_ns > 0 ? 1e9 / u->hdr.sample_ns : 1e9 / s, "S/s");
 	snprintf(b, sizeof(b), "%s   %s   %lu pts", t, r, (unsigned long)n);
 	ui_text(c, &ui_font_8x16, 110, 3, b, COL_TEXT);
 	if (u->fps > 0) {
@@ -1438,16 +1610,16 @@ static void draw_status(struct ui *u, struct ui_canvas *c, const struct layout *
 	for (ch = 0; ch < UI_CHANNELS; ch++) {
 		const struct ui_channel *k = &u->s.ch[ch];
 
-		fmt_eng(t, sizeof(t), ui_vdiv(k), "V/div");
+		ui_fmt_eng(t, sizeof(t), ui_vdiv(k), "V/div");
 		snprintf(b, sizeof(b), "%d%s %s %s%s %+.2f div", ch + 1, ch == u->active_ch ? "*" : " ", t,
 		    cpl_names[k->coupling], k->bwl ? (k->bwl == 1 ? " BW200" : " BW25") : "", k->offset_div);
 		y = l->bottom + 4 + (ch / 2) * ui_font_8x16.h;
 		ui_text(c, &ui_font_8x16, 8 + (ch % 2) * (l->mx / 2), y, b, k->on ? ch_col[ch] : COL_DIM);
 	}
-	snprintf(b, sizeof(b), "Trigger CH%d %s %s %+.2f div  %s  pos %d %%", u->s.trig_src + 1,
-	    u->s.trig_slope ? "neg" : "pos", tcpl_names[u->s.trig_cpl], u->s.trig_level_div,
+	snprintf(b, sizeof(b), "Trigger %s%s %s %s %+.2f div  %s  pos %d %%", ui_src_shown(u) ? "CH" : "", ui_src_names[u->s.trig_src],
+	    ui_window(u) ? "win" : UI_SRC(u->s).slope ? "neg" : "pos", tcpl_names[ui_trig_cpl(u)], UI_SRC(u->s).level_div,
 	    mode_names[u->s.trig_mode], u->s.trig_pct);
-	ui_text(c, &ui_font_8x16, 8, l->bottom + 4 + 2 * ui_font_8x16.h, b, ch_col[u->s.trig_src]);
+	ui_text(c, &ui_font_8x16, 8, l->bottom + 4 + 2 * ui_font_8x16.h, b, ui_src_shown(u) ? ch_col[u->s.trig_src] : COL_TEXT);
 	if (u->message_ticks > 0) {
 		u->message_ticks--;
 		ui_text(c, &ui_font_8x16, l->mx + 6, l->bottom + 4 + 2 * ui_font_8x16.h, u->message, COL_WARN);

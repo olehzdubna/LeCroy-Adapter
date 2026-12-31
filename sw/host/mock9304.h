@@ -90,10 +90,11 @@ struct mock9304 {
 	/*
 	 * With lc_curve (counts per volt behind the attenuator, by gain code and step 1, 2, 5) the digitizers show the front ends' levels: an
 	 * offset code is lc_kappa of a volt there, and the other way round off the 1 Mohm path; lc_zero is the code of 0 V by front end
-	 * on the 1 Mohm path and on the other one, lc_volts what is on the BNC, which a clamp keeps out.
+	 * on the 1 Mohm path and on the other one, lc_volts what is on the BNC, which a clamp keeps out. lc_wander: each record's level is
+	 * off by a random number of codes, this in the rms.
 	 */
 	double (*lc_curve)(double code, int step);
-	double lc_kappa, lc_zero[4][2], lc_volts[4];
+	double lc_kappa, lc_zero[4][2], lc_volts[4], lc_wander;
 	uint8_t calosc;			/* 0x2346_0000 */
 	bool nco_serial;
 	unsigned nco_clocks;		/* since the last strobe */

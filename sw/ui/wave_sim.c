@@ -5,7 +5,6 @@
 #include "wave_sim.h"
 #include "wmeas.h"
 
-#define CPD		UI_COUNTS_PER_DIV
 #define PI		3.14159265358979323846
 
 static double urand(struct wave_sim *w)
@@ -100,11 +99,21 @@ static double mod_sig(const struct wave_sim *w, double t)
 	return w->mod_v * (bi * cos(x) - bq * sin(x));
 }
 
+static double own_sig(struct wave_sim *w, const struct wave_sim_own *o, double t, bool noise)
+{
+	const double at = t * o->hz + 0.7, p = at - floor(at);	/* no edge at 0, where cross() begins */
+	const double v = o->kind == WAVE_SIM_SINE ? (o->lo + o->hi) / 2 + (o->hi - o->lo) / 2 * sin(2 * PI * p) : p < o->duty ? o->hi : o->lo;
+
+	return v + (noise && o->noise > 0 ? o->noise * grand(w) : 0);
+}
+
 /* the signals, volts at time t (seconds) */
 static double sig(struct wave_sim *w, int ch, double t, bool noise)
 {
 	double p, v = 0;
 
+	if (w->own[ch].kind != WAVE_SIM_BUILTIN)
+		return own_sig(w, &w->own[ch], t, noise);
 	switch (ch) {
 	case 0:
 		v = 0.4 * sin(2 * PI * 1e6 * t) + (noise ? 0.004 * grand(w) : 0);
@@ -133,13 +142,29 @@ static double sig(struct wave_sim *w, int ch, double t, bool noise)
 	return v;
 }
 
-static double period_s(int ch)
+/* the signal of a trigger source that is no channel */
+static const struct wave_sim_own *src_own(const struct wave_sim *w)
 {
+	static const struct wave_sim_own mains = { WAVE_SIM_SINE, 59.98, 0, -1, 1, 0 };
+
+	return w->trig_src == UI_SRC_LINE ? &mains : &w->ext;
+}
+
+static double period_s(const struct wave_sim *w, int ch)
+{
+	if (ch >= UI_CHANNELS)
+		return src_own(w)->kind != WAVE_SIM_BUILTIN ? 1 / src_own(w)->hz : 1e-6;
+	if (w->own[ch].kind != WAVE_SIM_BUILTIN)
+		return 1 / w->own[ch].hz;
 	return ch == 3 ? 1e-5 : 1e-6;
 }
 
-static double mean_v(int ch)
+static double mean_v(const struct wave_sim *w, int ch)
 {
+	const struct wave_sim_own *o = &w->own[ch];
+
+	if (o->kind != WAVE_SIM_BUILTIN)
+		return o->lo + (o->hi - o->lo) * (o->kind == WAVE_SIM_SINE ? 0.5 : o->duty);
 	return ch == 1 ? 0.25 : 0;
 }
 
@@ -149,10 +174,27 @@ static double to_div(const struct wave_sim *w, int ch, double v)
 	const struct ui_channel *c = &w->ch[ch];
 
 	if (c->coupling == WAVE_CPL_AC1M)
-		v -= mean_v(ch);
+		v -= mean_v(w, ch);
 	else if (c->coupling == WAVE_CPL_GND)
 		v = 0;
 	return v / ui_vdiv_bnc(c) + c->offset_div;
+}
+
+/* the trigger source at time t, divisions of its level */
+static double src_div(struct wave_sim *w, double t)
+{
+	const int s = w->trig_src;
+
+	return s < UI_CHANNELS ? to_div(w, s, sig(w, s, t, false)) : own_sig(w, src_own(w), t, false) /
+	    (s == UI_SRC_EXT ? UI_EXT_VDIV : s == UI_SRC_EXT5 ? UI_EXT5_VDIV : 1);
+}
+
+static double src_mean(struct wave_sim *w)
+{
+	const struct wave_sim_own *o = src_own(w);
+
+	return w->trig_src < UI_CHANNELS ? to_div(w, w->trig_src, mean_v(w, w->trig_src)) :
+	    (o->lo + (o->hi - o->lo) * (o->kind == WAVE_SIM_SINE ? 0.5 : o->duty)) / (w->trig_src == UI_SRC_EXT ? UI_EXT_VDIV : UI_EXT5_VDIV);
 }
 
 void wave_sim_init(struct wave_sim *w)
@@ -164,6 +206,7 @@ void wave_sim_init(struct wave_sim *w)
 		w->ch[i].on = true;
 		w->ch[i].range = 7;
 	}
+	w->cpd = UI_COUNTS_PER_DIV;
 	w->sample_ns = 4;
 	w->rec = 1024;
 	w->trig_src = 1;
@@ -195,7 +238,7 @@ void wave_sim_trigger(void *sim, int src, int slope, int cpl, float level_div)
 {
 	struct wave_sim *w = sim;
 
-	(void)cpl;
+	w->trig_cpl = cpl;
 	w->trig_src = src;
 	w->trig_slope = slope;
 	w->trig_level_div = level_div;
@@ -220,18 +263,47 @@ void wave_sim_upper(void *sim, float upper_div)
 	w->tc_stale = true;
 }
 
+void wave_sim_window(void *sim, float window_div)
+{
+	struct wave_sim *w = sim;
+
+	w->trig_window_div = window_div;
+	w->tc_stale = true;
+}
+
+void wave_sim_holdoff(void *sim, double s, int events)
+{
+	struct wave_sim *w = sim;
+
+	w->hold_s = s;
+	w->hold_n = events;
+}
+
 /* a time in [0, period) where the source crosses the level, falling or rising; false if it never does */
 static bool cross(struct wave_sim *w, float level, bool falling, double *tc)
 {
-	int ch = w->trig_src, i, n = 4000;
-	double per = period_s(ch), a, b, ta;
+	const bool own = w->trig_src >= UI_CHANNELS || w->own[w->trig_src].kind != WAVE_SIM_BUILTIN;
+	int i, k, n = own ? 20000 : 4000;
+	double per = period_s(w, w->trig_src), a, b, ta, lo, m;
 
-	a = to_div(w, ch, sig(w, ch, 0, false));
-	for (i = 1; i <= n; i++) {
+	if (w->trig_cpl != UI_TCPL_DC && w->trig_cpl != UI_TCPL_HFREJ)
+		level += (float)src_mean(w);
+	a = src_div(w, 0);
+	for (i = 1; i <= n + 1; i++) {		/* and a step more, for one at 0 */
 		ta = per * i / n;
-		b = to_div(w, ch, sig(w, ch, ta, false));
+		b = src_div(w, ta);
 		if (falling ? (a > level && b <= level) : (a < level && b >= level)) {
 			*tc = ta - per / n * (b - level) / (b - a);
+			/* a pulse's edge has no width: where it is, to a fraction of any sample */
+			for (k = 0, lo = ta - per / n; own && k < 40; k++) {
+				m = (lo + ta) / 2;
+				if (falling == (src_div(w, m) <= level))
+					ta = m;
+				else
+					lo = m;
+				*tc = ta;
+			}
+			*tc -= *tc >= per ? per : 0;
 			return true;
 		}
 		a = b;
@@ -240,32 +312,44 @@ static bool cross(struct wave_sim *w, float level, bool falling, double *tc)
 }
 
 /* the trigger in the source's period: an edge, the end of a pulse, period or runt that passes the limits, a dropout, or
- * the end of an edge between two levels */
-static bool find_crossing(struct wave_sim *w, double *tc)
+ * the end of an edge between two levels, or both ways out of a window */
+static bool find_crossing(struct wave_sim *w, double tc[2])
 {
-	const bool runt = w->smart == UI_TRIG_RUNT, width = w->smart == UI_TRIG_WIDTH || runt;
+	const int smart = w->trig_src == UI_SRC_LINE ? UI_TRIG_EDGE : w->smart;
+	const bool runt = smart == UI_TRIG_RUNT, width = smart == UI_TRIG_WIDTH || runt;
 	const bool falling = (w->trig_slope != 0) != width;
-	const double per = period_s(w->trig_src), lt = w->smart_lt, gt = w->smart_gt;
+	const double per = period_s(w, w->trig_src), lt = w->smart_lt, gt = w->smart_gt;
 	/* a negative runt or slew goes down through the upper level first */
-	const bool upper = (runt || w->smart == UI_TRIG_SLEW) && w->trig_slope != 0;
+	const bool upper = (runt || smart == UI_TRIG_SLEW) && w->trig_slope != 0;
 	const float level = upper ? w->trig_upper_div : w->trig_level_div, second = upper ? w->trig_level_div : w->trig_upper_div;
 	double t, start, other;
 
-	if (w->trig_src == 2 || !cross(w, level, falling, &t))
+	if ((w->trig_src == 2 && w->own[2].kind == WAVE_SIM_BUILTIN) ||
+	    ((w->trig_src == UI_SRC_EXT || w->trig_src == UI_SRC_EXT5) && w->ext.kind == WAVE_SIM_BUILTIN))
 		return false;
-	*tc = t;
-	if (w->smart == UI_TRIG_EDGE)
+	if (w->trig_slope == UI_SLOPE_WINDOW && smart == UI_TRIG_EDGE) {
+		const bool up = cross(w, level + w->trig_window_div, false, &tc[0]);
+		const bool down = cross(w, level - w->trig_window_div, true, &tc[1]);
+
+		if (up != down)
+			tc[up] = tc[down];
+		return up || down;
+	}
+	if (!cross(w, level, falling, &t))
+		return false;
+	tc[0] = tc[1] = t;
+	if (smart == UI_TRIG_EDGE)
 		return true;
-	if (w->smart == UI_TRIG_DROPOUT) {		/* gt after the edge, if the next one is not there yet */
-		*tc = t + gt - (t + gt >= per ? per : 0);
+	if (smart == UI_TRIG_DROPOUT) {		/* gt after the edge, if the next one is not there yet */
+		tc[0] = tc[1] = t + gt - (t + gt >= per ? per : 0);
 		return per > gt;
 	}
 	start = t - per;
-	if (w->smart == UI_TRIG_SLEW) {
+	if (smart == UI_TRIG_SLEW) {
 		start = t;
 		if (!cross(w, second, falling, &t))
 			return false;
-		*tc = t;
+		tc[0] = tc[1] = t;
 		start -= start > t ? per : 0;
 	}
 	if (width) {
@@ -289,7 +373,7 @@ static void sim_channels(const struct wave_sim *w, struct wave_hdr *h)
 	for (ch = 0; ch < UI_CHANNELS; ch++) {
 		h->ch[ch].volts_per_div = (float)ui_vdiv_bnc(&w->ch[ch]);
 		h->ch[ch].offset_div = w->ch[ch].offset_div;
-		h->ch[ch].counts_per_div = CPD;
+		h->ch[ch].counts_per_div = w->cpd;
 		h->ch[ch].coupling = (uint8_t)w->ch[ch].coupling;
 		h->ch[ch].bwl = (uint8_t)w->ch[ch].bwl;
 		h->ch[ch].range = (uint8_t)(10 + w->ch[ch].range);
@@ -299,7 +383,7 @@ static void sim_channels(const struct wave_sim *w, struct wave_hdr *h)
 
 static int8_t sim_count(struct wave_sim *w, int ch, double t)
 {
-	const double d = to_div(w, ch, sig(w, ch, t, true)) * CPD;
+	const double d = to_div(w, ch, sig(w, ch, t, true)) * w->cpd;
 
 	return (int8_t)(d > 127 ? 127 : d < -128 ? -128 : lround(d));
 }
@@ -358,6 +442,12 @@ void wave_sim_sequence(void *sim, int count, double auto_s)
 	w->seq_run = false;
 }
 
+/* where it triggers this time: a window at either of its two places */
+static double sim_tc(struct wave_sim *w)
+{
+	return w->tc[w->tc[0] != w->tc[1] && urand(w) < 0.5];
+}
+
 /* sequence as the adapter does it (wave_proto.h) */
 static size_t sim_seq(struct wave_sim *w, const struct wave_req *req, uint8_t *out, unsigned points)
 {
@@ -383,14 +473,23 @@ static size_t sim_seq(struct wave_sim *w, const struct wave_req *req, uint8_t *o
 			w->seq_done = 0;
 		}
 		if (w->tc_stale) {
-			w->tc_valid = find_crossing(w, &w->tc);
+			w->tc_valid = find_crossing(w, w->tc);
 			w->tc_stale = false;
 		}
 		for (n = w->seq_count / 5 + 1; w->seq_run && w->tc_valid && n > 0; n--) {
-			const double per_s = period_s(w->trig_src);
+			const double per_s = period_s(w, w->trig_src);
+			/* the trigger comes in every so many periods, whether anybody waits for it or not */
+			const double every = per_s * (w->hold_n > 0 ? w->hold_n + 1 : floor(w->hold_s / per_s) + 1);
+			double t, tc;
 
 			w->t_us += 1000 + urand(w) * 500;
-			w->seq_t[w->seq_done] = w->tc + floor(w->t_us * 1e-6 / per_s) * per_s;
+			tc = sim_tc(w);
+			t = floor(w->t_us * 1e-6 / every) * every;
+			if (w->seq_done > 0 && tc + t < w->seq_t[w->seq_done - 1] + every / 2) {
+				t += every;
+				w->t_us = t * 1e6;
+			}
+			w->seq_t[w->seq_done] = tc + t;
 			if (++w->seq_done == w->seq_count)
 				w->seq_run = false;
 		}
@@ -457,15 +556,15 @@ static size_t sim_seq(struct wave_sim *w, const struct wave_req *req, uint8_t *o
 	return sizeof(*h) + (size_t)m * h->points;
 }
 
-/* peak detect: the extremes of n samples from t on, by the g points among them and up to 32 at any places between */
+/* peak detect: the extremes of n samples from t on, by the g points among them and up to 32 at any places between, or all */
 static void sim_extremes(struct wave_sim *w, int ch, double t, unsigned n, const int8_t *pt, unsigned g, int8_t *out)
 {
-	const unsigned m = n < 32 ? n : 32;
+	const unsigned most = w->own[ch].kind != WAVE_SIM_BUILTIN ? 1000 : 32, m = n < most ? n : most;
 	int lo = 127, hi = -128, c;
 	unsigned i;
 
 	for (i = 0; i < g + m; i++) {
-		c = i < g ? pt[i] : sim_count(w, ch, t + (n <= 32 ? i - g : floor(urand(w) * n)) * w->sample_ns * 1e-9);
+		c = i < g ? pt[i] : sim_count(w, ch, t + (n <= most ? i - g : floor(urand(w) * n)) * w->sample_ns * 1e-9);
 		lo = c < lo ? c : lo;
 		hi = c > hi ? c : hi;
 	}
@@ -570,8 +669,8 @@ size_t wave_sim_frame(struct wave_sim *w, const struct wave_req *req, uint32_t s
 	int ch;
 
 	wave_hdr_init(h, seq, points);
-	h->trig_level_div = w->trig_level_div;
-	h->trig_src = (uint8_t)(w->trig_src + 1);
+	h->trig_level_div = w->trig_src < UI_CHANNELS ? w->trig_level_div : NAN;
+	h->trig_src = (uint8_t)(w->trig_src < UI_CHANNELS ? w->trig_src + 1 : w->trig_src == UI_SRC_LINE ? 6 : 5);
 	h->trig_slope = (uint8_t)w->trig_slope;
 	if (points < 16 || points > wave_points_max(req->ch_mask) || points > w->rec ||
 	    sizeof(*h) + wave_ch_count(req->ch_mask) * points > max) {
@@ -594,17 +693,19 @@ size_t wave_sim_frame(struct wave_sim *w, const struct wave_req *req, uint32_t s
 	base = first + (double)(points * pct / 100) * decim;
 	ip = base + urand(w);
 	if (w->tc_stale) {
-		w->tc_valid = find_crossing(w, &w->tc);
+		w->tc_valid = find_crossing(w, w->tc);
 		w->tc_stale = false;
 	}
 	trig = !(req->flags & WAVE_REQ_FORCE) && w->tc_valid;
-	tc = w->tc;
+	tc = sim_tc(w);
 	if (trig) {
 		if (w->delay_s > 0) {
 			base = -w->delay_s / s;
 			ip = base + urand(w);
 		}
 		t0 = tc - ip * s;
+		if (w->trig_src >= UI_CHANNELS)		/* one of its periods, whatever the channels do then */
+			t0 += floor(urand(w) * 1000) * period_s(w, w->trig_src);
 		h->status = WAVE_ST_TRIGGERED;
 		h->trig_pos = (float)((ip - first) / decim);
 	} else if (req->flags & (WAVE_REQ_AUTO | WAVE_REQ_FORCE)) {

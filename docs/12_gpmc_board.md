@@ -3605,7 +3605,17 @@ and the adapter's netlist with BCK at 20 MHz (`sim.py`, three delay corners).
   | 10 mV | 0.05 V | /1 | 0.5032 |
 
   So 50 Ω reads some 1 % more than half, 1 V/div apart. That is the source's or the path's: a source of 49.1 Ω would do it, its own
-  tolerance is not known. Left as it is. Inputs 1, 3 and 4 have the same data by the same method, not checked with a signal.
+  tolerance is not known. Left as it is.
+- **Inputs 1, 3 and 4 with the signal** [measured the same day, firmware 1230-1759, the same steps]:
+
+  | Input | 1 V | 500 mV | 200 mV | 110 mV | 95 mV | 50 mV | 20 mV | 10 mV | Mean without 1 V |
+  |---|---|---|---|---|---|---|---|---|---|
+  | 1 | 0.5042 | 0.5025 | 0.5055 | 0.5052 | 0.5048 | 0.5033 | 0.5067 | 0.5040 | 0.5046 |
+  | 3 | 0.4947 | 0.5072 | 0.5029 | 0.5067 | 0.5079 | 0.5044 | 0.5018 | 0.5038 | 0.5050 |
+  | 4 | 0.5001 | 0.5110 | 0.5043 | 0.5017 | 0.5070 | 0.5047 | 0.5053 | 0.5029 | 0.5053 |
+
+  Input 2's mean is 0.5051. All four read the same 1 % high, so the cause is common to them: the CAL output with 49 Ω, or an error of the
+  method in all four paths [open]. Grounded, 0.9 V at the BNC moves the traces by 0.35 mV at most, at 100 mV/div.
 - **Grounded holds:** a 0.9 V step at the BNC moves the trace by 0.02 mV at 2 mV/div, and 1 V of 1 MHz square wave adds nothing to the noise.
 - **Kept** by `lz584` and `cal save`, file version 7. Older firmware does not read it; `/sd/cal584.v5` is the file from before.
 - **Where the trace lands** (`lz584.py HOST --check`): 23 settings on each input, offsets -2.5, 0 and 2.5 div: at most 0.10 div off.
@@ -3626,7 +3636,7 @@ and the adapter's netlist with BCK at 20 MHz (`sim.py`, three delay corners).
   keeps the mean of the last two against the table: `zshift`, one number for an input and path. Then every setting comes back with it.
   It is not kept in the calibration file. The 1-2-5 settings now take the VAR table's zeros too, once there is a shift.
 - **When** (as OM 12-19, "Automatic Recalibration"): an input's first time on a path, 0.5 s after its last `vert`; when the board's NTC is a degree
-  from the last time, a minute later at the soonest; every hour. Not during a sequence or roll, but before one that begins. An input set
+  from the last time, a minute later at the soonest; every hour (since firmware 1230-1759 as in §11.46). Not during a sequence or roll, but before one that begins. An input set
   by hand (`lc584 fe`, `gain`, `offset`) is left alone until its next `vert`. A trigger in those 0.1 to 0.2 s is missed.
 - `zero584` shows the shifts, `now`, `auto on|off`; `clear` goes back to the tables' zeros, for the tools that measure those tables (`lz584.py` does it).
   On the screen: UTILITIES > SPECIAL MODES > Auto Recal, and the System status page.
@@ -3650,6 +3660,17 @@ and the adapter's netlist with BCK at 20 MHz (`sim.py`, three delay corners).
   10 segments and a roll, and all three worked [measured]. A change of temperature: in the first 3.3 minutes after a
   cold start, the board going from 12 to 19 °C, it ran 7 times without a failure, the last at 19.0 °C [measured 2026-12-30]. Not
   tried: the hourly run, RIS [open].
+- **Runs that fail** [measured the same day, fw 1230-1544]: one of the first 13 automatic runs did not find the zeros of inputs 1 and 4
+  (`-ERANGE`), and 5 of 100 by hand. The old zeros stay then, and it tried again after a minute only if the temperature asked for
+  it. The cause is noise: all inputs had to settle to 1 code in the same pass, within 40 passes, and with a noise of 0.9 codes a
+  pass that fails in 5 % of the runs [simulated]. The good runs took 75 to 267 ms, their zeros' sd is 0.44 to 0.51 codes.
+- **Drift over a warm-up** [measured the same day]: from 19.0 to about 25 °C the zeros of inputs 1, 3 and 4 moved by 4 to 5 codes per degree
+  of the board. Then they went on with the board nearly steady: inputs 1 and 4 by 8 and 6 codes from the run at 24.4 °C to the
+  one at 24.7 °C (0.27 and 0.21 div at 2 mV/div, a fifth of that at 10 mV/div). The front ends lag the board's NTC, so its
+  temperature alone does not say when a run is due; the reading itself went from 25.4 to 24.7 °C in 90 s.
+  Changed after it: each input settles by itself, twice running within 1 code, and a run that failed is repeated after a minute. The
+  host test has levels that wander by 0.9 codes: 300 of 300 runs find all four, and the code before fails it. On the scope (fw 1230-1759)
+  0 of 100 runs failed, in 79 to 127 ms, with the zeros' sd at 0.50 to 0.57 codes and their means within 0.6 codes of those before.
 
 ### 11.43 ProBus: the AP020 FET probe (2026-12-30)
 
@@ -3757,7 +3778,11 @@ and the adapter's netlist with BCK at 20 MHz (`sim.py`, three delay corners).
     input 3. So less than 10 ps is left after some 10 minutes [from the fit]. Not corrected: 0.16 ns is a division only at the
     fastest time bases. Run `tools/late584.py --set` 15 minutes after the start or later.
   - Saved, `cal584.bin` version 8 (tools/lc584_proto/calibration/2026-12-30b).
-- Not measured: the SMART types with it (they get the same times), other inputs' traces against the trigger's.
+- **The SMART types with it** [measured 2026-12-30, input 1, firmware 1230-1544, 18 minutes after the start]: `smart584.py`, `runt584.py`
+  and `slew584.py` 0 bad. At 1 GS/s the mark of width, interval and runt is 0.08 to 0.14 ns after the pulse's end (sd 0.05), where
+  it was 0.16 to 0.21 ns before it without the times (§11.27, §11.31): these types come some 0.1 ns later than the edge trigger. Dropouts
+  below 10 ns at 2 GS/s: 0.02 to 0.11 ns after their time.
+- Not measured: the SMART types on inputs 2 to 4, other inputs' traces against the trigger's.
 
 ### 11.45 All segments of a sequence without the margins (2026-12-30)
 
@@ -3774,3 +3799,177 @@ and the adapter's netlist with BCK at 20 MHz (`sim.py`, three delay corners).
   2 GS/s with 10, 100, 600 and 3000 segments (up to 16 segments compared in each). The frame of all segments takes 2 ms for 10
   segments, 0.3 s for 3000 at the fastest time bases and 0.64 s for 3000 at 10 ns/div. The screen at 200 ps/div and 1 ns/div
   shows each segment's edge in the middle of its share.
+
+### 11.46 How often the zeros are found again (2026-12-30)
+
+- **The question** (user): the original firmware recalibrates about every minute; it should follow the board's temperature and the time since
+  the start. 9.3.0 starts a run at every step of the temperature reading, some 0.4 °C (docs/03 §2). Ours did at 1 °C and every
+  hour. Neither knows that the front ends lag the board (§11.42).
+- **The rule** (`struct lc584_zero_plan`, `lc584_zero_wait()`; for each input and path): two runs give the drift, in offset codes a second. The next one
+  is due when this drift would make 0.05 div at the V/div in use, after at most twice the time between the last two, from a minute to an
+  hour. A board 2 °C from the last run makes one due at once, and one that failed is repeated after a minute. The input that is due
+  first takes the others along.
+- Runs sooner than half the time before, by hand or for the temperature, count for the drift only if they moved by 2 codes or
+  more: the runs' own noise is 0.5 codes.
+- **Simulated** with a warm-up like the one measured, front ends 5 minutes behind the board, 5 codes per °C, moving air of
+  ±0.7 °C at the sensor; runs, and the largest error in div:
+
+  | Rule | V/div | 0-20 min | 20-60 min | 1-3 h |
+  |---|---|---|---|---|
+  | this one | 2 mV | 20, 0.19 | 10, 0.06 | 3, 0.03 |
+  | | 10 mV | 11, 0.06 | 3, 0.03 | 2, 0.01 |
+  | | 50 mV | 7, 0.02 | 2, 0.02 | 2, 0.00 |
+  | 1 °C and an hour | 2 mV | 9, 0.49 | 6, 0.28 | 31, 0.07 |
+  | | 10 mV | 9, 0.10 | 6, 0.06 | 31, 0.01 |
+
+  With the room 5 °C warmer within half an hour, 2 mV/div is off by up to 0.25 div until the runs have caught up.
+- `zero584` shows each input's drift in codes a minute and the time from its last run to the next. Host test: `test_lc584_zero_plan()`.
+- **On the scope** 2026-12-30 (firmware 1230-1759, warm, the board between 25.2 and 25.8 °C): after a restart and 100 runs by hand the scope
+  waited 1, 2.4 and 4.8 minutes, then set 9.6, with drifts of 0.1 to 0.7 codes a minute. Not seen yet: the runs over a cold start, and an
+  hour between two.
+
+### 11.47 The trigger couplings
+
+- **Menu:** TRIGGER SETUP, coupling: DC, AC, LFREJ, HFREJ, HF, one for each source, as the operator's manual has it (docs/20 §7).
+  HF is AC with the comparator's `_WINDHF` mode 1 [read, docs/05 §3.3], for rising edges of the edge trigger alone; a SMART
+  trigger takes AC instead. The software trigger has no coupling.
+- **Command:** `trig584 <1..4> pos|neg <level div> [dc|ac|lfrej|hfrej|hf]`, DC if none is given; `trig584 cpl <coupling>` changes
+  it for the present source. Model: `enum lc584_tcpl`, `lc584_trig_set()`; the control words' low bytes are 0x02, 0x01, 0x00,
+  0x08 and 0x41, with 0x30 for falling edges.
+- AC, LFREJ and HF take the signal's mean away, and the front end's offset with it: their level counts from there.
+- 9.3.0 measures the zero of AC and LFREJ, and a line of its own for HFREJ [read, docs/05 §3.4]. This firmware takes the line of DC
+  (§11.30) for all of them. `tools/tcpl584.py HOST CH` measures how far off that is, the filters' corners, the trigger's delay and
+  the smallest signal, with the CAL output on the channel's BNC.
+- **On the scope** (2026-12-30, firmware 1230-1938, scopegui r0.65, channel 4, 200 mV/div, square waves of 2 divisions; the levels'
+  middle measured with the wave's middle at 0 and at +2 divisions):
+
+  | Coupling | Levels' middle, off by | Filter | Trigger after the rising edge's middle | Smallest wave at 1 MHz |
+  |---|---|---|---|---|
+  | DC | +0.03, +0.01 div | none | +0.01 ns | 0.8 div |
+  | AC | -0.03, -0.03 | not seen from 500 Hz on | +0.03 ns | 0.8 |
+  | LFREJ | +0.03, +0.01 | high-pass, 3.2 to 3.3 us, 48 to 50 kHz | 0.00 ns | |
+  | HFREJ | -0.08, -0.05 | low-pass, 3.8 to 4.3 us, about 40 kHz | +2.04 us | |
+  | HF | +0.06, +0.06 | not seen from 500 Hz on | +0.04 ns | 0.2 |
+
+  - DC's line does for all of them: no zeros of their own needed.
+  - The manual has 50 kHz for both filters, but for LFREJ of this series 100 MHz, which it is not.
+  - **HFREJ's delay** is the filter's: the edge is 2 us before the trigger mark, so at 200 ns/div and faster it is left of the
+    screen with the trigger in the middle.
+- **HF has no hysteresis:** it answers to levels up to 0.3 divisions beyond the wave, there at any time (noise). In firmware 1230-1923, with the
+  threshold moved down by half the hysteresis, as for the other couplings (§11.36), level 0 triggered on falling edges as often as on
+  rising ones, at 10 kHz to 2 MHz; with the threshold itself in the wave's middle all of 160 came at the rising edge. So
+  `lc584_two_levels()` does not move it for HF. That is why it answers to smaller signals too.
+- HF passes only every 4th edge to the trigger chip (§11.48).
+- Not tried: channels 1 to 3; HF at the frequencies it is for, 300 MHz and more; the corner of AC (10 Hz in the manual).
+
+### 11.48 Hold-off
+
+- **Menu:** TRIGGER SETUP, Edge, holdoff: Off, Time (2 ns to 20 s), Evts (1 to 99 999 999), as the operator's manual has it (docs/20 §7).
+  Only the edge trigger has it; the software trigger has none.
+- **Command:** `trig584 holdoff off | time <ns> | events <n>`. Model: `lc584_hold_set()`, in force with the next `lc584_trig_set()`.
+- **Program** [read, docs/05 §4.3], in the trigger unit alone, the rest as for the plain edge:
+
+  | | lat, cond | sync | time register | T1 |
+  |---|---|---|---|---|
+  | time: 9.3.0's mode 10, EDGE_H_TIME | 2B, 02 | 0x80 | as the limits of §11.27, delay line by the intervals' curve | as there |
+  | events: mode 5, EDGE_D_EVTS | 2B, 06 | 0x82 | n = count - 1: 0x30 + n up to 15, else 0x10 + n mod 16 | 0, else (n / 16) x 2 - 1 |
+
+- **Test:** `tools/hold584.py HOST CH`, CAL on the channel's BNC. It reads the time between a sequence's triggers in periods of the signal: with a
+  hold-off they are all multiples of one number of periods. The acquisition is ready again after some 32, 44 or 61 us, by the record,
+  so the numbers in between show, too.
+- **On the scope** (2026-12-30, firmware 1230-1950, channel 4), 0 bad:
+  - **The chip counts on its own**, also while no acquisition waits: the triggers used are always on the grid the hold-off gives.
+  - **Events:** with n every (n + 1)th edge is a trigger, for 1 to 1 000 000.
+  - **Time:** the timer starts with the first edge after the trigger, not with the trigger as the manual has it. So one edge more is left
+    out: at 1 us between edges 2 ns give every 2nd edge, 1.5 us every 3rd, 99.5 us every 101st; checked up to 1 s.
+  - The time is 3 to 5 ns shorter than set, and 35 ppm at long ones, the CAL output's clock against the scope's.
+  - The trigger mark is within 0.04 ns of the edge with times, events and without, on both slopes; for events 9.3.0's 0.44 ns
+    are taken off (`LC584_EVENTS_SKEW_PS`).
+  - **HF coupling passes every 4th edge only**, also without a hold-off. An event is then four edges.
+- **What the late timer means:** for a group of pulses that comes back after a period, the time has to be under the period less the
+  distance of the group's first two edges, not under the period; and over the group's length less that distance.
+- **Other register values** [measured]: 22 combinations of lat 2B, 27, 2F, cond 02, 22, 42, 0A and sync 80, C0, 82, C2 do not start the timer
+  with the trigger and stay on the edge:
+  - sync C0, and lat 2F: no hold-off at all. Lat 27: an interval trigger, none for longer times than the period. Sync C2 with lat 2B: no trigger.
+  - Cond 22, 42 and 0A with lat 2B: as 02.
+  - Sync 82 with cond 02 gives the manual's numbers, but the trigger is no longer at the edge: most likely at the timer's end, as
+    in 9.3.0's modes that delay by time.
+  - A program written again needs T1 and the time register as well before MCLR: with lat, cond, sync and MCLR alone the time was lost.
+- Not tried: channels 1 to 3; times below the CAL signals' 500 ns against edges that are closer; signals of several pulses; over 1 s and
+  1 000 000 events.
+
+### 11.49 Window
+
+- **Menu:** TRIGGER SETUP, Edge, slope Window, with a "window size" around the level (operator's manual; docs/20 §7). A trigger when the signal
+  leaves the range level ± size, upwards or downwards.
+- **Command:** `trig584 <1..4> win <level div> dc|ac|lfrej|hfrej <size div>`, hardware trigger and edge type only, not with HF. Model:
+  `LTC_WINDOW` with the coupling.
+- **Settings** [read, docs/05 §3.3]: `_WINDHF` 2, both outputs inverted; the lower level on the trigger DAC, the upper one on the validate DAC, both
+  half the hysteresis (§11.36) towards the middle, since the one works on a falling edge, the other on a rising one. The MST429 has the plain
+  edge's program, so the hold-off (§11.48) works as with an edge.
+- **Test:** `tools/window584.py HOST CH`, the CAL square wave of 1 MHz, against the edge trigger at the same levels.
+- **On the scope** (2026-12-30, firmware 1230-2018, scopegui r0.67, channel 4, 200 mV/div):
+  - The ways out are right for nine windows: both, one or none, by which of the two levels lie within the signal. DC, AC and LFREJ, too.
+  - **At rest** both levels act within 0.03 divisions of the edge trigger's.
+  - **An edge has to be in the window for 0.45 ns:** none of the edges of up to 0.46 ns triggered, from 0.44 ns on they do. The operator's
+    manual has 0.5 ns. It counts from the whole hysteresis (0.6 divisions) beyond the level at which the edge comes in. The CAL signal's own
+    edges are too fast for ±0.8 divisions and less; at 200 MHz bandwidth ±0.6 is the limit, at 25 MHz ±0.4 works.
+  - At ±0.3 and less the two thresholds meet, and there is no trigger at all. The menu ends at ±0.4, as 9.3.0's.
+  - **The trigger's place:** downwards as the edge trigger's, within 0.1 ns. Upwards 0.1 to 0.35 ns before it, and 1.2 ns where the CAL
+    signal's edge is almost flat (0.13 divisions per ns): the upper level acts 0.05 to 0.15 divisions low on edges. The validate
+    comparator's own centre is not measured (§11.31). Not corrected.
+  - Hold-off by 1 and by 5 events leaves one way out only, by 2 both, as it should with two events a period.
+- In RIS a signal that leaves both ways lays two waveforms over each other; a hold-off by one event should keep them apart [inferred].
+- `window584.py`'s comparison of the levels in part 3 came after this run: tried on the simulated adapter only.
+- Open: channels 1 to 3, HFREJ, the menu on the panel.
+
+### 11.50 The sources EXT and line
+
+- **Menu:** TRIGGER SETUP, trigger on 1 2 3 4 Ext Ext5 Line (operator's manual; docs/20 §7). Ext5 is the EXT input behind its divider by 5.
+- **Commands** (hardware trigger only). Model: sources `LC584_SRC_EXT` and `LC584_SRC_LINE`, `lc584_ext_set()`:
+
+  | Command | What |
+  |---|---|
+  | `trig584 ext\|ext5 pos\|neg\|win <level V> [coupling] [size V]` | levels in volts at the BNC, to ±1.2 V and ±6 V |
+  | `trig584 ext50 on\|off` | 50 Ω at EXT, only while the overload watch runs |
+  | `trig584 line pos\|neg` | the mains: an edge, no level, no coupling |
+  | `trig584 std` | reads the EEPROM records, EXT's too, and prints them |
+
+- **MST429 inputs** [read, docs/chips/lc584/mst429.md §4.1]: EXT is input 4, line input 6. A pattern has two bits for an input, used and inverted, so
+  they lie in its high byte: EXT 0x01. For the mains 9.3.0 sets the inverted bit with the positive slope: 0x30, negative 0x10.
+- **EXT's comparator** is the fifth HTR420, with thresholds of its own (trigger DAC and validate DAC of the group E). Its control word is a
+  channel's, for couplings, slopes, Window and the SMART types alike.
+- **EXT's levels come from the factory**, record "9614-3 E" of the board's EEPROM, 88 bytes, little-endian [read]. After the 12-byte name: the
+  path's delay in s, a second number not used here, the divider, then for each comparator the lines for a rising and for a falling edge, two
+  points of code and volts each. This board's:
+
+  | Comparator | rising | falling |
+  |---|---|---|
+  | trigger | 3203.2 codes/V, 0 V at 8122.5 | 3209.0 codes/V, 0 V at 8301.6 |
+  | validate | 3170.3 codes/V, 0 V at 8167.0 | 3180.5 codes/V, 0 V at 8345.0 |
+
+  So the hysteresis is ±28 mV about a centre of −6 mV, the divider 5.378, the path 10.367 ns. The model takes a comparator's mean slope,
+  which is within 4 codes (1.3 mV) of the record. Without a plausible record: 3200 codes/V, ±28 mV, divider 5.
+- **`_TRTV_E`** (docs/05 §3.5): bit 5 = 0 puts the divider in, bit 4 = 1 the 50 Ω. Selection 0 of the multiplexer gives the mains to both TV inputs;
+  the adapter's word 0xA0 has always had that, 9.3.0 writes 0xA2 without a TV source.
+- **50 Ω at EXT:** its overload is bit 12 of SDROV. The board opens the 50 Ω itself for as long as that lasts [schematic]; the adapter then goes to
+  1 MΩ, as 9.3.0 does, and the screen says so (`WAVE_CH_EXT_OVERLOAD`).
+- **The trigger's place** [read]: 9.3.0 adds each source's path: 12.4 ns for a channel (its records here have none, that is the default),
+  10.367 ns for EXT, 0 for line. The mark moves by the difference: −2.03 ns for EXT, −12.4 ns for line.
+- **SMART types** take Ext and Ext5, not Line. The screen goes to the active channel then; the model keeps the mains an edge trigger.
+- **Simulator:** a signal of its own at EXT (`wave_sim.ext`, nothing by default) and mains of 59.98 Hz.
+- **Test:** `tools/line584.py HOST [CH]` for the mains, without a signal: time stamps of a sequence, the two slopes, hold-off, the hum of an open
+  probe, and what the EXT record gives.
+- **Line on the scope** (2026-12-30, firmware 1230-2044, scopegui r0.69), 0 bad:
+  - A trigger in each of 39 periods on either slope, 16.663 ms (60.015 Hz), from one to the next even to 1 and 2 us rms, 4 us at most.
+  - The negative slope comes 7.95 ms after the positive one; the way it is measured is good to about 1 ms, half a period is 8.33 ms.
+  - Hold-off by 1 and 3 events: every 2nd and every 4th period.
+  - **Against hum on channel 1**, a loose wire on the 10:1 probe, 71 mV at the BNC: it stands still, the mean of 6 frames is as high as each one. The
+    slopes are 172 degrees apart, 7.95 ms again, so they are not quite half a period apart; the comparator's threshold is a little off the
+    middle [inferred].
+  - Pos triggers at +83 degrees of that hum, seen as a sine, Neg at -105 degrees. A wire picks the mains up through a small capacitance, into
+    10 Mohm, so its hum leads by almost 90 degrees: Pos is within about 10 degrees (0.5 ms) of the mains' rising zero and Neg within about 15 of the
+    falling one, as the manual has it [inferred]. A wire next to the other leg of a split-phase supply would turn that over; not checked
+    with a transformer.
+- **EXT's record as the adapter reads it** there: 3206.1 codes/V, 0 V at 8212 ± 90, divider 5.378, path 10.367 ns: the values above.
+- **EXT is not yet tried on the scope:** levels against a known voltage, both ranges, the mark's place, the 50 Ω and its overload.
