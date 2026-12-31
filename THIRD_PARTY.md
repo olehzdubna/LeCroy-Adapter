@@ -17,6 +17,7 @@ own licence; the headers in the files are the authoritative text.
 | `sw/ai64/meta-lc-adapter/recipes-bsp/lc-ai64-edgeai-dtb/files/k3-j721e-vision-apps-memory-map.dtsi` | the reserved-memory part of the memory map that TI's vision apps (Processor SDK RTOS J721E 11.02.02.04) generate for their firmware: node names, addresses and sizes | TI's vision apps licence (Texas Instruments Limited License) |
 | `sw/ai64/meta-lc-adapter/dynamic-layers/meta-edgeai/recipes-tisdk/edgeai-apps-utils/edgeai-apps-utils/0001-*.patch` | TI's commit `7d7ed84` of edgeai-apps-utils (am62ax_sdk branch), carried over to main | TI's licence header in the files it changes |
 | `sw/ai64/meta-lc-adapter/dynamic-layers/meta-edgeai/recipes-tisdk/edgeai-dl-inferer/edgeai-dl-inferer/*.patch` | our changes to TI's edgeai-dl-inferer | the changed files keep TI's licence header |
+| `sw/ai64/meta-lc-adapter/recipes-kernel/linux/files/0001-drm-bridge-cdns-mhdp8546-add-i2c-over-aux.patch` | our change to the Linux driver `cdns-mhdp8546-core.c` (Cadence) | GPL-2.0, as the file it changes |
 
 **KiCad.** The schematics and boards in `hw/` contain symbols and footprints from the KiCad libraries. Those are
 CC-BY-SA 4.0, with an exception that leaves designs made with them under their own licence.

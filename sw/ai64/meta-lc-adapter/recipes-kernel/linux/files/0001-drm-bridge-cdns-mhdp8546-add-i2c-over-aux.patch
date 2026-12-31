@@ -1,0 +1,180 @@
+Subject: [PATCH] drm: bridge: cdns-mhdp8546: add I2C over AUX
+
+The driver's AUX transfer takes native requests only, so the I2C adapter that
+comes with drm_dp_aux refuses everything. The firmware has mailbox commands for
+I2C over AUX: use them, to reach what is behind the link, such as a display's
+DDC/CI (address 0x37).
+
+They were tried with TI's firmware 2.1.0 for the J721E: the EDID read with them
+is the one that DPTX_GET_EDID gives. What they do with a length of 0 is not
+known, so the adapter has transfers of its own instead of the DP helpers', which
+use address-only transactions, and refuses messages without data.
+
+The EDID is still read with DPTX_GET_EDID.
+
+Upstream-Status: Pending
+---
+diff -urN a/drivers/gpu/drm/bridge/cadence/cdns-mhdp8546-core.c b/drivers/gpu/drm/bridge/cadence/cdns-mhdp8546-core.c
+--- a/drivers/gpu/drm/bridge/cadence/cdns-mhdp8546-core.c
++++ b/drivers/gpu/drm/bridge/cadence/cdns-mhdp8546-core.c
+@@ -23,6 +23,7 @@
+ #include <linux/delay.h>
+ #include <linux/err.h>
+ #include <linux/firmware.h>
++#include <linux/i2c.h>
+ #include <linux/io.h>
+ #include <linux/iopoll.h>
+ #include <linux/irq.h>
+@@ -872,6 +873,131 @@
+ 	return msg->size;
+ }
+ 
++/*
++ * One I2C transaction over AUX: up to DP_AUX_MAX_PAYLOAD_BYTES to or from the
++ * address, with a stop after it unless mot (middle of transaction) is set.
++ * The firmware answers with the number of bytes done, the address and, for a
++ * read, the bytes. Returns the number of bytes done.
++ */
++static int cdns_mhdp_i2c_chunk(struct cdns_mhdp_device *mhdp, u8 addr,
++			       bool read, bool mot, u8 *data, u16 len)
++{
++	const u8 opcode = read ? DPTX_I2C_READ : DPTX_I2C_WRITE;
++	u8 msg[4 + DP_AUX_MAX_PAYLOAD_BYTES];
++	u8 reply[3 + DP_AUX_MAX_PAYLOAD_BYTES];
++	u8 header[4];
++	u16 size, done, i;
++	int ret;
++
++	put_unaligned_be16(len, msg);
++	msg[2] = addr;
++	msg[3] = mot;
++	if (!read)
++		memcpy(msg + 4, data, len);
++
++	mutex_lock(&mhdp->mbox_mutex);
++
++	ret = cdns_mhdp_mailbox_send(mhdp, MB_MODULE_ID_DP_TX, opcode,
++				     read ? 4 : 4 + len, msg);
++	if (ret)
++		goto out;
++
++	/* Fewer bytes than asked for make a shorter answer: take any size. */
++	ret = cdns_mhdp_mailbox_recv_data(mhdp, header, sizeof(header));
++	if (ret)
++		goto out;
++
++	size = get_unaligned_be16(header + 2);
++	for (i = 0; i < size; i++) {
++		ret = cdns_mhdp_mailbox_read(mhdp);
++		if (ret < 0)
++			goto out;
++		if (i < sizeof(reply))
++			reply[i] = ret;
++	}
++
++	if (header[0] != opcode || header[1] != MB_MODULE_ID_DP_TX ||
++	    size < 3 || size > sizeof(reply) || reply[2] != addr) {
++		ret = -EIO;
++		goto out;
++	}
++
++	done = get_unaligned_be16(reply);
++	if (done > len || (read && size < 3 + done)) {
++		ret = -EIO;
++		goto out;
++	}
++
++	if (read)
++		memcpy(data, reply + 3, done);
++	ret = done;
++
++out:
++	mutex_unlock(&mhdp->mbox_mutex);
++
++	return ret;
++}
++
++/*
++ * The helpers' I2C over AUX starts and ends each transfer with an address-only
++ * transaction, for which the firmware has no command. It has the MOT flag, so
++ * leave that out with the last bytes instead.
++ */
++static int cdns_mhdp_i2c_xfer(struct i2c_adapter *adapter,
++			      struct i2c_msg *msgs, int num)
++{
++	struct drm_dp_aux *aux = adapter->algo_data;
++	struct cdns_mhdp_device *mhdp = dev_get_drvdata(aux->dev);
++	int i, ret;
++
++	/* Before the first plug event the firmware may not even run. */
++	if (!READ_ONCE(mhdp->plugged))
++		return -ENXIO;
++
++	for (i = 0; i < num; i++) {
++		struct i2c_msg *msg = &msgs[i];
++		u16 at = 0;
++
++		if (msg->flags & I2C_M_TEN)
++			return -EOPNOTSUPP;
++
++		while (at < msg->len) {
++			u16 len = min_t(u16, msg->len - at,
++					DP_AUX_MAX_PAYLOAD_BYTES);
++			bool mot = i < num - 1 || at + len < msg->len;
++
++			ret = cdns_mhdp_i2c_chunk(mhdp, msg->addr,
++						  msg->flags & I2C_M_RD, mot,
++						  msg->buf + at, len);
++			if (ret < 0) {
++				dev_dbg(mhdp->dev, "i2c %02x: error %d\n",
++					msg->addr, ret);
++				return ret;
++			}
++			/* Not acknowledged, or stopped before its end */
++			if (!ret || (!mot && ret < len))
++				return -EREMOTEIO;
++			at += ret;
++		}
++	}
++
++	return num;
++}
++
++static u32 cdns_mhdp_i2c_functionality(struct i2c_adapter *adapter)
++{
++	return I2C_FUNC_I2C | (I2C_FUNC_SMBUS_EMUL & ~I2C_FUNC_SMBUS_QUICK);
++}
++
++static const struct i2c_algorithm cdns_mhdp_i2c_algo = {
++	.xfer = cdns_mhdp_i2c_xfer,
++	.functionality = cdns_mhdp_i2c_functionality,
++};
++
++static const struct i2c_adapter_quirks cdns_mhdp_i2c_quirks = {
++	.flags = I2C_AQ_NO_ZERO_LEN,
++};
++
+ static int cdns_mhdp_link_training_init(struct cdns_mhdp_device *mhdp)
+ {
+ 	union phy_configure_opts phy_cfg;
+@@ -2464,6 +2590,8 @@
+ 	drm_dp_aux_init(&mhdp->aux);
+ 	mhdp->aux.dev = dev;
+ 	mhdp->aux.transfer = cdns_mhdp_transfer;
++	mhdp->aux.ddc.algo = &cdns_mhdp_i2c_algo;
++	mhdp->aux.ddc.quirks = &cdns_mhdp_i2c_quirks;
+ 
+ 	mhdp->no_hpd = of_property_read_bool(dev->of_node, "cdns,no-hpd");
+ 
+diff -urN a/drivers/gpu/drm/bridge/cadence/cdns-mhdp8546-core.h b/drivers/gpu/drm/bridge/cadence/cdns-mhdp8546-core.h
+--- a/drivers/gpu/drm/bridge/cadence/cdns-mhdp8546-core.h
++++ b/drivers/gpu/drm/bridge/cadence/cdns-mhdp8546-core.h
+@@ -236,6 +236,8 @@
+ #define DPTX_GET_LAST_AUX_STAUS			0x0e
+ #define DPTX_HPD_STATE				0x11
+ #define DPTX_ADJUST_LT				0x12
++#define DPTX_I2C_READ				0x15
++#define DPTX_I2C_WRITE				0x16
+ 
+ #define FW_STANDBY				0
+ #define FW_ACTIVE				1

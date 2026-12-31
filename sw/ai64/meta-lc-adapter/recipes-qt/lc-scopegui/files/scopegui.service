@@ -11,6 +11,9 @@ StartLimitIntervalSec=0
 Environment=QT_QPA_PLATFORM=eglfs QT_QPA_EGLFS_HIDECURSOR=1 LANG=C.UTF-8
 # the screen mode (README, "The scope screen"): 1600x1200 for the iPad 3 panel behind an active DP-to-HDMI adapter
 Environment=QT_QPA_EGLFS_KMS_CONFIG=/etc/scopegui/kms.json
+# The graphics chip's driver may come up 2 s after this service (2026-12-31). Without its node Mesa draws in software, for good:
+# 18 frames/s in place of 50. So wait for it, 15 s at most.
+ExecStartPre=/bin/sh -c 'for i in $$(seq 150); do [ -e /dev/dri/renderD128 ] && exit 0; sleep 0.1; done; echo "no graphics chip, drawing in software"'
 # the opening scene once per boot: /run is empty then, and a restart finds the file
 ExecStart=/usr/bin/scopegui --splash-once /run/scopegui.splash --poweroff "systemctl poweroff"
 Restart=always

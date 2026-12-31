@@ -1,5 +1,6 @@
 #include "scope.h"
 #include "gamma.h"
+#include "panelboard.h"
 
 #include <QDebug>
 #include <QDir>
@@ -867,6 +868,9 @@ LcGroup Scope::group()
 	case G_SCREEN:
 		screenMenus(g);
 		break;
+	case G_BOARD:
+		boardMenus(g);
+		break;
 	case G_PERSIST:
 		persistMenus(g);
 		break;
@@ -929,6 +933,7 @@ void Scope::channelMenus(LcGroup &g)
 	m[1].title = "coupling";
 	m[1].value = lcCoupling(c.coupling, true) + (ui_atten(&c) != 1 ? QString("\n%1 x%2").arg(u->fet[ch].on ? probeName[ch] : "probe").arg(ui_atten(&c)) : "");
 	m[1].press = [this] { grp = G_COUPLING; };
+	m[1].more = true;
 	m[2].title = "bandwidth";
 	m[2].items = QStringList{ "Full", "200MHz", "25MHz" };
 	m[2].sel = c.bwl;
@@ -1192,6 +1197,7 @@ void Scope::timebaseMenus(LcGroup &g)
 		m[3] = LcMenu();
 		m[3].action = "SELECT SEGMENT";
 		m[3].press = [this] { grp = G_SEGMENT; };
+		m[3].more = true;
 		m[5].value = QString("%1 segments").arg(u->s.seq_count);
 		m[5].turn = [this](int d) { ui_seq_step(u, d); };
 	}
@@ -1262,6 +1268,7 @@ void Scope::displayMenus(LcGroup &g)
 	if (ps.on) {
 		m[2].action = "Persistence\nSetup";
 		m[2].press = [this] { grp = G_PERSIST; };
+		m[2].more = true;
 		saturationMenus(g);
 	} else {
 		m[2].title = "Dot Join";
@@ -1278,6 +1285,7 @@ void Scope::displayMenus(LcGroup &g)
 	m[3].press = [this] { traceLabels = !traceLabels; };
 	m[4].action = "Screen\nSetup";
 	m[4].press = [this] { grp = G_SCREEN; };
+	m[4].more = true;
 }
 
 void Scope::screenMenus(LcGroup &g)
@@ -1298,6 +1306,17 @@ void Scope::screenMenus(LcGroup &g)
 	};
 
 	g.name = "SCREEN";
+	g.slot[4].action = "Panel Board\nSetup";
+	g.slot[4].more = true;
+	g.slot[4].press = [this] {
+		if (!board) {
+			board = std::make_unique<PanelBoard>(boardBus);
+			connect(board.get(), &PanelBoard::changed, this, &Scope::changed);
+		}
+		boardAsk.invalidate();
+		board->open();
+		grp = G_BOARD;
+	};
 	set(5, "Brightness", brightness, kBrightMin, kBright);
 	set(6, "Contrast", contrast, 0, kContrast);
 }
@@ -1345,10 +1364,12 @@ void Scope::mathMenus(LcGroup &g)
 			redefK = k;
 			grp = G_REDEFINE;
 		};
+		g.slot[k].more = true;
 	}
 	g.slot[4].action = QString("DEMODULATION\n%1").arg(dmOn ? QString("%1 on %2").arg(dm_name(dms.mod))
 	    .arg(dmSrc + 1) : QString("Off"));
 	g.slot[4].press = [this] { grp = G_DEMOD; };
+	g.slot[4].more = true;
 }
 
 // SETUP OF A: use Math?, Math Type, what the type takes, its source on the lower knob (OM ch. 10)
@@ -1551,6 +1572,7 @@ void Scope::utilMenus(LcGroup &g)
 		}) : i == 4 ? std::function<void()>([this] { grp = G_SPECIAL; }) :
 		    i == 5 ? std::function<void()>([this] { grp = G_CALBNC; }) :
 		    std::function<void()>([this, i] { notice(QString(names[i]) + ": not available yet"); });
+		g.slot[i].more = i > 0;
 	}
 }
 
@@ -1901,7 +1923,7 @@ void Scope::key(const QString &name)
 		traceKey(name);
 	} else if (name == "RETURN") {	// one level up
 		grp = grp == G_REDEFINE || grp == G_DEMOD ? G_MATH : grp == G_CALBNC || grp == G_SPECIAL ? G_UTIL :
-		    grp == G_SEGMENT ? G_TIMEBASE : grp == G_PERSIST || grp == G_SCREEN ? G_DISPLAY :
+		    grp == G_SEGMENT ? G_TIMEBASE : grp == G_PERSIST || grp == G_SCREEN ? G_DISPLAY : grp == G_BOARD ? G_SCREEN :
 		    grp == G_MEASCHG ? G_MEAS : grp == G_MEASSET ? G_MEASCHG : G_NONE;
 	} else if (core.contains(name)) {
 		ui_key(u, n.constData());

@@ -17,6 +17,7 @@ static const char usage[] =
     "  --splash           play the opening scene first; a key or a knob ends it\n"
     "  --splash-once FILE the same, unless FILE exists; creates it (in /run: once per boot)\n"
     "  --poweroff CMD     what UTILITIES, POWER OFF runs to shut this host down (none: it only counts down)\n"
+    "  --panel-bus NAME   the I2C bus to the panel's controller board (default: the DisplayPort link's; sim: a simulated board)\n"
     "  --events LIST      keys and knob turns at 1.5 s, e.g. \"TRIGGER SETUP;MENU 2;TIME/DIV:2;WAIT:500;STOP\" (WAIT in ms)\n"
     "  --shot FILE [--ms N]  save the screen after N ms (default 2000) and quit\n"
     "Keyboard: F1-F7 MENU 1-7, Esc RETURN, 1-4 CHANNEL, T/B/D trigger/timebase/display setup, Q/W and A/S the\n"
@@ -44,6 +45,8 @@ int main(int argc, char **argv)
 
 	if ((i = int(a.indexOf("--poweroff"))) > 0 && i + 1 < a.size())
 		scope.setPowerOffCommand(a[i + 1]);
+	if ((i = int(a.indexOf("--panel-bus"))) > 0 && i + 1 < a.size())
+		scope.setPanelBus(a[i + 1]);
 	LcScreen screen(&scope);
 	PanelLink panel;
 

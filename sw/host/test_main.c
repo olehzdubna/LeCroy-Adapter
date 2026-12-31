@@ -27,6 +27,7 @@ void test_math(int *checks, int *failures);
 void test_meas(int *checks, int *failures);
 void test_demod(int *checks, int *failures);
 void test_pers(int *checks, int *failures);
+void test_ddcci(int *checks, int *failures);
 
 #define CHECK(cond) do { \
 	checks++; \
@@ -5811,6 +5812,11 @@ static void all_pers(void)
 	test_pers(&checks, &failures);
 }
 
+static void all_ddcci(void)
+{
+	test_ddcci(&checks, &failures);
+}
+
 static void (*const tests[])(void) = {
 	test_bus_basics, test_block_and_trace, test_serial, test_identify, test_identify_lc584,
 	test_clkgen, test_ds3231, test_lc584_bustest, test_lc584_buffer, test_lc584_init, test_lc584_calbnc, test_lc584_cal, test_lc584_acq, test_lc584_trig, test_lc584_ext,
@@ -5818,7 +5824,7 @@ static void (*const tests[])(void) = {
 	test_mtb_read, test_overload, test_fe, test_acq, test_acq_read, test_trig, test_tcal, test_vcal,
 	test_cal937, test_panel, test_panel_ready, test_panel_init_after_reset, test_panel_map, test_ui,
 	test_ui_var, test_ui_trig_cpl, test_ui_window, test_ui_sources, test_ui_hold, test_ui_auto, test_ui_auto_rest, test_ui_coupling, test_ui_record, test_ui_roll,
-	all_math, all_meas, all_demod, all_pers,
+	all_math, all_meas, all_demod, all_pers, all_ddcci,
 };
 
 /* tests [-v] [part parts]: all tests, or every parts-th one from `part` on, so that parts can run side by side */

@@ -483,6 +483,7 @@ void Scope::measureMenus(LcGroup &g)
 	if (ms.pmode == MeasSetup::CUSTOM) {
 		m[3].action = "CHANGE\nPARAMETERS";
 		m[3].press = [this] { grp = G_MEASCHG; };
+		m[3].more = true;
 	} else {
 		std::vector<int> on;
 
@@ -539,6 +540,7 @@ void Scope::measChangeMenus(LcGroup &g)
 	if (wp_infos[d.param].set != 0) {
 		m[3].action = "MORE " + pname(d.param) + "\nSETUP";
 		m[3].press = [this] { grp = G_MEASSET; };
+		m[3].more = true;
 	} else {
 		m[3].action = "DELETE ALL\nPARAMETERS";
 		m[3].press = [this] {

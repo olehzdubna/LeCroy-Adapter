@@ -28,6 +28,8 @@ extern "C" {
 #include "wpers.h"
 }
 
+class PanelBoard;
+
 #define LC_SLOTS	7	// the MENU 1..7 keys beside the screen
 
 // One menu beside a MENU key, as on the LC series: a frame with its name set into the top edge, holding a list of
@@ -39,6 +41,7 @@ struct LcMenu {
 	QString action;
 	QString value;
 	int knob = 0;			// 1 or 2: the menu knob that works this menu
+	bool more = false;		// its key opens a group of menus: drawn as a stack of sheets
 	bool list = false;		// an option a line in a box that takes the next key's place too: this key up, that one down
 	std::function<void()> press;
 	std::function<void(int)> turn;
@@ -187,6 +190,9 @@ public:
 	void setPowerOffCommand(const QString &c) { offCmd = c; }
 	QStringList powerOffText() const;	// the banner's lines, empty when there is none
 
+	// the I2C bus to the panel's controller board, as PanelBoard has it (panelboard.h)
+	void setPanelBus(const QString &name) { boardBus = name; }
+
 	// Demodulation (MATH SETUP, DEMODULATION; sw/math/demod.c, docs/23): full-rate records of the source channel
 	// at the sample rate the setup needs, the symbols of each, the last few kept for the screen
 	bool demodOn() const { return dmOn; }
@@ -213,7 +219,7 @@ signals:
 
 private:
 	enum Group { G_NONE, G_CHANNEL, G_COUPLING, G_TRIGGER, G_TIMEBASE, G_DISPLAY, G_MATH, G_REDEFINE, G_UTIL, G_CALBNC, G_DEMOD, G_SEGMENT, G_SPECIAL,
-		G_MEAS, G_MEASCHG, G_MEASSET, G_PERSIST, G_SCREEN, G_STATUS };
+		G_MEAS, G_MEASCHG, G_MEASSET, G_PERSIST, G_SCREEN, G_BOARD, G_STATUS };
 	enum StatusKind { ST_ACQUISITION, ST_SYSTEM, ST_TIMES, ST_WAVEFORM, ST_MEMORY, ST_ADAPTER, ST_PAGES };
 	void tick();
 	void notice(const QString &s);
@@ -243,6 +249,7 @@ private:
 	void specialMenus(LcGroup &g);
 	void displayMenus(LcGroup &g);
 	void screenMenus(LcGroup &g);
+	void boardMenus(LcGroup &g);
 	void lightTurned();
 	void saveLight();
 	void mathMenus(LcGroup &g);
@@ -329,6 +336,10 @@ private:
 	int brightness = 100, contrast = 50;	// Screen Setup
 	bool lightHere = false;			// and the display does it
 	QTimer lightTimer, lightSave;
+	QString boardBus;
+	std::unique_ptr<PanelBoard> board;	// from the first time its menus are open
+	int boardAt = 0;			// what its knobs set
+	QElapsedTimer boardAsk;			// since FACTORY SETTINGS was pressed once
 	QString adapterHost, adapter;
 	bool live = false;		// connected: the frames are the adapter's
 	int reqLimitMs = 0;		// the request out: its trigger wait plus 3 s

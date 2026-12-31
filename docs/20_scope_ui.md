@@ -431,7 +431,8 @@ DisplayPort for now; the iPad 3 panel later.
   - date and time top left; the message line above the grid; a 10 × 8 grid with ticked centre axes;
   - a framed label for each displayed trace on the left, its number on a tab;
   - the menu group's name top right, and beside MENU 1..7 the menus: a frame with its name set into the top edge,
-    the options with the chosen one in inverse video, an action in capitals, or a value. The boxes are centred
+    the options with the chosen one in inverse video, an action in capitals, or a value. A box whose key opens another
+    group of menus is drawn as a stack of three sheets. The boxes are centred
     on the keys of the LC584's frame with the iPad 3 panel (1600x1200 scaled to the panel, `sw/ai64/README.md`): at
     61 + 49.4·k canvas units, 41 high, measured from a photo (2026-12-21) by fitting the screen's perspective to
     the menu frames' edges (residuals under 0.5 px) and placing the seven key centres on it (a straight comb, within
@@ -494,9 +495,34 @@ DisplayPort for now; the iPad 3 panel later.
     that Qt's eglfs has open. Nothing is drawn differently, so it costs no time.
   - Output = brightness × input ^ p, for red, green and blue alike, p from 0.5 at 0 % contrast over 1 at 50 % to 2 at 100 %: black stays black,
     more contrast makes the dim things (grid, weak persistence) darker against the traces, less makes them lighter.
-  - **It is the picture, not the backlight.** For that the panel's controller would have to take DDC/CI; the PS176 adapter passes it on
-    [datasheet], the AI-64's DisplayPort driver (`cdns-mhdp8546`) refuses I²C over AUX. Whether the RTD2556 board answers is not known.
+  - **It is the picture, not the backlight**, which nothing dims yet (§8).
   - Kept in `/var/lib/scopegui/screen.ini`, 3 s after the last turn. On a desktop there is no such table, and a notice says so.
+- **The panel's controller board** (RTD2556VD, PCB800869) has settings of its own and takes them by DDC/CI over the DisplayPort link: Screen
+  Setup, MENU 5, Panel Board Setup (`sw/scopegui/panelboard.cpp`, messages `sw/ui/ddcci.c`; r0.73, works on the scope 2026-12-31;
+  `--panel-bus sim` has a simulated board for the PC).
+  - Menus: Color (sRGB, Native, 5000K, 6500K, 7500K, 9300K, User), Sharpness, Board Menu (code 0xCA, by the standard the board's own menu
+    allowed or not), its Language, FACTORY SETTINGS (a second press within 5 s confirms). The upper menu knob chooses what the lower one
+    sets: Brightness, Contrast, red, green and blue gain and black level, Volume; the lower knob's key goes back to what it was when the
+    menu was opened. Contrast stops at 10, so that the menu can still be read.
+  - Left out are the board's input and its power mode: they leave the screen dark, and then nobody may answer on this input.
+  - A setting takes about 0.1 s (50 ms until the answer, 50 ms pause), so a thread does it, one at a time; what a knob turns meanwhile goes
+    out as one value. After each the board is asked what it has now. No answer: NO ANSWER, TRY AGAIN.
+  - **The way there** (measured 2026-12-31, by a test program beside the driver): the kernel's driver (`cdns-mhdp8546`) refuses I²C over
+    AUX, but the DisplayPort firmware (2.1.0) has the commands: mailbox module 1, opcode 0x15 reads, 0x16 writes; the request is length
+    (2 bytes, high first), 7-bit address, MOT, then the data to write; the reply is the length done, the address, then the data read. The
+    EDID read this way is the kernel's, byte for byte. A patch in the Yocto layer brings it to the driver (`sw/ai64/README.md`), and the
+    I²C bus that was there before, `/dev/i2c-8`, then works (EDID and settings read with `i2ctransfer`). The PS176 adapter passes address 0x37 on.
+  - The board says MCCS 2.2, model "RTK". It had brightness 50 of 100, contrast 84, gains 50, black levels 80, preset 5 (6500K), sharpness 2
+    of 4, volume 50. Its list has no code that opens its own menu or presses its keys.
+  - The board keeps its settings without power: brightness 100, contrast 100, preset 1 and sharpness 0 were the same before and after a few
+    minutes off (2026-12-31), so the app need not send them at each start.
+  - The red, green and blue levels seem to matter only with the custom colours selected [user, 2026-12-31; to be checked again], probably our
+    Color: User (11). It would explain the red black level: 0 before that power-off, 80 after it, with the preset at 1. Until it is checked,
+    the menu keeps the levels and Color apart and offers all of them with every preset.
+  - Contrast 10 and 90 change the picture. **Brightness is only a black level**, also from the board's own wheel [user, 2026-12-31]: the
+    backlight stays at full.
+  - The backlight is made by another small board and cannot be dimmed yet: §8.
+  - Only address 0x37 is ever used: a scaler of this kind can also be reflashed over the same two wires.
 - **Menu knobs:** the upper one works the menu beside MENU 6, the lower one the menu beside MENU 7; lines on the
   LC panel join each knob to its key (the operator's manual's front panel drawing).
 - **Key map:** `fp_map_lc584` (`sw/panel/fp_map.c`), measured 2026-12-20: every key pressed and every knob turned
@@ -565,3 +591,73 @@ DisplayPort for now; the iPad 3 panel later.
   - The frame rate stays at 50 frames/s, the app's pacing. The small line at the bottom right shows frames/s,
     the CPU time of the last frame, and the layer redraws per second (0 while nothing changes).
   - Antialiased traces (`SCOPEGUI_AA=1`) now use 4× multisampling; not measured.
+
+## 8. The panel's backlight (open: always at full light)
+
+State of 2026-12-31: looked into, nothing built, left as it is.
+
+**The chain:** scope supply +5 V → controller board (PCB800869, RTD2556VD) → backlight board → LED strings of the panel. The controller
+board takes its 5 V straight from the scope's supply [user]. The same set is described in github.com/rucca0000-ux/ipd3 ("ipd3" below; one
+board measured there).
+
+**The board in our scope: YK-ZJB-V2** [photo], as ipd3 describes it:
+
+- The converter is marked HY5LI [user]. HY is Silergy's code for the **SY7200A** (the rest is year, week, lot) [data sheet AN_SY7200A]: input
+  2.8 to 30 V, LED current = 0.2 V / R3, enable off below 0.4 V and on above 1.5 V, dimming by PWM on the enable at **20 kHz to 1 MHz**.
+- The enable hangs on a line that the controller board pulls up to 5 V (10 k), through R2 (1 k): always on. The RTD2556 has no PWM on that
+  line. The test pad "PWM" is the enable itself. R4, empty, would join it to the controller's backlight-enable line.
+- R3 is 2.2 ohm here, 3.3 ohm on ipd3's board.
+
+**The panel** [LG data sheet LP097QX1-SPA1 rev 0; the label of ours is not checked]: 12 strings of 7 LEDs, 5 / 18.5 / 25 mA a string (min /
+typical / max) = 60 / 222 / 300 mA, 4.4 W and 440 cd/m² at 222 mA. Its logic takes 1.06 W at 3.3 V.
+
+**Light and power**, computed from the resistors, not measured (converters at 85 %):
+
+| board | LED current | a string | light | from +5 V | if 12 V is made in between |
+|---|---|---|---|---|---|
+| YK-ZJB-V2 (2.2 ohm) | 91 mA | 7.6 mA | about 180 cd/m² | 0.40 A | 0.48 A |
+| SP-EDP-V01-9.7 (1.1 ohm) | 182 mA | 15.2 mA | about 360 cd/m² | 0.83 A | 0.98 A |
+| the panel's typical value | 222 mA | 18.5 mA | 440 cd/m² | 1.04 A | 1.22 A |
+
+- Both boards stay inside the panel's limits. The panel's logic (about 0.25 A) and the controller board come on top.
+- The scope's PS9611 gives +5 V at 15 A nominal, 20 A at most (service manual, 4.6.1), so no other source is needed for this. What the
+  acquisition board and our boards take of it is not measured. A fuse of 3 A at the supply's end of the wires is advisable.
+- Dimming only takes away from these currents.
+
+**Two other boards are at hand:** SP-EDP-V01-9.7 (2024.12.23) has the same converter (HYHaB), its enable probably through a transistor Q1,
+no test pad. TLT-IPAD3 has a 16-pin driver without a marking, pads EN and PWM, and a pad "12V": only for a controller board that gives 12 V.
+
+**How it could be made brighter** (not done): by the resistor from the converter's FB pin to ground, LED current = 0.2 V / R.
+
+| board | change | LED current | a string | light | from +5 V |
+|---|---|---|---|---|---|
+| YK-ZJB-V2 | a second 2.2 ohm on top of R3 (1.1 ohm) | 182 mA | 15.2 mA | about 360 cd/m² | 0.83 A |
+| YK-ZJB-V2 | R3 = 0.91 ohm | 220 mA | 18.3 mA | about 435 cd/m² | 1.02 A |
+| SP-EDP-V01-9.7 | 5.6 ohm on top of R1 (0.92 ohm) | 218 mA | 18.1 mA | about 430 cd/m² | 1.01 A |
+
+- Not below 0.91 ohm: 0.67 ohm would be the panel's maximum (300 mA). The coil's peak current is then about 1.4 A; its rating is not known, so
+  check that coil and converter stay cool enough to touch. The converter limits at 2 A.
+- The SY7200A is strong enough: its data sheet's curves are taken with 0.3 A in 5 LEDs from 5 V (roughly 4.8 W out, 90 % efficiency); ours
+  would be 3.6 W (182 mA) or 4.4 W (220 mA). At 5 V: duty 75 % (limit 90 %), coil peak 1.2 or 1.4 A (limit 2 A at least), 20 V out (clamp
+  30 V). Heat, estimated: 0.2 to 0.33 W or 0.3 to 0.45 W (rated 0.6 W at 25 °C), the chip about 35 to 55 or 45 to 75 °C above the air around
+  it. So 182 mA has a good margin (the SP-EDP board runs the same chip there as it comes), 220 mA little in a warm case.
+- With more current a 10 µF 25 V ceramic on the empty C2 (YK-ZJB-V2) helps the input; the data sheet wants more than 4.7 µF there.
+- TLT-IPAD3: its driver is not known, so neither is the part that sets the current.
+- Before one board is put in another's place: check with an ohmmeter that supply and ground are on the same contacts of the 40-pin cable.
+
+**How it could be dimmed:**
+
+- An N-channel transistor (BSS138, 2N7002) at the backlight board: drain to the pad "PWM", source to ground (there and AI-64 P9_1), gate
+  through 1 k to the AI-64's **P9_14** (EHRPWM2 A, pad 0x178 mode 6), 100 k from gate to source. PWM at 25 kHz, inverted. While nobody drives
+  it the light is on, as now. R4 stays open.
+- In software: the pin and a `pwm-backlight` node in the device tree (the kernel has the driver), and Brightness in Screen Setup on it.
+- ipd3's own way is a patched firmware for the RTD2556 and a bridge at R4, 0.5 to 2 kHz. Not for us: tried on one board, other builds
+  differ, and a failed write needs a programmer on the flash chip.
+
+**To measure first:**
+
+1. The pad "PWM" to ground by a wire, scope on: the light must go out (R2 limits the current to 5 mA; 1 k in place of the wire leaves 0.42 V,
+   too near the limit).
+2. The voltage across the empty C2 beside it: 5 V, as ipd3 says, or 12 V, as the user suspects from a converter on the controller board.
+3. The voltage across R3: 0.2 V confirms the 91 mA.
+4. With the PWM running: the scope's noise with the light full and dimmed, since its load then switches at 25 kHz.

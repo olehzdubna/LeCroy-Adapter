@@ -10,7 +10,7 @@ the plain SDK without Edge AI) was built from this layer as of commit a03514b.
 
 | Recipe | What |
 |---|---|
-| `linux-bb.org_6.12.bbappend` | Kernel fragment `lc-adapter-usb.cfg`: `cdc_ether` (the RTEMS link), `rndis_host` (the BBB's USB boot), `cdc_ncm`, `usbmon` |
+| `linux-bb.org_6.12.bbappend` | Kernel fragment `lc-adapter-usb.cfg`: `cdc_ether` (the RTEMS link), `rndis_host` (the BBB's USB boot), `cdc_ncm`, `usbmon`. Patch `0001-drm-bridge-cdns-mhdp8546-add-i2c-over-aux.patch`: the DisplayPort output's I²C bus works, for the panel's controller board (DDC/CI, docs/20 §7) |
 | `lc-adapter-net` | systemd-networkd: `50-lc-adapter.network` gives the link 10.58.4.1/24 (matched on the host-side MAC of FreeBSD's CDC template); `51-lc-usbboot.network` gives every RNDIS device 10.58.5.1/24. dnsmasq `lc-usbboot.conf`: BOOTP and TFTP from `/srv/tftp/bbb` on 10.58.5.0/24 only, no DNS |
 | `lc-adapterd` | The adapter service (below): reboots the BBB at the AI-64's boot, runs the start commands, logs the BBB's console |
 | `dnsmasq_%.bbappend` | Leaves out the recipe's drop-in that switches off systemd-resolved's stub listener (our dnsmasq has no DNS) |
@@ -126,6 +126,9 @@ With it, the image starts the scope screen at boot in place of TI's demo:
 - `edgeai-init` (the demo) and `emptty` (Weston) are installed but disabled. `systemctl start edgeai-init` still runs
   the demo; the unit's `Conflicts=` stops the scope screen meanwhile, and `systemctl start scopegui` swaps back.
 - Its log, including every front-panel key and knob event, is `journalctl -u scopegui`.
+- It waits up to 15 s for the graphics chip's node, `/dev/dri/renderD128` (`ExecStartPre`). On 2026-12-31 the program started at 9.5 s, the
+  driver `pvrsrvkm` was ready at 11.7 s, and the screen ran at 18 frames/s in place of 50 until a restart: Mesa had found no graphics chip and drew in
+  software. The sign of it: "Running on a software rasterizer (LLVMpipe)" in the log and two threads `llvmpipe` in `top -H`.
 - The screen mode is in `/etc/scopegui/kms.json` (Qt's eglfs KMS configuration, which the unit names in
   `QT_QPA_EGLFS_KMS_CONFIG`): 1600x1200 on the DisplayPort output. The iPad 3 panel's controller board (RTD2556VD)
   prefers 2048x1536 at 205 MHz, but behind the active DP-to-HDMI adapter (Parade PS176) it shows nothing at that

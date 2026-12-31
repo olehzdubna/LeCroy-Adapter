@@ -271,6 +271,7 @@ QByteArray LcScreen::layerKey() const
 	for (const LcMenu &m : g.slot) {
 		str(m.title);
 		raw(m.list);
+		raw(m.more);
 		raw(m.items.size());
 		for (const QString &i : m.items)
 			str(i);
@@ -806,7 +807,11 @@ void LcScreen::drawMenu(QPainter &p, const LcMenu &m, int k)
 
 	p.setRenderHint(QPainter::Antialiasing, true);
 	p.setPen(cosmetic(frameInk, 1.2));
-	p.drawRoundedRect(r, 5, 5);
+	p.setBrush(bg);
+	for (const double d : { 5.0, 2.5, 0.0 })	// a stack of three sheets where the key opens more menus
+		if (d == 0 || m.more)
+			p.drawRoundedRect(r.translated(d, -d), 5, 5);
+	p.setBrush(Qt::NoBrush);
 	if (!m.title.isEmpty()) {	// the name, set into the top edge
 		const double tw = fm.horizontalAdvance(m.title);
 		const QRectF tr(r.center().x() - tw / 2 - 3, r.top() - lh / 2, tw + 6, lh);
