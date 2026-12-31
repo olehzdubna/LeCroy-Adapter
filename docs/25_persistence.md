@@ -14,8 +14,8 @@ Written 2026-12-28.
 
 | Menu | 1 | 2 | 3 | 4 | 5 | 6 (knob 1) | 7 (knob 2) |
 |---|---|---|---|---|---|---|---|
-| DISPLAY SETUP, off | | Persistence OFF / On | Dot Join OFF / On | trace labels | | | Grid intensity |
-| DISPLAY SETUP, on | | Persistence, and for how long | Persistence Setup | trace labels | | For trace | saturate at |
+| DISPLAY SETUP, off | | Persistence OFF / On | Dot Join OFF / On | trace labels | Screen Setup (docs/20 §7) | | Grid intensity |
+| DISPLAY SETUP, on | | Persistence, and for how long | Persistence Setup | trace labels | Screen Setup | For trace | saturate at |
 | PERSISTENCE | Last Trace OFF / On | Persist for 0.5, 1, 2, 5, 10, 20 s, Infinite | | Persist All traces / Top 2 | Using Analog / Color Graded | For trace 1–4, A–D, All | saturate at |
 
 - ANALOG PERSIST does the same as "Persistence". The settings start as in the original firmware: off, Last Trace on, Infinite,

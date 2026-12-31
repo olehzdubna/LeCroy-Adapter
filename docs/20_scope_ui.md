@@ -453,7 +453,7 @@ DisplayPort for now; the iPad 3 panel later.
   | CHANNEL n (COUPLING) | the manual's: Coupling DC 50 Ω, Grounded, DC 1 MΩ, Grounded, AC 1 MΩ, a list with a key up and one down; V/div Offset NORMAL, ECL (200 mV/div, +1.25 V), TTL (1 V/div, −3 V), as 9.3.0's data have them; BWL OFF, 25, 200 MHz (of this channel) | Probe Atten ×1 to ×10000, a list too; with a coding ring on the connector `Probe sensed` ×n instead. An AP020 FET probe (docs/12 §11.43): `Probe sensed` AP020 ×10, and Coupling DC 1 MΩ, Grounded, AC 1 MΩ, the probe's own | |
   | TRIGGER SETUP | type Edge, trigger on 1–4, Ext, Ext5, Line, coupling DC/AC/LFREJ/HFREJ/HF, one for each source (HF, the last, has the rising slope alone; a SMART type has none and makes AC of it), slope Pos/Neg/Window; MENU 5: mode Auto/Norm/Single/Stop, with Ext and Ext5 External DC 1MΩ/50Ω | level (key: zero), with Window its size (key: the smallest) | holdoff Off/Time/Evts |
   | TIMEBASE SETUP | the manual's TIMEBASE group for the LC584: Sampling, Sample Clock, Channel Use, Peak Detect (SELECT SEGMENT with Sequence), what is acquired | Sequence | Record up to |
-  | DISPLAY SETUP | persistence (docs/25 §1), Dot Join, trace labels | For trace (persistence) | grid intensity, or saturate at (persistence) |
+  | DISPLAY SETUP | persistence (docs/25 §1), Dot Join, trace labels, Screen Setup | For trace (persistence) | grid intensity, or saturate at (persistence) |
   | MATH SETUP, UTILITIES | the traces A–D and the CAL BNC: docs/22 §3; MATH SETUP, DEMODULATION: docs/23 §4 | | |
   | CURSORS/MEASURE | cursors and parameters: docs/24 §1 | | |
   | SHOW STATUS | pages of text in place of the grid: docs/26 | | |
@@ -481,8 +481,22 @@ DisplayPort for now; the iPad 3 panel later.
     simulator (`struct wave_sim_own`); 2400 more in a longer run.
   - **On the scope** (scopegui r0.64, firmware 1230-1759, 2026-12-30), the CAL BNC on input 4, the others off: squares of 500 Hz to
     2 MHz, 50 mV to 1 V, and 25 ns pulses at 50 kHz and 1 MHz, 11 signals, all right, in 0.43 to 0.87 s and 10 to 18 frames.
-    25 ns at 500 Hz, 0.001 %, is shown right too, as "single pulses" (r0.63 named it 170 Hz). Not tried there: several
-    channels at once, DC, no signal, the key on the panel.
+    25 ns at 500 Hz, 0.001 %, is shown right too, as "single pulses" (r0.63 named it 170 Hz).
+  - **With a signal generator** (`tools/auto584.py`, 70 s; channel 3, r0.72, firmware 1231-1201, 2026-12-31), 20 signals, 0 bad: sines of 10 Hz to
+    100 MHz and 8 mV to 4 V, squares of 10 V and at 25 MHz, 0.5 V on 2 V DC, a ramp all below 0, pulses of 100 ns to 1 µs with 0.1 and 5 %, gaps
+    of 200 ns, bursts, 2 V DC, nothing (±1 mV); 0.2 to 1.3 s. 3 Hz, below what it is made for, ends without a trigger. Until firmware 1231-1130 the
+    signals on 2 V DC sometimes came out wrong, by the first record after a V/div change (docs/12 §11.53).
+  - Not tried on the scope: several channels at once, the key on the panel.
+- **Brightness and contrast** (DISPLAY SETUP, MENU 5, Screen Setup; `sw/scopegui/gamma.cpp`): Brightness 20 to 100 % on the upper menu knob,
+  Contrast 0 to 100 % on the lower one, in steps of 5 %; their keys set 100 % and 50 %, the picture as drawn. The original's DISPLAY group has
+  nothing like it.
+  - They go into the gamma table of the AI-64's display output (tidss: 256 steps, 1024 in the chip), through DRM's `SETGAMMA` on the device
+    that Qt's eglfs has open. Nothing is drawn differently, so it costs no time.
+  - Output = brightness × input ^ p, for red, green and blue alike, p from 0.5 at 0 % contrast over 1 at 50 % to 2 at 100 %: black stays black,
+    more contrast makes the dim things (grid, weak persistence) darker against the traces, less makes them lighter.
+  - **It is the picture, not the backlight.** For that the panel's controller would have to take DDC/CI; the PS176 adapter passes it on
+    [datasheet], the AI-64's DisplayPort driver (`cdns-mhdp8546`) refuses I²C over AUX. Whether the RTD2556 board answers is not known.
+  - Kept in `/var/lib/scopegui/screen.ini`, 3 s after the last turn. On a desktop there is no such table, and a notice says so.
 - **Menu knobs:** the upper one works the menu beside MENU 6, the lower one the menu beside MENU 7; lines on the
   LC panel join each knob to its key (the operator's manual's front panel drawing).
 - **Key map:** `fp_map_lc584` (`sw/panel/fp_map.c`), measured 2026-12-20: every key pressed and every knob turned

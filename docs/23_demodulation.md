@@ -132,15 +132,49 @@ the DSPs are not needed for that.
 Since then (firmware 1220-2104, scopegui r0.18): dm_run on the AI-64's A72 takes 29–35 ms for the seven records
 of the host bench (QPSK at 10 MHz, BPSK to 16-QAM at 70 MHz; 59–73 ms before, the same results to 4–5 digits).
 The next record is asked for before the last is demodulated and the plot is redrawn only when a record comes in,
-so the request's own 85–90 ms (about 11 constellations a second) should be the limit; not yet seen live without a
-modulated source. `roll584.py` and `longrec584.py` pass again on this firmware (6003 points in 6.00 s, 0 gaps,
+so the request's own 85–90 ms (about 11 constellations a second) should be the limit; live: §6. `roll584.py` and `longrec584.py` pass again on this firmware (6003 points in 6.00 s, 0 gaps,
 0 blocks lost; 65535 samples in 81–98 ms from 0.5 to 100 ns).
 
-## 6. Open
+## 6. With a real modulated carrier (2026-12-31, firmware 1231-1130, scopegui r0.72)
 
-- A test with a real modulated signal needs a source (a vector signal generator, an SDR or an arbitrary waveform
-  generator).
-- The live rate with the overlapped requests, with a modulated source (§5).
+A Rigol DG992 (docs/12 §11.51), its output 1 by a plain cable on channel 3, 1 MΩ, ±0.4 V.
+
+**`tools/demod584.py HOST CH GENERATOR [CASE...]`**, half a minute. The generator plays 16380 points at 60 MSa/s over and over: 273 symbols of a
+fixed random series at 1 MBd, or 1365 at 5 MBd, made as a spectrum so that the wave has no seam. What the generator takes off by holding its
+points is made up for, and its time from point to point is chosen so that it gives nothing at the frequency that would fold onto the carrier at
+50 MS/s. The records are taken as the screen takes them; `dm_run()` on the PC demodulates them, and its symbols are compared with those sent. Three
+records a case at 200 mV/div:
+
+| Case | Wrong symbols | EVM | MER | Phase error |
+|---|---|---|---|---|
+| BPSK, 10 MHz, 1 MBd, roll-off 0.35 | 0 of 3831 | 0.77 % | 42.3 dB | 0.31° |
+| QPSK, the same | 0 of 3831 | 1.00 % | 40.0 dB | 0.38° |
+| 8PSK, the same | 0 of 3832 | 0.99 % | 40.1 dB | 0.40° |
+| 16-QAM, the same | 0 of 3831 | 1.16 % | 38.7 dB | 0.60° |
+| QPSK, 15 MHz, 5 MBd, roll-off 0.25 | 0 of 6005 | 1.65 % | 35.7 dB | 0.67° |
+| 16-QAM, the same | 0 of 6006 | 2.12 % | 33.5 dB | 1.18° |
+| QPSK at 10 MHz, the decoder set to 10.3 MHz and 1.01 MBd | 0 of 3831 | 1.01 % | 39.9 dB | 0.45° |
+| QPSK at 10 MHz, ±20 mV, 0.2 divisions | 0 of 3832 | 13.6 % | 17.3 dB | 5.6° |
+
+- A simulation of generator and scope with 8 bits and noise of 0.8 counts gives the same EVM within 0.2 % (the smallest signal 11.9 %): it is the
+  scope's resolution and noise, not the decoder.
+- The carrier is found 0.7 to 1.0 ppm high, the symbol rate within 2 ppm: the two instruments' clocks.
+
+**On the screen**, find carrier on, channel 3 at its default of 500 mV/div, so 1.6 divisions high: BPSK 1.81 %, QPSK 1.84 %, 8PSK 1.82 %, 16-QAM
+2.32 %, 16-QAM with 5 MBd 5.07 % (2.12 % at 200 mV/div above). The more of the screen's height the signal fills, the better.
+
+| | |
+|---|---|
+| ![BPSK, 10 MHz, 1 MBd](img/lc584_demod_bpsk_1mbd.png) | ![QPSK, 10 MHz, 1 MBd](img/lc584_demod_qpsk_1mbd.png) |
+| ![8PSK, 10 MHz, 1 MBd](img/lc584_demod_8psk_1mbd.png) | ![16-QAM, 10 MHz, 1 MBd](img/lc584_demod_16qam_1mbd.png) |
+| ![16-QAM, 15 MHz, 5 MBd](img/lc584_demod_16qam_5mbd.png) | |
+
+**Rate:** 12 constellations a second with 65535 points (dm_run 29 to 31 ms), 13 with the 20 360 points of 5 MBd: there dm_run takes 46 ms, for more
+symbols at less decimation, and the drawing up to 27 ms.
+
+## 7. Open
+
+- Carriers above 15 MHz, symbol rates above 5 MBd, signals with noise or multipath, one that is not made of a repeated wave.
 - More modulations (OQPSK, π/4-DQPSK, 32/64-QAM, GMSK), an eye diagram, a symbol table, and the spectrum with the
   occupied bandwidth.
 - If longer records or faster updates are wanted, the filtering could move to the AI-64's C7x/C66x DSPs.

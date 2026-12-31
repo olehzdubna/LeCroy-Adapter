@@ -1604,13 +1604,23 @@ static void test_lc584_ext(void)
 	CHECK(lc584_smart_set(&r, LSM_EDGE, 0, 0) == 0 && lc584_hold_set(&r, 0, 3) == 0);
 	CHECK(lc584_trig_set(&bus, &r, LC584_SRC_LINE, false, LTC_DC, 0, lc584_delay, &m) == 0 && m.lmst[0x17] == 0x82 && m.lmst[0x18] == 0x30);
 	CHECK(lc584_hold_set(&r, 0, 0) == 0);
-	/* their paths against a channel's 12.4 ns, in samples of 500 ps; only the fraction is left of it */
+	/* the relays get their time, but only when one moved */
+	for (i = 0; i < 6; i++) {
+		static const uint8_t set[6] = { 0, 1, 1, 0, 2, 0 };	/* bit 0 the divider, bit 1 50 ohm */
+		const uint64_t t0 = m.t_ns;
+
+		r.allow_50ohm = true;
+		CHECK(lc584_ext_set(&bus, &r, set[i] & 1, set[i] >> 1) == 0);
+		CHECK(lc584_trig_set(&bus, &r, LC584_SRC_EXT, false, LTC_DC, 8192, lc584_delay, &m) == 0);
+		CHECK((m.t_ns - t0 >= LC584_EXT_RELAY_MS * 1000000u) == (i > 0 && set[i] != set[i - 1]));
+	}
+	/* their paths against a channel's 12.4 ns, in samples of 500 ps; only the fraction is left of it. A shorter one is less late */
 	CHECK(lc584_rate_set(&r, 2) == 0);
 	for (i = 0; i < 3; i++) {
 		CHECK(lc584_trig_set(&bus, &r, i == 0 ? 2 : i == 1 ? LC584_SRC_EXT : LC584_SRC_LINE, false, LTC_DC, 8192, lc584_delay, &m) == 0);
 		pos[i] = lc584_trig_pos(&r, &ai);
 	}
-	CHECK(fabs(remainder(pos[1] - pos[0] - (10.367 - 12.4) / 0.5, 1)) < 0.003 && fabs(remainder(pos[2] - pos[0] + 12.4 / 0.5, 1)) < 0.003);
+	CHECK(fabs(remainder(pos[1] - pos[0] - (12.4 - 10.367 + 1.8) / 0.5, 1)) < 0.003 && fabs(remainder(pos[2] - pos[0] - 12.4 / 0.5, 1)) < 0.003);
 	/* 50 ohm: only with the overload watch, which takes it off again; until it is set anew */
 	r.allow_50ohm = false;
 	CHECK(lc584_ext_set(&bus, &r, false, true) == -EPERM && !r.ext.ohm50 && m.lc_trtv == 0xa0);

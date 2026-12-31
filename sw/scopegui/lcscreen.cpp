@@ -128,6 +128,8 @@ LcScreen::LcScreen(Scope *s) : QOpenGLWindow(QOpenGLWindow::NoPartialUpdate), sc
 		setFormat(f);
 	}
 	setTitle("scopegui");
+	// only once the output runs in its mode
+	connect(this, &QOpenGLWindow::frameSwapped, scope, &Scope::applyLight, Qt::SingleShotConnection);
 	font.setFamilies({ "Liberation Mono", "DejaVu Sans Mono" });
 	font.setStyleHint(QFont::TypeWriter);
 	font.setPixelSize(13);

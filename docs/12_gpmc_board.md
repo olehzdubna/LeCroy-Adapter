@@ -3860,7 +3860,8 @@ and the adapter's netlist with BCK at 20 MHz (`sim.py`, three delay corners).
   rising ones, at 10 kHz to 2 MHz; with the threshold itself in the wave's middle all of 160 came at the rising edge. So
   `lc584_two_levels()` does not move it for HF. That is why it answers to smaller signals too.
 - HF passes only every 4th edge to the trigger chip (§11.48).
-- Not tried: channels 1 to 3; HF at the frequencies it is for, 300 MHz and more; the corner of AC (10 Hz in the manual).
+- With sine waves of a generator on channel 3 (§11.51): HFREJ 49 kHz, LFREJ 55 kHz, AC 4.9 Hz (10 Hz in the manual); DC and HF up to 100 MHz.
+- Not tried: channels 1 and 2; HF at the frequencies it is for, 300 MHz and more.
 
 ### 11.48 Hold-off
 
@@ -3895,8 +3896,8 @@ and the adapter's netlist with BCK at 20 MHz (`sim.py`, three delay corners).
   - Sync 82 with cond 02 gives the manual's numbers, but the trigger is no longer at the edge: most likely at the timer's end, as
     in 9.3.0's modes that delay by time.
   - A program written again needs T1 and the time register as well before MCLR: with lat, cond, sync and MCLR alone the time was lost.
-- Not tried: channels 1 to 3; times below the CAL signals' 500 ns against edges that are closer; signals of several pulses; over 1 s and
-  1 000 000 events.
+- With bursts of 50 pulses on channel 3 (§11.51) by time always the first pulse of a burst, by events the count goes on from burst to burst.
+- Not tried: channels 1 and 2; times below the CAL signals' 500 ns against edges that are closer; over 1 s and 1 000 000 events.
 
 ### 11.49 Window
 
@@ -3954,8 +3955,9 @@ and the adapter's netlist with BCK at 20 MHz (`sim.py`, three delay corners).
   the adapter's word 0xA0 has always had that, 9.3.0 writes 0xA2 without a TV source.
 - **50 Ω at EXT:** its overload is bit 12 of SDROV. The board opens the 50 Ω itself for as long as that lasts [schematic]; the adapter then goes to
   1 MΩ, as 9.3.0 does, and the screen says so (`WAVE_CH_EXT_OVERLOAD`).
-- **The trigger's place** [read]: 9.3.0 adds each source's path: 12.4 ns for a channel (its records here have none, that is the default),
-  10.367 ns for EXT, 0 for line. The mark moves by the difference: −2.03 ns for EXT, −12.4 ns for line.
+- **The trigger's place** [read]: 9.3.0 has a path for each source: 12.4 ns for a channel (its records here have none, that is the default),
+  10.367 ns for EXT, 0 for line. A trigger is late by its path, so with a shorter one less is to be taken off: the mark moves by +2.03 ns for EXT
+  and +12.4 ns for line. Until firmware 1230-2044 both had the wrong sign (§11.52).
 - **SMART types** take Ext and Ext5, not Line. The screen goes to the active channel then; the model keeps the mains an edge trigger.
 - **Simulator:** a signal of its own at EXT (`wave_sim.ext`, nothing by default) and mains of 59.98 Hz.
 - **Test:** `tools/line584.py HOST [CH]` for the mains, without a signal: time stamps of a sequence, the two slopes, hold-off, the hum of an open
@@ -3972,4 +3974,146 @@ and the adapter's netlist with BCK at 20 MHz (`sim.py`, three delay corners).
     falling one, as the manual has it [inferred]. A wire next to the other leg of a split-phase supply would turn that over; not checked
     with a transformer.
 - **EXT's record as the adapter reads it** there: 3206.1 codes/V, 0 V at 8212 ± 90, divider 5.378, path 10.367 ns: the values above.
-- **EXT is not yet tried on the scope:** levels against a known voltage, both ranges, the mark's place, the 50 Ω and its overload.
+- **EXT on the scope:** §11.52.
+
+### 11.51 The triggers with a signal generator
+
+A Rigol DG992 on another computer's USB, its output 1 by a plain cable on channel 3 at 1 Mohm, ±0.4 V, 200 mV/div (2026-12-31, firmware 1230-2044).
+
+- **`tools/dg900.py`** controls the generator by SCPI through ssh and that computer's `/dev/usbtmc0`; that user needs a udev rule for it. Its class
+  `Generator` takes levels as with nothing connected, so a 50 Ω input gets half of them and never more; it sets nothing beyond its limit, and
+  switches both outputs off when it is done, whatever went wrong.
+- **What this generator does otherwise than its guide says** [measured, firmware 00.02.06]:
+  - Points of a waveform (`DATA:DAC16`) are signed 16-bit numbers with 0 in the middle, not 0 to 3FFF. It takes them in sequence mode only; in
+    arbitrary mode its USB port drops out for a moment. That mode always is for both outputs.
+  - After loaded points its sine is a quarter of the wave, over and over, also when set again; square, ramp and pulse are right. Sine, square,
+    another sine, sine brings it back; the class does that.
+  - Burst values are taken with burst on only; APPLy takes 30 MSa/s for a sequence, SRATe 60.
+- **`tools/gen584.py HOST CH GENERATOR [odd] [bursts] [filters]`**, 40 s. All as it should be:
+- **One odd pulse of each kind** in a wave of 320 pulses of 200 ns, 1 us apart. The test tells from a record where in the wave it was taken. Each
+  trigger came 20 times of 20 at its own pulse and at no other, on average within 2 ns of its place (single ones scatter by 3 ns: samples of 10 ns):
+
+  | Trigger | finds |
+  |---|---|
+  | width < 150 ns | the one of 100 ns |
+  | width > 300 ns; < 500 and > 300 ns | the one of 400 ns |
+  | width < 150 or > 300 ns | both of them |
+  | negative width < 500 ns; interval < 700 ns | the extra pulse, 500 ns after the one before |
+  | negative width > 1.2 us; interval > 1.5 us | the edge after the missing pulse and after the runt |
+  | dropout > 1.4 us | 1.4 us after the last edge before those two |
+  | runt between -1.2 and +1 div, any width and < 300 ns | the one of 0.4 of the height |
+  | slew rate from -1 to +1 div > 50 ns | the one that rises in 200 ns; +14 ns, it rises in steps of 20 ns |
+
+- **Hold-off with bursts** of 50 pulses of 1 MHz, one burst every 100 us:
+  - Without one the triggers of a sequence come on any pulse, 32 to 68 us apart.
+  - 60 us: all 100 us apart, on the first pulse of each burst.
+  - 49 and 99 events: 100 and 200 us apart. 50 events: 101 us, and 151 us when the count goes over the end of a burst. 7 events: always a multiple
+    of 8 edges.
+- **The couplings with sine waves**, the distance between the highest and the lowest level that triggers against the wave's height:
+
+  | Coupling | Height that is left | Corner |
+  |---|---|---|
+  | HFREJ | 5 kHz 0.97, 20 kHz 0.90, 40 kHz 0.77, 60 kHz 0.63, 100 kHz 0.44 | 49 kHz |
+  | LFREJ | 15 kHz 0.26, 30 kHz 0.48, 50 kHz 0.67, 80 kHz 0.81, 1 MHz 0.99 | 55 kHz |
+  | AC | 5 Hz 0.72, 10 Hz 0.89, 20 Hz 0.97, 1 kHz 1.00 | 4.9 Hz |
+  | DC | 10 Hz 1.01, 1 MHz 0.99, 10 and 60 MHz 0.98, 100 MHz 0.96 | |
+  | HF | 1 and 10 MHz 1.10, 60 MHz 1.14, 100 MHz 1.15: no hysteresis (§11.47) | |
+
+  Half the hysteresis at 10 kHz is 0.12 divisions here; the 0.30 of §11.36 are for edges.
+- Not tried: channels 1, 2 and 4 with it; a channel at 50 Ω. EXT: §11.52.
+
+### 11.52 EXT with a signal generator
+
+The same generator, output 1 on channel 3, output 2 on EXT, by cables of the same length (2026-12-31, firmware 1230-2044). Both outputs give the
+same signal, so the channel shows where on it the trigger was. They are in step only if told so (`PHAS:SYNC`) after both are on.
+
+- **`tools/ext584.py HOST CH GENERATOR [levels] [ext5] [marks] [small] [smart] [ohm50]`**, a minute. The level at which it triggers is taken from
+  the time on a triangle of 2 kHz, without the channel's gain and offset.
+- **Levels** against the one set, seven of them on each slope:
+
+  | Input | rising | falling | at most |
+  |---|---|---|---|
+  | Ext, ±1 V | 0.996, −12 mV | 0.989, +19 mV | 32 mV off |
+  | Ext5, ±4.5 V | 0.986, −54 mV | 0.983, +97 mV | 172 mV off |
+  | Ext at 50 Ω, ±0.45 V | 0.997, −11 mV | 0.991, +19 mV | 24 mV off |
+  | Window 0 ± 0.5 V | +0.486 V | −0.475 V | |
+  | Window 0.2 ± 0.3 V | +0.487 V | −0.081 V | |
+
+- **The smallest signal** that triggers every time: 80 mV peak to peak, at 1 and at 100 MHz. ±0.4 V trigger 10 times of 10 from 1 to 100 MHz.
+- **Corners:** HFREJ 55 kHz, LFREJ 50 kHz, AC 5 Hz, as the channels'.
+- **SMART types** on Ext: width < 150 and > 300 ns, interval < 700 ns, runt, slew rate > 50 ns, each 20 times of 20 at its own pulse (§11.51).
+- **The mark was 5.87 ns early**, −5.8 to −6.1 ns by slope and range, 0.09 ns rms. With the cables changed over at the generator −5.7 to −5.9 ns: so
+  this is the scope's, and the generator's outputs are 0.06 ns apart. 4.07 ns of it was the path's wrong sign. `LC584_EXT_SKEW_PS`, +1.8 ns, is the
+  rest; where that comes from is open. With it (firmware 1231-1130) the mark is off by −0.09 to +0.26 ns, 0.09 ns rms.
+- **The divider's relay:** the first trigger after a change from Ext to Ext5 was at any level, 8 or 9 times of 12; 50 ms later at the right one.
+  `lc584_trig_set()` now waits 50 ms when a relay of EXT has moved: 12 of 12 first triggers are right, within 0.11 V at +3 V.
+- **The whole test with firmware 1231-1130:** 0 bad, the other values as above.
+- Not tried: the overload at 50 Ω; a mark against edges of other heights.
+
+### 11.53 The first record after a V/div change
+
+Found with AUTO SETUP and a signal generator (2026-12-31): a square of 0.5 V on 2 V DC sometimes ended without a trigger, its middle 0.26 V off,
+and 2 V DC was taken for a signal.
+
+- **The input after a relay moved** (channel 3, 2 V DC, records without a trigger, started right after the command's answer):
+
+  | Change | Attenuator | The trace |
+  |---|---|---|
+  | 2 V or 5 V/div → 0.2 V/div, −9.84 div | moves | 132 counts off for 0.5 to 0.7 ms, then right |
+  | 1 V → 0.5 V/div, −4 div | moves | 115 counts off for as long |
+  | 0.2 V/div, −9.84 div → 2 V/div | moves | 86 counts off at first in at least one record of 8, less than 0.5 ms |
+  | 0.5 V/div, −4 div → 1 V/div | moves | right from the first sample |
+  | 0.2 V/div, 0 → −9.84 div; 0.5 → 0.2 V/div | stays | right from the first sample |
+
+- **A trigger makes it likely to be seen:** the trace's way to its new place is an edge through the level, so the first record is of just that.
+- **Measured** with AUTO SETUP's own commands and requests, one after the other without a pause, 104 rounds from 2 to 0.2 V/div: 91
+  wrong records of 624, the first ones at 0.2 V/div. In most of AUTO SETUP's own runs there was none.
+- **Firmware 1231-1201:** after a frame that changes a relay bit (`LFE_RELAYS`: attenuators, DC, 1 MΩ, 50 Ω, clamp) nothing is acquired for 6 ms
+  (`l584_hold()`, the same hold as after a probe's setting and the zero correction). The same 104 rounds: 0 wrong of 624 records.
+- Not tried: the other channels; how long AC coupling takes.
+
+### 11.54 The frequency response up to 100 MHz
+
+`tools/freq584.py HOST CH GENERATOR [ranges] [limits] [ohm50]`, 40 s: sine waves of the generator, output 1 on channel 3 by a plain cable, 1 MΩ
+(2026-12-31, firmware 1231-1201). The height is that of the sine that fits the samples best. A second run gave the same within 0.04 dB.
+
+- **1 MΩ, full bandwidth,** dB against 1 kHz, by the attenuator's position:
+
+  | Attenuator | V/div | 1 MHz | 10 MHz | 20 MHz | 30 MHz | 50 MHz | 70 MHz | 100 MHz |
+  |---|---|---|---|---|---|---|---|---|
+  | /1 | 2 to 50 mV | 0.00 | −0.25 | −0.69 | −1.16 | −1.84 | −1.97 | −2.61 |
+  | /10 | 100 to 500 mV | +0.09 | −0.30 | −1.06 | −1.77 | −2.79 | −3.52 | −4.35 |
+  | /100 | 1 to 10 V | +0.13 | −0.14 | −0.92 | −1.68 | −2.96 | −4.04 | −5.43 |
+
+  - The V/div of one position are alike within 0.2 dB; 2 mV/div is 0.5 dB lower at 100 MHz (the manual: 200 MHz there, at 50 Ω).
+  - From 1 kHz to 1 MHz all are within 0.15 dB, so the attenuators are compensated.
+  - At 1 kHz the height is −1.5 to +0.4 % off the generator's, which is good to 1 % + 1 mV.
+- **This is not the scope's own curve.** The cable's end is open. The generator's edge reaches 92 % there, stays, and gets the rest 10 ns later, so
+  something comes back from the generator's end. The generator itself is good to 0.3 dB up to 25 MHz and 1 dB above 40 MHz only.
+- **At 50 Ω** (`ohm50`, the cable ends as it should, 40 mV to 1 V p-p at the input), dB against 1 kHz, and the 1 MΩ curves less that:
+
+  | | 1 MHz | 10 MHz | 20 MHz | 30 MHz | 50 MHz | 70 MHz | 100 MHz |
+  |---|---|---|---|---|---|---|---|
+  | 50 Ω, mean of 10, 50, 100 and 500 mV/div | −0.04 | −0.12 | −0.20 | −0.26 | −0.34 | −0.86 | −2.53 |
+  | 1 MΩ /1, less it | +0.05 | −0.11 | −0.47 | −0.87 | −1.45 | −1.05 | −0.07 |
+  | 1 MΩ /10, less it | +0.13 | −0.18 | −0.86 | −1.51 | −2.45 | −2.66 | −1.82 |
+  | 1 MΩ /100, less it | +0.17 | −0.03 | −0.71 | −1.41 | −2.62 | −3.18 | −2.90 |
+
+  - The four V/div at 50 Ω are alike within 0.2 dB up to 70 MHz and 0.5 dB at 100 MHz; at 1 kHz they show 0.3 to 0.6 % less than half the
+    generator's height.
+  - **/1 loses nothing of its own that shows:** a dip of 1.45 dB at 50 MHz that is gone at 100 MHz is what an open cable of 5 ns at a source of 60 Ω does.
+  - **The drop at 100 MHz** is there at 50 Ω and at 1 MΩ, 0.7 dB of it between 90 and 100 MHz, too steep for an amplifier made for 1 GHz. So probably it
+    is the generator's end of the range, more than its data sheet allows; not proven.
+- **The difference between the positions is real:** at one and the same generator setting /10 is 0.5 dB below /1 at 20 MHz and 1.75 dB at 100 MHz, /100 0.5
+  and 3.2 dB. Two models fit what is left, within 0.1 to 0.2 dB rms: 20 to 30 pF more at the input than /1 has, or a pole of the path's own at 100 to 130 MHz.
+  A 50 Ω end at the BNC with the channel at 1 MΩ would tell them apart: 0.6 to 1 dB less than /1 at 100 MHz, or 2 to 3 dB.
+- **The bandwidth limits** at 200 mV/div, dB against full bandwidth at the same frequency, so without the generator and the cable:
+
+  | Limit | 10 MHz | 15 MHz | 20 MHz | 26 MHz | 30 MHz | 40 MHz | 60 MHz | 100 MHz |
+  |---|---|---|---|---|---|---|---|---|
+  | 25 MHz | −0.80 | −1.57 | −2.48 | −3.59 | −4.31 | −6.03 | −8.84 | −13.0 |
+  | 200 MHz | −0.10 | −0.11 | −0.13 | −0.15 | −0.17 | −0.23 | −0.41 | −1.01 |
+
+  25 MHz: 3 dB less at 22.8 MHz.
+- The tool's limits for "bad" were set after the first run; they show a change, not that the manual's 500 MHz ("typical, at the probe's tip") are met.
+- Not tried: the cable with a 50 Ω end at 1 MΩ, the other channels, above 100 MHz.

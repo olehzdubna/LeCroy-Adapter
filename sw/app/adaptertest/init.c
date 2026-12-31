@@ -1022,10 +1022,18 @@ static unsigned l584_zero_due(void)
 	return due ? in : first;
 }
 
+/* no acquisitions for the next ms: an input settles, perhaps another one still longer */
+static void l584_hold(unsigned ms)
+{
+	const uint64_t until = rtems_clock_get_uptime_nanoseconds() + ms * 1000000ull;
+
+	if (ms > 0 && until > zc.hold_ns)
+		zc.hold_ns = until;
+}
+
 static int l584_zero(unsigned inputs)
 {
 	const uint64_t t0 = rtems_clock_get_uptime_nanoseconds();
-	uint64_t hold_end;
 	unsigned k, done, hold = 0;
 	int rv;
 
@@ -1041,9 +1049,7 @@ static int l584_zero(unsigned inputs)
 		if (p == 0 && hold < ZERO_HOLD_AC_MS)
 			hold = lregs.cpl[k] == CPL_AC1M ? ZERO_HOLD_AC_MS : ZERO_HOLD_DC_MS;
 	}
-	hold_end = rtems_clock_get_uptime_nanoseconds() + hold * 1000000ull;
-	if (hold_end > zc.hold_ns)	/* a FET probe may still settle (l584_vert) */
-		zc.hold_ns = hold_end;
+	l584_hold(hold);
 	zc.runs++;
 	zc.fails += rv != 0;
 	zc.rv = rv;
@@ -1206,12 +1212,13 @@ static double l584_probe_vdiv(const struct probus *p)
 
 /*
  * lc584_vert_var() with the probe that is on the input: a FET probe has the coupling and the offset, the input is at
- * 50 ohm with none. Grounded is the input's own. The caller has the lock.
+ * 50 ohm with none. Grounded is the input's own. The caller has the lock. After a relay moved nothing is acquired until it
+ * is quiet: the way of the trace to its new place would trigger.
  */
 static int l584_vert(int k, double vdiv, enum m93xx_coupling cpl, float off, uint32_t bwl)
 {
+	const uint32_t was = lregs.fe[k];
 	struct probus *p = &pb[k].p;
-	uint64_t until;
 	int rv, ms;
 
 	if (p->on) {	/* also what then fails: a probe being pulled off gets no answer, and the input has it afterwards */
@@ -1234,10 +1241,10 @@ static int l584_vert(int k, double vdiv, enum m93xx_coupling cpl, float off, uin
 			return ms;
 		}
 		rv = lc584_vert_var(&bus, &lregs, k, vdiv, CPL_DC50, (float)((double)p->own / vdiv), bwl, delay_ms, NULL);
-		until = rtems_clock_get_uptime_nanoseconds() + (unsigned)ms * 1000000ull;
-		if (ms > 0 && until > zc.hold_ns)
-			zc.hold_ns = until;
+		l584_hold((unsigned)ms);
 	}
+	if (((was ^ lregs.fe[k]) & LFE_RELAYS) != 0)
+		l584_hold(LFE_RELAY_MS);
 	if (rv >= 0) {
 		pb[k].known = true;
 		pb[k].cpl = (uint8_t)cpl;
@@ -4334,7 +4341,7 @@ static void l584_delay_us(unsigned us)
 	rtems_counter_delay_nanoseconds(us * 1000u);
 }
 
-/* the delay lines' factory curves; with log also the EEPROM's bytes, 32 a line, as far as they are not all alike */
+/* the delay lines' factory curves; with log also all of the EEPROM's bytes, 32 a line: a copy for a new chip */
 static int l584_std_load(model_log_fn log)
 {
 	static uint8_t ee[LC584_EE_SIZE];
@@ -4346,10 +4353,6 @@ static int l584_std_load(model_log_fn log)
 	if (rv != 0)
 		return rv;
 	for (i = 0; log != NULL && i < LC584_EE_SIZE; i += 32) {
-		for (k = 1; k < 32 && ee[i + k] == ee[i]; k++)
-			;
-		if (k == 32)
-			continue;
 		log(NULL, "ee %03x ", i);
 		for (k = 0; k < 32; k++)
 			log(NULL, "%02x", ee[i + k]);
@@ -4427,6 +4430,8 @@ static int cmd_trig584(int argc, char **argv)
 		rv = l584.hw ? l584_trig_apply() : lc584_trig_off(&bus, &lregs, delay_ms, NULL);
 	} else if (argc == 3 && lc584_ready && strcmp(argv[1], "ext50") == 0) {
 		rv = lc584_ext_set(&bus, &lregs, lregs.ext.div5, strcmp(argv[2], "on") == 0);
+		if (rv == 0 && l584.hw && l584.src == LC584_SRC_EXT)
+			rv = l584_trig_apply();		/* waits for the relay */
 		printf("trig584: EXT on %s\n", lregs.ext.ohm50 ? "50 ohm" : "1 Mohm");
 		return rv != 0;
 	} else if (argc >= 3 && l584.hw && strcmp(argv[1], "cpl") == 0) {

@@ -1,7 +1,12 @@
 #include "scope.h"
+#include "gamma.h"
 
 #include <QDebug>
+#include <QDir>
+#include <QFileInfo>
+#include <QGuiApplication>
 #include <QProcess>
+#include <QSettings>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -114,6 +119,10 @@ QString lcCoupling(int coupling, bool longName)
 	}
 }
 
+// Screen Setup, in %: with less brightness the menus could not be read any more to turn it up again
+static const char kLightFile[] = "/var/lib/scopegui/screen.ini";
+static const int kBrightMin = 20, kBright = 100, kContrast = 50;
+
 Scope::Scope(QObject *parent)
     : QObject(parent), u(new struct ui), sim(new struct wave_sim), map(&fp_map_9304), mapName("9304"),
       frame(WAVE_FRAME_MAX), dmRes(new struct dm_result)
@@ -165,6 +174,18 @@ Scope::Scope(QObject *parent)
 	connect(&wl, &ScopeLink::commandDone, this, &Scope::adapterDone);
 	reconnect.setSingleShot(true);
 	connect(&reconnect, &QTimer::timeout, this, [this] { wl.connectTo(adapterHost); });
+	lightTimer.setSingleShot(true);
+	lightTimer.setInterval(40);
+	connect(&lightTimer, &QTimer::timeout, this, &Scope::applyLight);
+	lightSave.setSingleShot(true);
+	lightSave.setInterval(3000);
+	connect(&lightSave, &QTimer::timeout, this, &Scope::saveLight);
+	if (QGuiApplication::platformName() == "eglfs") {
+		const QSettings kept(kLightFile, QSettings::IniFormat);
+
+		brightness = qBound(kBrightMin, kept.value("brightness", kBright).toInt(), 100);
+		contrast = qBound(0, kept.value("contrast", kContrast).toInt(), 100);
+	}
 }
 
 Scope::~Scope()
@@ -843,6 +864,9 @@ LcGroup Scope::group()
 	case G_DISPLAY:
 		displayMenus(g);
 		break;
+	case G_SCREEN:
+		screenMenus(g);
+		break;
 	case G_PERSIST:
 		persistMenus(g);
 		break;
@@ -1252,6 +1276,60 @@ void Scope::displayMenus(LcGroup &g)
 	m[3].items = QStringList{ "OFF", "On" };
 	m[3].sel = traceLabels;
 	m[3].press = [this] { traceLabels = !traceLabels; };
+	m[4].action = "Screen\nSetup";
+	m[4].press = [this] { grp = G_SCREEN; };
+}
+
+void Scope::screenMenus(LcGroup &g)
+{
+	const auto set = [&g, this](int i, const char *title, int &pct, int least, int normal) {
+		LcMenu &m = g.slot[i];
+
+		m.title = title;
+		m.value = QString("%1 %\nkey: %2 %").arg(pct).arg(normal);
+		m.press = [this, &pct, normal] {
+			pct = normal;
+			lightTurned();
+		};
+		m.turn = [this, &pct, least](int d) {
+			pct = qBound(least, pct + 5 * d, 100);
+			lightTurned();
+		};
+	};
+
+	g.name = "SCREEN";
+	set(5, "Brightness", brightness, kBrightMin, kBright);
+	set(6, "Contrast", contrast, 0, kContrast);
+}
+
+// the knobs can be faster than the display output, which takes one table a frame; and not every step goes to the card
+void Scope::lightTurned()
+{
+	if (!lightTimer.isActive())
+		lightTimer.start();
+	lightSave.start();
+}
+
+void Scope::saveLight()
+{
+	if (!lightHere)
+		return;
+	QDir().mkpath(QFileInfo(kLightFile).path());
+
+	QSettings kept(kLightFile, QSettings::IniFormat);
+
+	kept.setValue("brightness", brightness);
+	kept.setValue("contrast", contrast);
+	kept.sync();
+	if (kept.status() != QSettings::NoError)
+		qWarning("screen: %s cannot be written", kLightFile);
+}
+
+void Scope::applyLight()
+{
+	lightHere = screenGamma(brightness, contrast);
+	if (!lightHere && (brightness != kBright || contrast != kContrast))
+		notice("no gamma table on this display");
 }
 
 // ZOOM + MATH: REDEFINE A-D, each with what the trace is now
@@ -1823,7 +1901,7 @@ void Scope::key(const QString &name)
 		traceKey(name);
 	} else if (name == "RETURN") {	// one level up
 		grp = grp == G_REDEFINE || grp == G_DEMOD ? G_MATH : grp == G_CALBNC || grp == G_SPECIAL ? G_UTIL :
-		    grp == G_SEGMENT ? G_TIMEBASE : grp == G_PERSIST ? G_DISPLAY :
+		    grp == G_SEGMENT ? G_TIMEBASE : grp == G_PERSIST || grp == G_SCREEN ? G_DISPLAY :
 		    grp == G_MEASCHG ? G_MEAS : grp == G_MEASSET ? G_MEASCHG : G_NONE;
 	} else if (core.contains(name)) {
 		ui_key(u, n.constData());

@@ -132,6 +132,8 @@ With it, the image starts the scope screen at boot in place of TI's demo:
   clock; 1600x1200 (162 MHz), 1920x1080 and 1024x768 work (2026-12-21). The DP link itself trains at 4 lanes HBR2
   in every mode. Without the file eglfs takes the monitor's preferred mode. A change takes effect with
   `systemctl restart scopegui`.
+- Brightness and contrast (DISPLAY SETUP, Screen Setup; docs/20 §7) are kept in `/var/lib/scopegui/screen.ini`, which the program writes. Without
+  the file they are 100 % and 50 %, the picture as drawn.
 
 After a change, copy the three folders again and run `bitbake lc-scopegui`. On a running board, install the new
 package instead of rebuilding the image: copy `deploy/ipk/aarch64/lc-scopegui_*.ipk` over and

@@ -24,7 +24,6 @@
 #define PHASE_PS	2000
 #define RAMP_POLL_US	1000u
 /* 9.3.0 waits 5 ms and 1 ms between the frames of a clamp change; a delay can end a tick early */
-#define LFE_RELAY_MS	6u
 #define LFE_STEP_MS	2u
 /* between the oscillator bit and the first DDS frame; a load 0.4 ms after the bit was taken on the instrument */
 #define CALOSC_MS	10u
@@ -1302,11 +1301,13 @@ int lc584_std_parse(struct lc584_regs *r, const uint8_t ee[LC584_EE_SIZE], model
 	return 0;
 }
 
-static void ext_frame(struct bus *bus, const struct lc584_regs *r)
+static void ext_frame(struct bus *bus, struct lc584_regs *r)
 {
 	const uint8_t tv = (uint8_t)(LTV_IDLE | (r->ext.div5 ? 0 : LTV_DIVDIS) | (r->ext.ohm50 ? LTV_T50 : 0));
 
 	ser_frame(bus, LC584_SER_TRTV, &tv, 8);
+	r->ext_moved = r->ext_moved || tv != r->trtv;
+	r->trtv = tv;
 }
 
 int lc584_ext_set(struct bus *bus, struct lc584_regs *r, bool div5, bool ohm50)
@@ -1330,7 +1331,7 @@ static unsigned trig_pattern(int src, bool falling)
 }
 
 /* comparators, thresholds and the program of the MST429, in 9.3.0's order; src -1 = no source */
-static int trig_write(struct bus *bus, const struct lc584_regs *r, int src, bool falling, int cpl, uint16_t code)
+static int trig_write(struct bus *bus, struct lc584_regs *r, int src, bool falling, int cpl, uint16_t code)
 {
 	/* 9.3.0's modes PULS_ and INTV_GT, LT, W_IN, W_OUT: the condition of the unit that decides; TOUT_RE is 0x0e.
 	 * RUNT_ and SLEW_ have those of PULS_, but always both units on the source */
@@ -1433,7 +1434,13 @@ int lc584_trig_set(struct bus *bus, struct lc584_regs *r, int src, bool falling,
 	r->trig = (struct lc584_trig){ .on = true, .src = (uint8_t)src, .falling = falling, .cpl = (uint8_t)cpl,
 	    .code = code };
 	rv = trig_pickoff(bus, r, delay, darg);
-	return trig_write(bus, r, src, falling, cpl, code) != 0 ? -EIO : rv;
+	if (trig_write(bus, r, src, falling, cpl, code) != 0)
+		return -EIO;
+	if (src == LC584_SRC_EXT && r->ext_moved) {	/* the first trigger could be anywhere */
+		delay(darg, LC584_EXT_RELAY_MS);
+		r->ext_moved = false;
+	}
+	return rv;
 }
 
 int lc584_trig_off(struct bus *bus, struct lc584_regs *r, m93xx_delay_fn delay, void *darg)
@@ -1655,8 +1662,8 @@ static int64_t to_start(const struct lc584_regs *r, const struct lc584_acq_info 
 {
 	const int32_t skew = r->trig_skew_ps + (r->smart.type == LSM_SLEW ? LC584_SLEW_SKEW_PS : 0) +
 	    (r->smart.type == LSM_EDGE && r->hold.events != 0 ? LC584_EVENTS_SKEW_PS : 0) +
-	    (r->trig.src < 4 ? r->late[r->trig.src][ilv_set(r)] : (r->trig.src == LC584_SRC_LINE ? 0 :
-	    r->ext.valid ? r->ext.path_ps : LC584_PATH_PS) - LC584_PATH_PS);
+	    (r->trig.src < 4 ? r->late[r->trig.src][ilv_set(r)] : r->trig.src == LC584_SRC_LINE ? LC584_PATH_PS :
+	    LC584_EXT_SKEW_PS + LC584_PATH_PS - (r->ext.valid ? r->ext.path_ps : LC584_PATH_PS));	/* a shorter path: less late */
 
 	return to_block(ai) - skew + ((int64_t)r->post * LC584_MAM_BLOCK + r->delay) * (int64_t)dig_ps(r) -
 	    (int64_t)(latency(r) * lc584_period_ps(r));

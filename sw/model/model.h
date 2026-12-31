@@ -270,6 +270,9 @@ typedef void (*model_log_fn)(void *arg, const char *fmt, ...);
 #define   LFE_LZ		0x000100u	/* 50 ohm: only with lc584_regs.allow_50ohm, while the overload is watched */
 #define   LFE_TRANSIENT		0x000004u	/* set for a moment while the clamp changes */
 #define   LFE_CLAMP		0x000002u	/* 1 Mohm amplifier clamped */
+/* the bits that move relays; the input is off its place for up to 1 ms then (docs/12 §11.53) */
+#define   LFE_RELAYS		(LFE_ATT50_NONE | LFE_ATT1M | LFE_DC | LFE_HZ | LFE_LZ | LFE_CLAMP)
+#define   LFE_RELAY_MS		6u
 #define   LFE_NORMAL(k)		(LFE_OUT(k) | LFE_ATT50_NONE | LFE_ATT1M_1 | LFE_DC | LFE_HZ)	/* 1 Mohm DC, /1, x1 */
 /* the position 9.3.0 calibrates in */
 #define   LFE_CAL(k)		(LFE_OUT(k) | LFE_ATT50_NONE | LFE_ATT1M_1 | LFE_DC | LFE_CLAMP)
@@ -1031,6 +1034,8 @@ struct lc584_regs {
 		float atten;			/* the divider */
 		int32_t path_ps;		/* its path, as 9.3.0 has LC584_PATH_PS for the four inputs */
 	} ext;
+	uint8_t trtv;			/* what the serial frame of the external input last had, */
+	bool ext_moved;			/* and that a relay moved since lc584_trig_set() last waited for it */
 	struct lc584_lz lz[4];
 	/*
 	 * by the trigger's front end and the interleave set in use, the last one without a set (four inputs below 2 GS/s): ps
@@ -1068,7 +1073,7 @@ struct lc584_regs {
 	bool std_valid;
 	/* lc584_std_parse(): the delay lines of units trig, qual3; for widths, intervals; up to 10, 100 ns: code and s */
 	struct { uint16_t code; float s; } std[2][2][2][6];
-	int32_t trig_skew_ps;		/* comparator path less sample path: added to the trigger position */
+	int32_t trig_skew_ps;		/* sample path less a channel's comparator path: added to the trigger position */
 };
 
 struct lc584_acq_info {
@@ -1330,7 +1335,9 @@ int lc584_acq_arm(struct bus *bus, struct lc584_regs *r, uint32_t n);
 #define LC584_EXT_SCALE		0.3125f
 #define LC584_EXT_HYST_V	0.028f		/* what this instrument's record has */
 #define LC584_EXT_ATTEN		5.0f
-#define LC584_PATH_PS		12400		/* LC584_TRIG_SKEW_PS holds this much; the mains' path is 0 */
+#define LC584_PATH_PS		12400		/* LC584_TRIG_SKEW_PS takes this much off; the mains' path is 0 */
+#define LC584_EXT_SKEW_PS	1800		/* what the factory's path for it leaves, measured (§11.52) */
+#define LC584_EXT_RELAY_MS	50		/* until its divider or termination is right (§11.52) */
 #define LC584_OVL_EXT		0x10u		/* the external input in r->overload and lc584_overload_poll() */
 /* the divider and the termination, at once. -EPERM: 50 ohm without r->allow_50ohm */
 int lc584_ext_set(struct bus *bus, struct lc584_regs *r, bool div5, bool ohm50);

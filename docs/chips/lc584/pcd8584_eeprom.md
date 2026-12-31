@@ -74,7 +74,8 @@ and the doubt in docs/03 §7.1.
 | +0xE / +0xF / +0x10 / +0x11 | minute / hour / day / month |
 | +0x12 | u16 year |
 
-User's board: "9614-3, Rev. D, ECO 89, WO 28-0065, tested 23-10-2001 14:45, version 114" [measured].
+Two boards were read: "9614-3, Rev. D, ECO 89, WO 28-0065, tested 23-10-2001 14:45, version 114" by 9.3.0 on 2026-10-29, and WO 28-0068, tested
+25-10-2001 08:54, the rest alike, by the adapter [measured].
 
 ### 4.2 Records (from +0x14: 12-char tag + payload; tag table 0x8ECC0; stop at the first unknown tag, max 21)
 

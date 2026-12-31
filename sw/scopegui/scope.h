@@ -139,6 +139,8 @@ public:
 	bool dotJoin = true;
 	bool traceLabels = true;
 	int gridPct = 60;
+	// Screen Setup, in % (gamma.h); kept from one start to the next. The screen calls it once it shows something
+	void applyLight();
 
 	// the traces A-D: definitions, results, which are on, and how they are shown
 	const struct wm_engine &math() const { return wm; }
@@ -211,7 +213,7 @@ signals:
 
 private:
 	enum Group { G_NONE, G_CHANNEL, G_COUPLING, G_TRIGGER, G_TIMEBASE, G_DISPLAY, G_MATH, G_REDEFINE, G_UTIL, G_CALBNC, G_DEMOD, G_SEGMENT, G_SPECIAL,
-		G_MEAS, G_MEASCHG, G_MEASSET, G_PERSIST, G_STATUS };
+		G_MEAS, G_MEASCHG, G_MEASSET, G_PERSIST, G_SCREEN, G_STATUS };
 	enum StatusKind { ST_ACQUISITION, ST_SYSTEM, ST_TIMES, ST_WAVEFORM, ST_MEMORY, ST_ADAPTER, ST_PAGES };
 	void tick();
 	void notice(const QString &s);
@@ -240,6 +242,9 @@ private:
 	void segmentMenus(LcGroup &g);
 	void specialMenus(LcGroup &g);
 	void displayMenus(LcGroup &g);
+	void screenMenus(LcGroup &g);
+	void lightTurned();
+	void saveLight();
 	void mathMenus(LcGroup &g);
 	void redefineMenus(LcGroup &g);
 	void utilMenus(LcGroup &g);
@@ -321,6 +326,9 @@ private:
 	QString mapName, link, msg;
 	ScopeLink wl;
 	QTimer reconnect;
+	int brightness = 100, contrast = 50;	// Screen Setup
+	bool lightHere = false;			// and the display does it
+	QTimer lightTimer, lightSave;
 	QString adapterHost, adapter;
 	bool live = false;		// connected: the frames are the adapter's
 	int reqLimitMs = 0;		// the request out: its trigger wait plus 3 s
