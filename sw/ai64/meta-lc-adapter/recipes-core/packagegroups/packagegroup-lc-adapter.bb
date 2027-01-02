@@ -13,6 +13,7 @@ RDEPENDS:${PN} = " \
 	picocom \
 	python3-core \
 	python3-pyserial \
+	tzdata \
 "
 # modules, if the kernel has them as modules (lc-adapter-usb.cfg); a built-in driver has no package
 # the scope screen, when local.conf names the sources (LC_SW_SRC; without it lc-scopegui is skipped)

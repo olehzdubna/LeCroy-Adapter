@@ -45,7 +45,7 @@ def main():
                 if not h['status'] & (4 | ST_RETRY) or time.monotonic() > end:
                     return []
             t = [float(x) for x in re.findall(r'^\d+ ([\d.]+) ms, adapter', cmd(f'seq584 times 1 {count}'), re.M)]
-            per = scale[0] * 1e3 / (125e6 * int((2**32 - 1) * hz / 125e6) / 2**32)
+            per = scale[0] * 1e3 / hz
             return [(y - x) / per for x, y in zip(t, t[1:])] if len(t) == count else []
 
         def every(hold, count, hz, recs=(1000, 13000)):

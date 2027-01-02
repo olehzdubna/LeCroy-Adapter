@@ -1,7 +1,8 @@
-# LC584 CPU-board replacement — reverse-engineering summary
+# LC584 CPU-board replacement — documents
 
-Status as of 2026-10-11: static analysis of firmware `lc58x930.raw` (LC58X.BIN, 2003-03-27) plus
-the LC684 / 9601-11 / 9615-3 schematics. **No finding has been verified on hardware yet.**
+**The LC584 runs on the adapter board since 2026-12-12** (docs 12, 20, 22 to 26, `lc584/`, `log/`); docs 07, 08, 10 and 11 are plans of October 2026 that were not
+built that way. Everything below the table was written on 2026-10-11, before there was hardware, from the firmware `lc58x930.raw` (LC58X.BIN,
+2003-03-27) and the LC684 / 9601-11 / 9615-3 schematics; what has been measured since is in the documents.
 Update 2026-10-23: 100 × 100 mm BBB board rev B (CPLD + PRU, no level translators) generated (doc 11, `hw/lc584bbb/`).
 Update 2026-10-23 (later): **rev C** = BBB GPMC + 74-series logic, no CPLD/FPGA; schematic + logic simulation (doc 12, `hw/lc584gpmc_revD/`).
 
@@ -19,7 +20,15 @@ Update 2026-10-23 (later): **rev C** = BBB GPMC + 74-series logic, no CPLD/FPGA;
 | [09_lecroy9374_reference.md](09_lecroy9374_reference.md) | Predecessor LeCroy 9374 (68030 CPU board): serial-interface GALs, connector, register docs; impact list on LC584 open items |
 | [10_spi_bus_engine.md](10_spi_bus_engine.md) | **SPI-linked bus engine**: link protocol and command set, throughput, BBB vs. BeagleBone AI-64 hosts (same pins), 100 × 100 mm BBB board plan; §6.2.1: AI-64 lacks GPMC AD15, so BBB + Ethernet to a J721E; §6.4: FT601 (needs an FPGA) and STM32N6 FMC (non-muxed, workable) |
 | [11_bbb_board.md](11_bbb_board.md) | **BBB host board 100 × 100 mm, rev B**: LC4256ZE 5 V-tolerant CPLD drives J6500 directly, BBB PRU0 = sequencer + serial frames; placement, pin plans, LA headers, Digi-Key BOM; KiCad project `hw/lc584bbb/` |
-| [12_gpmc_board.md](12_gpmc_board.md) | **Current: BBB GPMC board rev C (built) and rev D (schematic 2026-11-26, PCB and fab files 2026-11-27, built and brought up 2026-12-12 in the 9314 and LC584: selectable `_BWT` delay, 4 µs timeout, PP1→C21 link; LC584 register window = PP1; first LC584 acquisition 2026-12-13, §11.3)** (LC584, 9374, 9314) — GPMC AD-mux + '573 address latch, PAGE/CTRL/STATUS registers on CS5, discrete Intel→68k strobe logic, DSACK→WAIT, BERR timeout (rev C 8 µs, rev D 4 µs); netlist logic simulation; Digi-Key BOM; KiCad project `hw/lc584gpmc_revD/` |
+| [12_gpmc_board.md](12_gpmc_board.md) | **The adapter board: BBB GPMC board rev C and rev D (both built; rev D runs the LC584 since 2026-12-12), rev D1 (not ordered)** (LC584, 9374, 9314): GPMC AD-mux + '573 address latch, PAGE/CTRL/STATUS registers on CS5, discrete Intel→68k strobe logic, DSACK→WAIT, BERR timeout (rev C 8 µs, rev D 4 µs), selectable `_BWT` delay; netlist logic simulation; Digi-Key BOM; KiCad project `hw/lc584gpmc_revD/`. §11: the list of all sections "docs/12 §11.x" |
+| [lc584/inputs.md](lc584/inputs.md) | **LC584, inputs**: VAR, 50 Ω, Grounded, coding rings, ProBus (AP020), zero correction |
+| [lc584/sampling.md](lc584/sampling.md) | **LC584, channels and rates**: 2, 4 and 8 GS/s, the interleave, Channel Use, slow clocks |
+| [lc584/acquisition.md](lc584/acquisition.md) | **LC584, ways to acquire**: roll, sequence, RIS |
+| [lc584/readout.md](lc584/readout.md) | **LC584, readout**: peak detect, histogram and level crossings by the MNX427, many sweeps a request, HBCKC at 32 MHz, DMA |
+| [lc584/trigger.md](lc584/trigger.md) | **LC584, trigger**: edge, SMART triggers, levels, hysteresis, couplings, hold-off, window, EXT and line |
+| [lc584/generators.md](lc584/generators.md) | **LC584 with signal generators**: trigger tests, frequency response to 2.4 GHz, filters |
+| [log/bringup.md](log/bringup.md) | **Diary of the rev D bring-up** in the 9314 and the LC584, 12 to 20 December 2026 |
+| [log/gain_calibration.md](log/gain_calibration.md) | **Diary of the gain calibration** of the four inputs, 13 and 14 December 2026 |
 | [13_connector_9314_vs_lc584.md](13_connector_9314_vs_lc584.md) | **LC584 J6500 vs 9314 processor-card connector**: the 12 pins that differ, what changed, what is shared, consequences for rev C |
 | [14_multi_model_compatibility.md](14_multi_model_compatibility.md) | **One board for LC584, 9374 and 9314 (+ 9304, runs on a 9374 CPU card; same PERSIL decode as the 9314)**: bus/connector comparison, 9304 register map, CPU2/CPU3 INTIME/COPAIN findings, the pins that differ, rev C hardware changes (`_BWT` drive, odd-byte BA0F, DSACK pull-ups, B31 option), software split, mechanics to measure |
 | [15_cpu2_firmware_670.md](15_cpu2_firmware_670.md) | **93xx CPU2 (68020) firmware 6.7.0**: EPROM banks, CPU-card and main-board address maps, serial device table, bus-error model detection (9304 = 9310-family class), driver implications |
@@ -27,7 +36,7 @@ Update 2026-10-23 (later): **rev C** = BBB GPMC + 74-series logic, no CPLD/FPGA;
 | [17_rtems_software_plan.md](17_rtems_software_plan.md) | **Firmware plan for the BBB adapter on RTEMS 7** (replaces the Linux stack of 07 §6.2): what the beagle BSP/libbsd give, memory map + MMU, bus/model/panel/display/remote layers, boot and dev loop, phases (0–2 need no adapter) |
 | [18_9304_init_sequence.md](18_9304_init_sequence.md) | **6.7.0 main-board init, in order, to replicate on the BBB**: the 37 steps of the init driver `c04a4`, the register map they use, autocal and first hardware apply, risk notes (relays, 50 Ω, overload poll), BBB plan part by part |
 | [19_9374_bringup.md](19_9374_bringup.md) | **9374 bring-up with the rev C adapter**: first power-up (C21 floating) address map, front panel and buzzer OK, buffer memory read-only from the CPU until the MDX416/MTB411 write control is set up; next steps from the 8.2.2 firmware |
-| [20_scope_ui.md](20_scope_ui.md) | **Scope screen and panel mock-up**: the wave port (binary frames, TCP 5001), the portable screen core `sw/ui` (RGB565, for the Qt app now and HDMI later), the Qt6 app `sw/scopepanel` with a simulator |
+| [20_scope_ui.md](20_scope_ui.md) | **Scope screen and panel mock-up**: the wave port (binary frames, TCP 5001), the portable screen core `sw/ui` (RGB565), the Qt6 mock-up `sw/scopepanel` with a simulator, and the LC584's real screen `sw/scopegui` (§7) |
 | [22_waveform_math.md](22_waveform_math.md) | **Waveform math and the CAL BNC**: traces A–D (zoom, arithmetic, averages, ERES, extrema, FFT, FFT average, functions, rescale) in portable C (`sw/math`) with the LC series' scaling rules, on the AI-64 screen with the MATH SETUP menus; UTILITIES, CAL BNC Setup (`calbnc`) |
 | [23_demodulation.md](23_demodulation.md) | **Demodulation**: the constellation of a modulated carrier (BPSK, QPSK, 8PSK, 16-QAM) from full-rate records of one channel: carrier and symbol timing found in software (`sw/math/demod.c`), EVM, MER; MATH SETUP, DEMODULATION on the AI-64 screen |
 | [24_cursors_parameters.md](24_cursors_parameters.md) | **Cursors and parameters**: the CURSORS/MEASURE menus on the AI-64 screen: time and amplitude cursors, 38 parameters in portable C (`sw/math/wmeas.c`), statistics |
@@ -38,7 +47,7 @@ Update 2026-10-23 (later): **rev C** = BBB GPMC + 74-series logic, no CPLD/FPGA;
 | [08_project_plan.md](08_project_plan.md) | **Phased plan + "resume here" checklist**, emulator golden-trace track, prototype BOM |
 | `names_merged.csv` | 754 function names (applied in Ghidra project `ghidra/LC584.gpr`) |
 
-## Key conclusions
+## Key conclusions (2026-10-11, from the firmware alone)
 
 1. **The acquisition board is self-contained analog + ASICs; the CPU board is "just" a bus master.**
    Connector J6500 uses rows A/B/C only: 16-bit 68030-style async bus (BD0-15, BA0-31, _BAS/_BDS,
@@ -63,7 +72,7 @@ Update 2026-10-23 (later): **rev C** = BBB GPMC + 74-series logic, no CPLD/FPGA;
    uses level 1) / MTB status poll → MTC428 scan moves HMM436 data via MNX427 into buffer DRAM →
    CPU reads 16-bit words (ADC code in high byte) from 0x2800_0000+ch·8MB. No DMA, no hardware averaging.
 
-## What the replacement must provide
+## What the replacement must provide (2026-10-11; what was built: doc 12)
 
 **Acquisition-board side (J6500)** — FPGA bus engine (MachXO2) behind an SPI link with queued
 commands (doc 10; USB3/FT601 was the earlier idea), ~70–80 signals with 5 V level translation:
@@ -80,14 +89,14 @@ to be replaced by an HDMI/eDP panel, see 07), front-panel 68HC05 link (bit-seria
 0x3470_0000), floppy, printer, GPIB/RS-232 (small-peripheral J9), RTC (serial number lives in RTC RAM),
 NVRAM, watchdog/LED, power-supply control lines on J7 (check _PPOFF / overheat shutdown, doc 02 §6).
 
-## Biggest open questions (verify on hardware)
+## Biggest open questions (as of 2026-10-11)
 1. CPU-board decode of the 0x23/0x28 windows → exact PP1/PP2/BA pattern at the connector.
 2. ~~Electrical meaning of serial offsets~~ largely answered by the 9374 predecessor (doc 09): data latched on every access, BA8 → `_SCKA`, BA9 → `_STRA`, F000 → `_SCBA`; exact pulse timing and `_BWT1..4` encoding still need a capture.
 3. Which acq-board variant is in this LC584 (9614 / 9615 / 9616, rev "B") — encodings differ.
 4. Interrupt wiring (firmware levels vs. manual table) and acknowledge mechanism.
 5. Missing schematic sheets: Timebase 1/6, ADC memory channel B 1/2.
 
-## Suggested next steps (detailed in 08_project_plan.md)
+## Suggested next steps (as of 2026-10-11, detailed in 08_project_plan.md)
 1. Read the board label / EEPROM header of the real acquisition board.
 2. Logic-analyzer capture on J7 of the original CPU board at power-up (verifies serial frame
    timing, PP1/PP2 decode, interrupt lines) — the docs give expected sequences to compare against.

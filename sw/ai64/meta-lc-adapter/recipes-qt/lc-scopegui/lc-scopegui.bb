@@ -14,7 +14,7 @@ SRC_URI = "file://scopegui.service file://kms.json"
 CONFFILES:${PN} = "${sysconfdir}/scopegui/kms.json"
 SYSTEMD_SERVICE:${PN} = "scopegui.service"
 
-# sw/scopegui with its neighbours sw/ui and sw/panel, which it compiles in
+# sw/scopegui with its neighbours sw/ui, sw/panel, sw/math and sw/scopepanel, which it compiles in
 EXTERNALSRC = "${LC_SW_SRC}"
 EXTERNALSRC_BUILD = "${WORKDIR}/build"
 OECMAKE_SOURCEPATH = "${S}/scopegui"

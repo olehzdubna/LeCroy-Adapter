@@ -11,12 +11,15 @@ The plan is in [docs/17](../docs/17_rtems_software_plan.md). This directory hold
 | `panel/` | 68HC05 front-panel protocol: framing, init/restart/poll, watchdog, matrix-position names | BBB and host |
 | `board/` | AM335x hardware: PRCM, GPIO, GPMC adapter (pin-mux, CS0/CS5 timing, `bus_port`), MMU map, panel link (McSPI0, handshake GPIOs, CK4M), HDMI display (LCDC, TDA19988, I2C0) | BBB |
 | `app/hdmitest/` | HDMI test pattern, mode switching, EDID | BBB |
-| `app/adaptertest/` | Bring-up shell for the adapter, running the docs/16 §4 tests | BBB |
+| `app/adaptertest/` | The adapter's firmware (it began as the bring-up shell for the docs/16 §4 tests). `init.c`: start, commands, lock, 93xx; `board.c`: the BBB's and the adapter's own parts, update, power; `clock.c`: BCK and HBCKC; `lc584_app.c`: settings, zeros, probes; `lc584_wave.c`: traces; `lc584_bench.c`: measurements for the tools; `app.h`: what they share | BBB |
 | `net/` | Network command and control: libbsd + DHCP, telnet shell (vendored rtems-net-services telnetd), script command port 5000, wave port 5001 (`net_tcp_server()` serves both), `iperf3` server for link tests (vendored iperf 3.14, `net/iperf3/`) | BBB |
 | `ui/` | The scope screen and controls in portable C (RGB565 drawing, fonts, menus), the wave frame format `wave_proto.h`, a simulated scope (docs/20) | BBB, host, desktop app |
 | `math/` | Waveform math for the traces A–D: a mixed-radix FFT of any length, arithmetic, averages, ERES, extrema, FFT and FFT average, functions, rescale, with chaining (docs/22) | AI-64 screen, host |
 | `scopepanel/` | Qt6 desktop mock-up of the 93xx front panel and screen, live over ports 5000/5001 or on the simulator (CMake, docs/20 §4) | PC |
-| `host/` | Host tests against a simulated 9304 main board and a scripted panel | PC |
+| `scopegui/` | The LC584's screen: Qt6, full screen on the AI-64, with `ui/` and `math/` (docs/20 §7); runs on a PC with `--sim`. The class `Scope` is in `scope.cpp` (state, keys, knobs), `adapter.cpp` (frames and commands), `traces.cpp` (math), `menus.cpp`, `setup.cpp` (UTILITIES), `demod.cpp`, `measure.cpp`, `persist.cpp`, `status.cpp`; the drawing in `lcscreen.cpp` | AI-64, PC |
+| `sys/` | In-place update of the firmware, `/sd` (below) | BBB |
+| `install/` | `scope.sh`: installs firmware, screen and kernel on the scope through the AI-64, runs tests there | PC |
+| `host/` | Host tests against a simulated main board (`mock9304.c`, all models) and a scripted panel: `test_main.c` has the list, `test_lc584.c`, `test_93xx.c`, `test_ui.c` and the others the tests | PC |
 | `rtems/` | BSP `config.ini`, U-Boot config, board DTS, image and DTB scripts, RTEMS and libbsd patches (`patches/`) | PC |
 | `ai64/` | Yocto layer `meta-lc-adapter` for the BeagleBone AI-64, the USB host of the adapter: kernel USB networking, link and USB-boot network setup, dnsmasq BOOTP/TFTP, test tools (`ai64/README.md`) | AI-64 (built on a PC) |
 
@@ -89,6 +92,7 @@ factory MAC (AM335x efuse, the same on every image). When the lease is bound, th
 | UART0 console | always there |
 | `telnet <ip>` | interactive RTEMS shell, up to 3 sessions; `exit` ends one |
 | TCP 5000 | scripts: one command per line, then its output, then the line `.rc <exit code>`; `quit` closes |
+| TCP 5002 | the front panel's keys and knobs as lines of text, one client (docs/20 §7) |
 | TCP 5001 | display frames: a 16-byte request, a 128-byte header plus int8 samples back (`ui/wave_proto.h`, `tools/wavecat.py`, docs/20 §2) |
 
 The adapter commands and the wave frames share one lock: they never mix bus accesses. A long command (`fp watch`)
@@ -97,8 +101,9 @@ and waits for the trigger. There is no login, so use it on the lab LAN only.
 
 The same ports answer on a USB link to a J721E host (BeagleBone AI-64, docs/17 §4.7). The BBB's mini-B port is a
 USB CDC Ethernet device `ue0` with the fixed address 10.58.4.2; the host's `usb0` is 10.58.4.1. The console
-prints `net: ue0 10.58.4.2, USB link to 10.58.4.1` each time the host configures the device. Unplug the USB cable
-before a reboot or a `make deploy`: a warm reboot with the cable on the host lands in the AM335x ROM's USB boot.
+prints `net: ue0 10.58.4.2, USB link to 10.58.4.1` each time the host configures the device. The cable can
+stay in for a reboot or an update (since 2026-12-20): when the AM335x ROM falls back to USB boot, the AI-64 serves it U-Boot, which starts RTEMS from the
+µSD card (`ai64/README.md`). With the BBB inside the scope use `install/scope.sh firmware` in place of `make deploy`.
 
 ```
 tools/bbbcmd.py 192.168.1.42 'ad init' 'ad reset 0' t16     # stops at the first rc != 0

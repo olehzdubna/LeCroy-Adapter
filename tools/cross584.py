@@ -14,6 +14,7 @@ import os, re, socket, statistics as st, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bbbcmd import Adapter, CommandError  # noqa: E402
 from wavecat import frame, PORT, REQ_AUTO, ST_CROSS, ST_EDGES  # noqa: E402
+import record584 as rec  # noqa: E402
 
 # sample ns, samples, inputs, CAL Hz, arguments
 RUNS = [(10, 10000, '1234', 100000, '20'), (10, 10000, '1234', 1000000, '20 10 90'), (10, 10000, '1234', 50000, '0'),
@@ -64,7 +65,7 @@ def frames(s, cmd, ns, pts, dec, use, hz):
             if c == 1 and len(at) > 2:
                 k = (len(at) - 1) // 2
                 per.append(((at[2 * k][0] - at[0][0]) / k * ns, max(ns, 1) / k))
-    off = max((abs(p - 1e9 / hz) / one for p, one in per), default=99)
+    off = max((abs(p - 1e9 / hz * rec.ratio) / one for p, one in per), default=99)
     ok = ok and wrong == 0 and off <= 1.5
     print(f'  {ns:6} ns x {pts:4} x {dec:3} on {use:4}, {hz:7} Hz: {len(res[-1].get("cross", {}).get(1, (0, 0, []))[2])} on ch1, '
           f'period off by {off:.2f} samples (1 ns at least) over the record at most; {wrong} of {seen} points on the wrong side; '
@@ -214,6 +215,7 @@ def main():
                     print(f'  {n:6} samples, {hz:6} Hz: {out[0].split(": ", 1)[1] if ok else out}', flush=True)
             print('3. frames')
             with socket.create_connection((sys.argv[1], PORT), timeout=30) as s:
+                print('  ' + rec.cal_clock(cmd, s))
                 for ns, pts, dec, use, hz in FRAMES:
                     bad += frames(s, cmd, ns, pts, dec, use, hz)
                 print('4. the edges, and by a look at every sample')
@@ -228,6 +230,7 @@ def main():
             cmd('vert 1 200m dc -2.5 full')
             print('end:', cmd('calbnc default'), '|', cmd('tb584 10 1072 exact 0 1234').splitlines()[-1])
             print('records still come in:', a.cmd('lc584 acq 10000')[1].splitlines()[0])
+    bad += rec.bad
     print('0 bad' if bad == 0 else f'{bad} BAD')
     return bad != 0
 

@@ -53,6 +53,16 @@ QPen cosmetic(const QColor &c, double w)
 	return p;
 }
 
+// Dot Join off: bigger points where they lie far apart (screen pixels), or the 50 of a RIS frame could hardly be seen
+QPen dots(const QColor &c, double apart)
+{
+	QPen p = cosmetic(c, std::clamp(0.3 * apart, 2.2, 6.0));
+
+	if (p.widthF() > 2.2)
+		p.setCapStyle(Qt::RoundCap);
+	return p;
+}
+
 QColor sourceCol(int src)
 {
 	return src < UI_CHANNELS ? chCol[src] : mathCol[src - UI_CHANNELS];
@@ -514,7 +524,7 @@ void LcScreen::drawTraces(QPainter &p)
 			p.setPen(cosmetic(chCol[ch], 1.4));
 			p.drawPolyline(poly);
 		} else {
-			p.setPen(cosmetic(chCol[ch], 2.2));
+			p.setPen(dots(chCol[ch], step / std::max(1u, up) * p.transform().m11()));
 			p.drawPoints(poly);
 		}
 	}
@@ -612,7 +622,7 @@ void LcScreen::drawMath(QPainter &p)
 			poly.clear();
 		};
 
-		p.setPen(cosmetic(mathCol[t], scope->dotJoin ? 1.4 : 2.2));
+		p.setPen(scope->dotJoin ? cosmetic(mathCol[t], 1.4) : dots(mathCol[t], o.dx * sx * p.transform().m11()));
 		for (const float *y : { o.y, o.envelope ? o.y2 : nullptr }) {
 			for (long i = i0; y != nullptr && i < i1; i++) {
 				if (!std::isfinite(y[i])) {

@@ -7,7 +7,7 @@ and one about the adapter and the two computers. Written 2026-12-29.
 |---|---|
 | The pages, the questions to the adapter | `sw/scopegui/status.cpp` |
 | Drawing | `sw/scopegui/lcscreen.cpp`: `drawStatus` |
-| What the adapter says of itself | `sw/app/adaptertest/init.c`: `about` |
+| What the adapter says of itself | `sw/app/adaptertest/board.c`: `about` |
 | The build in the firmware and in its image's name | `sw/Makefile`: `FW_BUILD`, `sw/rtems/mk-uimage.sh` |
 
 ## 1. Use
@@ -85,7 +85,7 @@ The adapter's DS3231 (I2C2, 0x68) keeps the time for both computers, in UTC. The
 - **Battery:** J8, a CR2032 (docs/12), fitted 2026-12-30. Without one the chip runs as long as the scope is on: the time survives a
   restart of either computer, not the scope's power switch. The software is the same with and without. The chip cannot report
   its battery: a flat one shows as "none in the adapter" in the log of `lc-adapterd` after a power-off.
-- Code: `sw/board/ds3231.c` (host test: every day of 2000-2099), `date_from_chip()` and `rtc` in `sw/app/adaptertest/init.c`,
+- Code: `sw/board/ds3231.c` (host test: every day of 2000-2099), `date_from_chip()` and `rtc` in `sw/app/adaptertest/board.c`,
   `take_time()` and `give_time()` in `lc-adapterd`.
 
 ## 5. State

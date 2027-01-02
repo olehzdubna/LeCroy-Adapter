@@ -339,8 +339,8 @@ port (USB0) is the device and the AI-64 is the host.
 - **Gotcha, BBB reboot:** a warm reboot of the BBB with the cable on the powered host can end in the AM335x
   ROM's USB boot (`0451:6141` "AM335x USB", RNDIS, full speed, 3.3 s after the reset) instead of the µSD. That
   happened on 4 of the 6 deploys done that way on 2026-12-18; the other 2 booted normally. So the µSD boot
-  after a warm reset fails at times, and the waiting host only makes it visible. Unplug the cable before a
-  reboot or `make deploy`, and plug it in again once the BBB is up. The cause is open.
+  after a warm reset fails at times, and the waiting host only makes it visible. Why is open, but the
+  cable can stay in: since the dnsmasq fix below (2026-12-18) the boot recovers over USB, some 10 s later.
   - Two failure modes, seen with the AI-64's Yocto image (rndis_host, dnsmasq) watching:
     - **ROM:** the ROM gives up on eMMC and µSD at once and is on USB 3.3 s after the reset.
     - **Hang:** the boot gets past the ROM (the early high-speed device appears 2.2 s after the reset, as on

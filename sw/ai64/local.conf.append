@@ -12,3 +12,6 @@ ARAGO_BRAND = "edgeai"
 #LC_AI64_FW_ROOT = "/path/to/ti-processor-sdk-rtos-j721e-evm-11_02_02_04/psdk_fw"
 #   the local manifest repository made by make-manifest-repo.sh
 #LC_AI64_MANIFEST_REPO = "/path/to/psdk_repo_manifests_lc.git"
+
+# The time zone the scope screen shows; without it UTC (tzdata, meta-lc-adapter's package group brings all zones)
+#DEFAULT_TIMEZONE = "Area/City"

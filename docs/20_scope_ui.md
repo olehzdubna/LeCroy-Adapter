@@ -19,7 +19,7 @@ The screen and the panel controls are written once, in portable C (`sw/ui/`), an
 |---|---|
 | `sw/ui/wave_proto.h` | the frame format, shared by the firmware, the app and `tools/wavecat.py` |
 | `sw/net/waveport.c` | the adapter's port 5001 (`net_tcp_server()` in `net/net.c`, shared with the script port) |
-| `sw/app/adaptertest/init.c` `wave_frame()` | builds one frame: arm, wait, TDC position, decimated read; `wave_frame_lc584()` for the LC584 |
+| `sw/app/adaptertest/init.c` `wave_frame()` | builds one frame: arm, wait, TDC position, decimated read; `wave_frame_lc584()` in `lc584_wave.c` for the LC584 |
 | `sw/model/m93xx_acq.c` `m93xx_acq_read_decim()` | every n-th sample of the record (`bus_read16_stride()`) |
 | `sw/ui/ui.[ch]` | settings, key/knob handling, menus, the screen |
 | `sw/ui/autoset.c` | AUTO SETUP (§7) |
@@ -220,8 +220,8 @@ docs/12 §11.18):**
     an even grid):
     - 24 triggered records of 100 k to 2.04 M, and 24 of 1.5 M and 2 M stopped without a trigger all round the
       memory: no edge missing or out of place.
-    - Delays from 12 µs to 4 s after the trigger: right to 0.22 ppm of the delay, the same at all of them, which is
-      the difference of the CAL and the sample clock.
+    - Delays from 12 µs to 4 s after the trigger: right to about 1 ppm of the delay, the same at all of them, which is
+      the difference of the CAL and the sample clock (35 ppm since the clock breakout, docs/12 §11.38).
     - A frame of four channels and 1024 points takes 7 ms at 10 k, 22 ms at 100 k, 0.18 s at 1 M and 0.35 s at 2 M,
       besides the time the signal needs.
   - **Channel Use** (`comb_ok`): 4; 2 = channels 2 and 3; 1 = channel 2; Automatic = by the channels shown or needed by
@@ -454,7 +454,7 @@ DisplayPort for now; the iPad 3 panel later.
   | CHANNEL n (COUPLING) | the manual's: Coupling DC 50 Ω, Grounded, DC 1 MΩ, Grounded, AC 1 MΩ, a list with a key up and one down; V/div Offset NORMAL, ECL (200 mV/div, +1.25 V), TTL (1 V/div, −3 V), as 9.3.0's data have them; BWL OFF, 25, 200 MHz (of this channel) | Probe Atten ×1 to ×10000, a list too; with a coding ring on the connector `Probe sensed` ×n instead. An AP020 FET probe (docs/12 §11.43): `Probe sensed` AP020 ×10, and Coupling DC 1 MΩ, Grounded, AC 1 MΩ, the probe's own | |
   | TRIGGER SETUP | type Edge, trigger on 1–4, Ext, Ext5, Line, coupling DC/AC/LFREJ/HFREJ/HF, one for each source (HF, the last, has the rising slope alone; a SMART type has none and makes AC of it), slope Pos/Neg/Window; MENU 5: mode Auto/Norm/Single/Stop, with Ext and Ext5 External DC 1MΩ/50Ω | level (key: zero), with Window its size (key: the smallest) | holdoff Off/Time/Evts |
   | TIMEBASE SETUP | the manual's TIMEBASE group for the LC584: Sampling, Sample Clock, Channel Use, Peak Detect (SELECT SEGMENT with Sequence), what is acquired | Sequence | Record up to |
-  | DISPLAY SETUP | persistence (docs/25 §1), Dot Join, trace labels, Screen Setup | For trace (persistence) | grid intensity, or saturate at (persistence) |
+  | DISPLAY SETUP | persistence (docs/25 §1), Dot Join (off: points only, bigger ones where they lie far apart), trace labels, Screen Setup | For trace (persistence) | grid intensity, or saturate at (persistence) |
   | MATH SETUP, UTILITIES | the traces A–D and the CAL BNC: docs/22 §3; MATH SETUP, DEMODULATION: docs/23 §4 | | |
   | CURSORS/MEASURE | cursors and parameters: docs/24 §1 | | |
   | SHOW STATUS | pages of text in place of the grid: docs/26 | | |

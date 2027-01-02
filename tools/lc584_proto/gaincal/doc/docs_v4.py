@@ -154,4 +154,4 @@ HAM_NEW = f'''
   - Along the range a step of 20 counts changes by −2.3 to +1.6 % (0.4 counts) with its place.'''
 edit('docs/chips/lc584/ham435_digitizer.md', [(OLD, OLD + HAM_NEW)], guard='Trims found for record 3')
 
-edit('docs/12_gpmc_board.md', [], append=mk12.build(), guard='### 11.14')
+edit('docs/log/gain_calibration.md', [], append=mk12.build(), guard='## 11.14')

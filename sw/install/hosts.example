@@ -1,0 +1,6 @@
+# Copy to lab/hosts.sh in the top folder and fill in. ROOT is the top folder.
+SCREEN=root@192.0.2.1                   # the AI-64 in the scope
+SCREEN_KEYS=$ROOT/lab/known_hosts       # its host key (ssh-keyscan, compared with the one on its console)
+BUILD=me@192.0.2.2                      # the Yocto build PC
+BUILD_SRC=/path/to/lc-src/sw            # the copy of sw/ it builds from (LC_SW_SRC in local.conf)
+BUILD_TREE=/path/to/tisdk/build

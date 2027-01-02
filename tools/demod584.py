@@ -9,14 +9,14 @@ The generator gives +-0.4 V, 4 divisions at 200 mV/div, and is off at the end. N
 import ctypes as C, math, os, socket, statistics as st, subprocess, sys, tempfile, time
 import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, HERE)
+sys.path[:0] = [HERE, os.path.join(HERE, 'dgmod')]
 from bbbcmd import Adapter  # noqa: E402
 from dg900 import Generator  # noqa: E402
+from modwave import ideal, NAMES, wave  # noqa: E402
 from wavecat import frame, PORT, REQ_FORCE  # noqa: E402
 
-RATE, POINTS = 60e6, 16380                      # the generator's
+RATE = 60e6                                     # the generator's points/s, modwave's default
 AMP = 0.4                                       # V
-NAMES = ('BPSK', 'QPSK', '8PSK', '16-QAM')      # enum dm_mod
 TURNS = (2, 4, 8, 4)                            # the constellation looks the same after so many parts of a turn
 # modulation, carrier, symbol rate, roll-off, the generator's way from point to point (s), what the decoder is told: carrier, symbol rate; level (V)
 # 9.09 ns takes out what the generator makes at 110 MHz, 14.8 ns at 135 MHz: at 50 MS/s that folds onto the signal
@@ -67,33 +67,6 @@ class Demodulator:
         x = np.asarray(volts, np.float32)
         self.lib.dm_run(self.st, setup, x.ctypes.data_as(C.POINTER(C.c_float)), len(x), 1 / period, self.res)
         return self.res, np.array(self.res.i[:self.res.n]) + 1j * np.array(self.res.q[:self.res.n])
-
-
-def ideal(mod):
-    """the points of the constellation, rms 1"""
-    if mod == 3:
-        return np.array([(2 * (k & 3) - 3 + 1j * (2 * (k >> 2) - 3)) / math.sqrt(10) for k in range(16)])
-    n = (2, 4, 8)[mod]
-    return np.exp(2j * np.pi * (np.arange(n) / n + (0.125 if n == 4 else 0)))
-
-
-def wave(mod, fc, rs, alpha, edge):
-    """one period: the points, 0 to 1, and the symbols in it"""
-    n, cycles = POINTS * rs / RATE, POINTS * fc / RATE
-    if n % 1 or cycles % 1:
-        raise ValueError('the wave must hold whole symbols and cycles')
-    n = int(n)
-    sent = ideal(mod)[np.random.default_rng(584).integers(len(ideal(mod)), size=n)]
-    f = np.fft.fftfreq(POINTS, 1 / RATE)        # the pulse made as a spectrum: it goes round without a seam
-    a = np.abs(f) / rs
-    rrc = np.where(a <= (1 - alpha) / 2, 1.0, np.where(a >= (1 + alpha) / 2, 0.0,
-                   np.sqrt(np.maximum(0.5 + 0.5 * np.cos(np.pi / alpha * (a - (1 - alpha) / 2)), 0))))
-    base = np.fft.ifft(np.fft.fft(sent)[np.arange(POINTS) % n] * rrc)
-    x = np.real(base * np.exp(2j * np.pi * cycles * np.arange(POINTS) / POINTS))
-    # what the generator takes off towards higher frequencies, holding each point and going to the next in a straight line
-    f = np.fft.rfftfreq(POINTS, 1 / RATE)
-    x = np.fft.irfft(np.fft.rfft(x) / np.where(np.abs(f - fc) < rs, np.sinc(f / RATE) * np.sinc(f * edge), 1), POINTS)
-    return (x / np.max(np.abs(x)) + 1) / 2, sent
 
 
 def errors(got, sent, mod):

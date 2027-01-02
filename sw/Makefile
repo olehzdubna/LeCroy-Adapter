@@ -20,6 +20,7 @@ BOARD_DISPLAY := board/i2c.c board/prcm.c board/tda19988.c board/display.c
 BOARD_ADAPTER := board/prcm.c board/edma.c board/i2c.c board/gpio.c board/leds.c board/adapter.c board/clkgen.c board/ds3231.c board/mmu.c board/fp_board.c board/tda19988.c board/display.c
 PORTABLE := bus/bus.c model/m93xx.c model/m93xx_init.c model/m93xx_fe.c model/m93xx_acq.c model/m93xx_tcal.c model/m93xx_vcal.c model/m93xx_iic.c model/probus.c model/m937x.c model/m937x_vcal.c model/m93xx_wdadc.c model/m937x_tcal.c model/model.c model/lc584.c panel/fp.c panel/fp_map.c math/wmeas.c
 UI := ui/ui.c ui/autoset.c ui/ui_draw.c ui/font_8x16.c ui/font_6x12.c
+ADAPTERTEST := $(wildcard app/adaptertest/*.c)
 NET := net/net.c net/cmdport.c net/waveport.c net/panelport.c sys/update.c
 # vendored rtems-net-services telnetd (net/telnetd/README.md), built as is
 TELNETD := $(BUILD)/telnetd/telnetd.o $(BUILD)/telnetd/pty.o
@@ -36,8 +37,8 @@ $(BUILD)/hdmitest.exe: app/hdmitest/init.c $(BOARD_DISPLAY) $(wildcard board/*.h
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) -o $@ $(filter %.c,$^) $(LDLIBS)
 
-$(BUILD)/adaptertest.exe: app/adaptertest/init.c $(BOARD_ADAPTER) $(PORTABLE) $(UI) $(NET) $(TELNETD) $(IPERF) \
-	$(wildcard board/*.h bus/*.h model/*.h panel/*.h net/*.h sys/*.h ui/*.h)
+$(BUILD)/adaptertest.exe: $(ADAPTERTEST) $(BOARD_ADAPTER) $(PORTABLE) $(UI) $(NET) $(TELNETD) $(IPERF) \
+	$(wildcard app/adaptertest/*.h board/*.h bus/*.h model/*.h panel/*.h net/*.h sys/*.h ui/*.h math/*.h)
 	@mkdir -p $(BUILD)
 	$(CC) $(CFLAGS) -DFW_BUILD='"$(FW_BUILD)"' -o $@ $(filter %.c %.o,$^) $(LDLIBS_NET) $(LDLIBS)
 

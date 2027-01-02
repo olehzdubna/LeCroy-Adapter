@@ -155,11 +155,11 @@ one at a time.'''),
 | `*_frame2*.json`, `*2_v4.log`, `sqcheck2*.log`, `o*2.log` | results for the channel 3 input (frame 2, record 2) |'''),
 ], guard='§11.15')
 
-# ---- docs/12_gpmc_board.md
-edit('docs/12_gpmc_board.md', [
+# ---- docs/log/gain_calibration.md (docs/12 until 2027-01-01)
+edit('docs/log/gain_calibration.md', [
     ('''    good to about 0.02 %, so the gap is at the edge of their errors. Its source is [open].''',
      '''    good to about 0.02 %, so the gap is at the edge of their errors. Channel 3 does not show it. That points
     at the ÷10 factor of this channel: 9.848, not 9.853 (§11.15) [inferred].'''),
     ('  - The other three inputs. Each needs the CAL cable on its BNC.',
      '  - The channel 4 and channel 1 inputs (channel 3: §11.15). Each needs the CAL cable on its BNC.'),
-], append=mk15.build(), guard='### 11.15')
+], append=mk15.build(), guard='## 11.15')

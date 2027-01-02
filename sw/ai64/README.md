@@ -112,8 +112,8 @@ from our side, each set by a variable in `local.conf` (the recipes stop with a n
 
 ## The scope screen
 
-`lc-scopegui` builds `sw/scopegui` from a copy of the repository's `sw/` directory (it needs `scopegui`, `ui` and
-`panel`). Name the copy in `local.conf`:
+`lc-scopegui` builds `sw/scopegui` from a copy of the repository's `sw/` directory (it needs `scopegui`, `scopepanel`, `ui`,
+`panel` and `math`). Name the copy in `local.conf`:
 
 ```
 LC_SW_SRC = "/path/to/lc-src/sw"
@@ -138,10 +138,11 @@ With it, the image starts the scope screen at boot in place of TI's demo:
 - Brightness and contrast (DISPLAY SETUP, Screen Setup; docs/20 §7) are kept in `/var/lib/scopegui/screen.ini`, which the program writes. Without
   the file they are 100 % and 50 %, the picture as drawn.
 
-After a change, copy the three folders again and run `bitbake lc-scopegui`. On a running board, install the new
+After a change, copy the five folders again and run `bitbake lc-scopegui`. On a running board, install the new
 package instead of rebuilding the image: copy `deploy/ipk/aarch64/lc-scopegui_*.ipk` over and
-`opkg install --force-reinstall` it; the package script restarts the service.
+`opkg install --force-reinstall` it; the package script restarts the service. `sw/install/scope.sh build-gui` and
+`scope.sh package` do both.
 
-**Time zone:** the image has no zone files and runs in UTC, which the screen then shows. Copy the zone's file from a PC to
-`/usr/share/zoneinfo/<area>/<city>` and run `timedatectl set-timezone <area>/<city>`, then restart `scopegui`. A new image needs it
-again. The time itself comes from the network (NTP) or from the adapter's clock chip ("The adapter service").
+**Time zone:** the image has the zone files (`tzdata`). `DEFAULT_TIMEZONE = "<area>/<city>"` in `local.conf` sets the zone; without it the
+image runs in UTC, which the screen then shows. On a running board: `timedatectl set-timezone <area>/<city>`, then restart `scopegui`.
+The time itself comes from the network (NTP) or from the adapter's clock chip ("The adapter service").

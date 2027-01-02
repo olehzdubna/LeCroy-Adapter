@@ -203,8 +203,8 @@ board. Run them from the folder, one at a time.'''),
 | `ocarry3.log`, `noise3.log`, `adcstep3*.log`, `rep3.log` | the single tests on the channel 4 input |'''),
 ], guard='§11.16')
 
-# ---- docs/12_gpmc_board.md
-edit('docs/12_gpmc_board.md', [
+# ---- docs/log/gain_calibration.md (docs/12 until 2027-01-01)
+edit('docs/log/gain_calibration.md', [
     ('''    There is no order by place or set-up (sd 0.05 %). So each mean is good to about 0.02 %, and ÷100 to
     0.03 %.''',
      '''    There is no order by place or set-up (sd 0.05 %). So each mean is good to about 0.02 %, and ÷100 to
@@ -236,4 +236,4 @@ edit('docs/12_gpmc_board.md', [
   - The carry of the offset DAC on channels 1 and 2 (channel 4: a plain step, §11.16), and its other carries.
   - The 0.1 % between the four ADCs of record 2 on the steps of the settings (0.02 % on the trim step). By
     §11.16 it is the size of the step; a trim on 160 counts is [open].'''),
-], append=mk16.build(), guard='### 11.16')
+], append=mk16.build(), guard='## 11.16')

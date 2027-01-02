@@ -223,7 +223,7 @@ The schematic reference is docs/09.
 - New in the adapter firmware: `m93xx_iic_init()` and `m93xx_iic_read()` (`sw/model/m93xx_iic.c`), shell
   `iic init` / `iic rd bus dev off n`.
 - **Calibration EEPROM** (bus 6, 24LC16 at 0x50..0x57): all 2 KB read and saved as
-  `results/9374L/cal_eeprom_24lc16_2026-11-18.bin` (git-ignored; sha256 7887fe59…). Image version byte +1 = 0x14
+  `eeprom/9374L_acq_2026-11-18.bin` (not published; sha256 7887fe59…). Image version byte +1 = 0x14
   (8.2.2 accepts 10..0x3c, `CL_i2c_init` `FUN_1001cef6`). The layout is two global blocks, then four channel blocks
   0x120 apart, mostly little-endian floats. Each channel block ends with three clock-rate entries (rate in ps,
   LE short, then two trim bytes):

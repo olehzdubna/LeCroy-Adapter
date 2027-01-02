@@ -14,8 +14,8 @@ from bbbcmd import Adapter  # noqa: E402
 from wavecat import frame, PORT  # noqa: E402
 
 NS = 10                         # 100 MS/s
-# half a period: the DDS makes 10 kHz less 1.1 ppm (its tuning word is rounded down, docs/12 §11.4)
-HALF_NS = 1e9 / (125e6 * int((2**32 - 1) * 10000 / 125e6) / 2**32) / 2
+HALF_NS = 50000                 # half a period of 10 kHz
+ratio = 1.0                     # the CAL output's periods by the sampling clock, against those set (cal_clock)
 bad = 0
 
 
@@ -36,10 +36,31 @@ def edges(d):
     return out
 
 
+def cal_clock(cmd, s):
+    """measures ratio, good to 0.1 ppm: where the edges of 10 kHz are 10 ms and then 1 s after the trigger. It was about 1 ppm off until
+    2026-12-28 and is some 35 since the bus clock comes from the breakout, so the CAL output seems to be made from that (docs/12 §11.38). A line to print"""
+    global ratio, bad
+    cmd('calbnc cal square 10000 1000')
+    cmd('trig584 1 pos 0')
+    ratio, half = 1.0, HALF_NS / NS
+    for post in (10**6, 10**8):
+        cmd(f'tb584 {NS} 20000 exact {post}')
+        h = frame(s, 20000, 1, 5000, 0, 50)
+        far = [(x - h['trig_pos'], r) for x, r in edges(h['data'].get(1) or (0,))]
+        k = [round(x / half / ratio) for x, _ in far]
+        if not h['status'] & 1 or len(far) < 3 or any((i % 2 == 0) != r for i, (_, r) in zip(k, far)):
+            bad += 1
+            return f'the CAL clock: {len(far)} edges {post} samples after the trigger, not where they belong  <-- BAD'
+        ratio = st.mean(x / i for (x, _), i in zip(far, k)) / half
+    ok = abs(ratio - 1) < 1e-4
+    bad += not ok
+    return f'the CAL output\'s clock against the sampling clock: {(1 / ratio - 1) * 1e6:+.1f} ppm{"" if ok else "  <-- BAD"}'
+
+
 def check(h, n, what, ns=NS, ch=1):
     """worst distance of an edge from the grid, in samples; with a trigger the grid starts at trig_pos"""
     global bad
-    HALF = HALF_NS / ns                 # in samples
+    HALF = HALF_NS * ratio / ns         # in samples
     dec, want = h['decim'], round(n / HALF)
     if not h['status'] & 3 or h['status'] & 0xc:
         bad += 1
@@ -59,7 +80,6 @@ def check(h, n, what, ns=NS, ch=1):
         wrong += (k % 2 == 0) != (r == up0) or (last is not None and k != last + 1)
         last = k
     far = abs(h['trig_pos']) * dec if trig else 0
-    # the CAL and the sample clock differ by 0.22 ppm (measured 2026-12-24)
     ok = worst <= 2 * dec + 8 + 0.5e-6 * far and wrong == 0 and abs(len(e) - want) <= 1
     bad += not ok
     return (f'{what}: {len(e)} edges, worst {worst:.1f} samples off (a point is {dec}), {wrong} out of order'
@@ -72,6 +92,7 @@ def main():
         print(cmd(a, 'vert 1 200m dc -2.5 full'))
         print(cmd(a, 'calbnc cal square 10000 1000'))
         print(cmd(a, 'trig584 1 pos 0'))
+        print(cal_clock(lambda line: cmd(a, line), s))
 
         def get(n, pct, tmo=1000, auto=0):
             return frame(s, n // -(-n // 65535), 0x1, tmo, auto, pct)

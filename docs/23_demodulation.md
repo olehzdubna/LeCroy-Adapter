@@ -8,8 +8,8 @@ timing and shows the symbols on the I/Q plane, as a vector signal analyser does.
 |---|---|
 | The demodulator (portable C, MIT) | `sw/math/demod.c`, `demod.h` |
 | Host tests (synthetic records) | `sw/host/test_demod.c` |
-| Full-rate records on the wave port | `sw/ui/wave_proto.h` (`WAVE_POINTS_LONG`), `wave_frame_lc584` in `sw/app/adaptertest/init.c` |
-| Screen, menus | `sw/scopegui/scope.cpp` (`demod*`), `lcscreen.cpp` (`drawIqGrid`, `drawDemod`) |
+| Full-rate records on the wave port | `sw/ui/wave_proto.h` (`WAVE_POINTS_LONG`), `wave_frame_lc584` in `sw/app/adaptertest/lc584_wave.c` |
+| Screen, menus | `sw/scopegui/demod.cpp` (`demod*`), `lcscreen.cpp` (`drawIqGrid`, `drawDemod`) |
 | A modulated carrier in the simulator | `sw/ui/wave_sim.c` (`wave_sim_mod`), channel 3 |
 
 ## 1. The record
@@ -171,6 +171,25 @@ records a case at 200 mV/div:
 
 **Rate:** 12 constellations a second with 65535 points (dm_run 29 to 31 ms), 13 with the 20 360 points of 5 MBd: there dm_run takes 46 ms, for more
 symbols at less decimation, and the drawing up to 27 ms.
+
+**By hand: `tools/dgmod/`**, scripts that run on the generator's own computer (Python 3 and numpy; `dg900.py` in the folder above). Each says what to
+set on the scope, switches the output on and, at Ctrl-C, after `--time` seconds or when its terminal closes, off again. `-h` lists the options:
+carrier, symbol rate, roll-off, level (±0.4 V unless told otherwise), output; `--show` only says what it would play.
+While it plays, the generator's front panel and USB are free.
+
+| Script | Plays |
+|---|---|
+| `bpsk.py`, `qpsk.py`, `8psk.py`, `16qam.py` | the four modulations of the menu, 10 MHz and 1 MBd unless told otherwise (`--carrier 15M --symbols 5M --rolloff 0.25`) |
+| `errors.py` | one of them (`--mod`) with errors of a known size: noise (`--mer`), carrier leak (`--leak`), I higher than Q (`--gain`), I and Q not at 90° (`--skew`). It says which EVM, MER, phase error and origin offset the scope should show |
+| `keying.py ask\|fsk\|psk` | the generator's own keying of a sine between two states, without data or pulse shaping: for the normal screen and the FFT, not for DEMODULATION |
+
+`modwave.py` makes the waves, also those of `demod584.py`. It picks the points, their rate and the time from point to point so that what the
+generator also makes, around the multiples of its point rate, stays off the signal at the sample rate the scope takes. Simulated (generator, 8 bits,
+noise of 0.8 counts) and demodulated with `dm_run()`: twelve settings from 100 kHz at 20 kBd to 21 MHz at 4 MBd in all four modulations without a
+wrong symbol, EVM 0.5 to 2.5 %; `errors.py`'s values come out within 0.5 % of EVM and 0.3 dB. Played by the
+generator so far: `qpsk.py` as it is, for a minute, 1.8 to 1.9 % on the screen (2026-12-31), as in the table above. The generator answers 8 ns when
+asked for the time from point to point, whatever was set (9.5 ns here); 2.0 % instead of 0.7 % would come of that in the simulation, at 3 MHz and
+1 MBd 10 % instead of 2.3 %. Which of the two it does is open.
 
 ## 7. Open
 

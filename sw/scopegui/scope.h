@@ -119,6 +119,10 @@ struct ChannelGrid {
 	int i0 = 0, i1 = 0;		// from point i0 to i1: the grid and one either side
 };
 
+// Screen Setup, in %: with less brightness the menus could not be read any more to turn it up again
+static const char kLightFile[] = "/var/lib/scopegui/screen.ini";
+static const int kBrightMin = 20, kBright = 100, kContrast = 50;
+
 class Scope : public QObject {
 	Q_OBJECT
 public:

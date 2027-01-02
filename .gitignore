@@ -2,6 +2,11 @@
 /sw/build/
 /sw/host/build/
 /sw/scopepanel/build/
+/sw/scopegui/build/
+/scratch/
+
+# This lab's addresses (sw/install/hosts.example)
+/lab/
 __pycache__/
 *.pyc
 /tools/lc584_test/*.o

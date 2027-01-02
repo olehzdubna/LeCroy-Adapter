@@ -271,7 +271,7 @@ python3 mon.py PORT run "n 40000" --seconds 5     # _start with interrupts: the 
 python3 mon.py PORT cmd "props" "q"               # pause, look, resume
 ```
 
-**Before letting 9.3.0 run:** back up the NVRAM and the RTC RAM. They are saved in `results/nvram_backup/`
+**Before letting 9.3.0 run:** back up the NVRAM and the RTC RAM. They are saved in `eeprom/`, not published
 (`mon.py dump 34600000 8000`, and `rtc_read 0x1dd1f0(0, buf, 0x20)`). The 1 s parameter saver, `panel_init` and
 the option-key code write there, and the scope's own firmware is 8.9.0.
 

@@ -210,8 +210,8 @@ latch of the acquisition board. Run them from the folder, one at a time.'''),
 | `ocarry0.log`, `noise0.log`, `adcstep0*.log`, `rep0.log` | the single tests on the channel 1 input |'''),
 ], guard='§11.17')
 
-# ---- docs/12_gpmc_board.md
-edit('docs/12_gpmc_board.md', [
+# ---- docs/log/gain_calibration.md (docs/12 until 2027-01-01)
+edit('docs/log/gain_calibration.md', [
     ('  - The channel 1 input (channel 3: §11.15, channel 4: §11.16). It needs the CAL cable on its BNC.',
      '  - Done since: the other three inputs (channel 3: §11.15, channel 4: §11.16, channel 1: §11.17).'),
     ('''  - The channel 1 input (channel 4: §11.16).
@@ -241,4 +241,4 @@ edit('docs/12_gpmc_board.md', [
     (§11.17).
   - The carry of the offset DAC at 0x2000 on channel 2 (channel 1: {g("CARRYR")} steps, §11.17), and the other
     carries.'''),
-], append=mk17.build(), guard='### 11.17')
+], append=mk17.build(), guard='## 11.17')

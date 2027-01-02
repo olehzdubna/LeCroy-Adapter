@@ -26,7 +26,7 @@ def verdict(ok, text):
 
 def off_grid(h, hz):
     """worst distance of an edge from the grid of half periods through the trigger, in ns; None without edges"""
-    half = 1e9 / (125e6 * int((2**32 - 1) * hz / 125e6) / 2**32) / 2
+    half = 5e8 / hz
     ns = h['sample_ns'] * h['decim']
     e = [((x - h['trig_pos']) * ns, r) for x, r in rec.edges(h['data'][1])]
     if not e or any((round(t / half) % 2 == 0) != r for t, r in e):
@@ -45,7 +45,7 @@ def stamps(cmd, seq, run, times):
         cmd('seq584 100')
         run(1000)
         p = times()
-        per = 1e9 / (125e6 * int((2**32 - 1) * hz / 125e6) / 2**32)
+        per = 1e9 / hz
         d = [(q[0] - p[0][0]) * 1e6 for q in p]
         k = [round(x / per) for x in d]
         if len(p) != 100 or any(b <= a for a, b in zip(k, k[1:])):

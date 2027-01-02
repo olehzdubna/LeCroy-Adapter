@@ -1,20 +1,32 @@
 #!/usr/bin/env python3
 """dg900.py [USER@]COMPUTER[:/dev/usbtmcN] [COMMAND...]: a Rigol DG800/DG900 generator on another computer's USB, through ssh.
 Without a command: what it is and what both outputs do. Commands go as they are, those with a ? print the answer.
-"off" switches both outputs off.
+"off" switches both outputs off. ":" or ":/dev/usbtmcN" alone is a generator on this computer's USB.
 
 For the tests: class Generator. Its levels are volts with nothing connected, what a 1 Mohm input sees; a 50 ohm input gets
 half of them. So whatever is connected, no more than these volts are there. Beyond Generator.limit it sets nothing.
 That user must be allowed to open the device: a udev rule for vendor 1ab1, group plugdev."""
 import base64, shlex, subprocess, sys
 
-# There: a line is a command, "=" and its answer back; "B" and base64 is a command with binary data in it
+# There: a line is a command, "=" and its answer back; "B" and base64 is a command with binary data in it; "L" lets go of the generator
 REMOTE = r'''
 import base64, fcntl, os, sys, time
-f = os.open(sys.argv[1], os.O_RDWR)
+f = -1
+def let_go():
+    """after any command its front panel is locked: gives it back, and the USB to others, until the next command"""
+    global f
+    if f >= 0:
+        try:
+            fcntl.ioctl(f, 0x5b14)              # USBTMC488_IOCTL_GOTO_LOCAL
+        except OSError:
+            pass
+        os.close(f)
+        f = -1
 def again():
     """after an error: what it did not answer would mix with the next command; and it may have left the USB for a moment"""
     global f
+    if f < 0:
+        return
     try:
         fcntl.ioctl(f, 0x5b02)                  # USBTMC_IOCTL_CLEAR
         return
@@ -31,21 +43,26 @@ def again():
             pass
 for line in sys.stdin:
     line = line.rstrip("\n")
+    r = ""
     try:
-        if line.startswith("B"):
-            os.write(f, base64.b64decode(line[1:]))
-            r = ""
+        if line == "L":
+            let_go()
         else:
-            os.write(f, line[1:].encode() + b"\n")
-            r = ""
-            while "?" in line:
-                r += os.read(f, 4096).decode("ascii", "replace")
-                if r.endswith("\n"):
-                    break
+            if f < 0:
+                f = os.open(sys.argv[1], os.O_RDWR)
+            if line.startswith("B"):
+                os.write(f, base64.b64decode(line[1:]))
+            else:
+                os.write(f, line[1:].encode() + b"\n")
+                while "?" in line:
+                    r += os.read(f, 4096).decode("ascii", "replace")
+                    if r.endswith("\n"):
+                        break
         print("=" + r.strip().replace("\n", " "), flush=True)
     except OSError as e:
         again()
         print("!" + str(e), flush=True)
+let_go()
 '''
 
 
@@ -53,11 +70,14 @@ class Generator:
     def __init__(self, where, limit=5.0):
         host, _, dev = where.partition(':')
         self.limit, self.on_now = limit, set()
-        self.p = subprocess.Popen(['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=6', host,
-                                   f'python3 -u -c {shlex.quote(REMOTE)} {shlex.quote(dev or "/dev/usbtmc0")}'],
-                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        args = [sys.executable, '-u', '-c', REMOTE, dev or '/dev/usbtmc0']
+        if host:
+            args = ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=6', host, 'python3 ' + shlex.join(args[1:])]
+        # a session of its own: Ctrl-C is for us, this is still needed to switch the outputs off
+        self.p = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, start_new_session=True)
         self.name = self.ask('*IDN?').split(',')[1]
         self.ask('*CLS;*OPC?')
+        self.keyed = {x for x in (1, 2) if self.ask(f':SOUR{x}:MOD?') == 'ON'}
         self.stale, self.loaded = {1, 2}, False         # see _leave_points: it does not say whether its sine is a right one
 
     def __enter__(self):
@@ -66,6 +86,8 @@ class Generator:
     def __exit__(self, *_):
         try:
             self.off()
+            for x in list(self.keyed):
+                self._unkey(x)
             for x in (1, 2) if self.loaded else ():     # nobody is to find it with that quarter wave
                 self._leave_points(x, 1, 0)
         finally:
@@ -94,6 +116,8 @@ class Generator:
     def _apply(self, out, shape, hz, lo, hi, phase=0):
         if not -self.limit <= lo < hi <= self.limit:
             raise ValueError(f'{lo} to {hi} V: beyond +-{self.limit} V')
+        if out in self.keyed:
+            self._unkey(out)
         self.cmd(f':OUTP{out}:LOAD INF', f':SOUR{out}:BURS OFF')
         if shape == 'SEQ':
             self.stale, self.loaded = {1, 2}, True      # that mode is for both
@@ -165,6 +189,30 @@ class Generator:
         got = float(self.ask(f':SOUR{out}:BURS:INT:PER?')), float(self.ask(f':SOUR{out}:BURS:NCYC?'))
         if abs(got[0] / period - 1) > 1e-5 or got[1] != cycles:
             raise RuntimeError(f'generator: {cycles} cycles every {period:g} s: it made {got[1]:g} every {got[0]:g}')
+
+    def key(self, out, kind, to, rate):
+        """the generator's own keying of the sine() etc. that is set: between that and a second state, rate times a second there and back.
+        kind and to: ASK and the other height, V peak to peak; FSK and the other frequency, Hz; PSK and the other phase, degrees"""
+        if kind == 'ASK' and not 0 <= to <= 2 * self.limit:
+            raise ValueError(f'{to} V peak to peak: beyond +-{self.limit} V')
+        name = f':SOUR{out}:{kind}'
+        other = name + {'ASK': ':AMPL', 'FSK': ':FREQ', 'PSK': ':PHAS'}[kind]
+        self.keyed.add(out)
+        self.cmd(name + ':STAT ON')
+        if self.ask(name + ':SOUR?') != 'INT':
+            self.cmd(name + ':SOUR INT')
+        self.cmd(f'{other} {to:.10g}', f'{name}:INT:RATE {rate:.9g}')
+        got = self.ask(f':SOUR{out}:MOD:TYPE?'), float(self.ask(other + '?')), float(self.ask(name + ':INT:RATE?'))
+        if got[0] != kind or abs(got[1] - to) > 1e-5 * abs(to) + 1e-4 or abs(got[2] / rate - 1) > 1e-5:
+            raise RuntimeError(f'generator: asked for {kind} to {to:g}, {rate:g} times a second, it set {got}')
+
+    def _unkey(self, out):
+        self.cmd(f':SOUR{out}:MOD OFF')
+        self.keyed.discard(out)
+
+    def let_go(self):
+        """its front panel works again and its USB is free, until the next command here; it also does this when we are done"""
+        self._line('L')
 
     def together(self):
         """both outputs start their waves at the same time; only after both are on, before it does nothing"""

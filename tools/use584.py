@@ -74,7 +74,7 @@ def main():
                 print(f'  {u:4} {ns:6} ns: edge at {st.mean(d):7.0f} ps of the trigger, sd {st.stdev(d):4.0f}, '
                       f'rise {st.median(rise) if rise else 0:.2f} ns', flush=True)
         print('3. long records')
-        cmd('calbnc cal square 10000 1000')
+        print('  ' + rec.cal_clock(cmd, s))
         for u, ns, n in (('12', 0.25, 1000000), ('12', 0.25, 4000000), ('14', 0.5, 4080000), ('1', 0.25, 4000000),
                          ('1', 0.125, 8000000), ('1', 0.25, 8000000), ('1', 0.5, 8160000)):
             cmd(f'tb584 {ns} {n} exact 0 {u}')
